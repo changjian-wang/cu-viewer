@@ -705,6 +705,34 @@ test.describe("source thumbnails at DPR 2", () => {
     });
 });
 
+test("Signatures fills the narrow results pane without a footer and preserves source navigation", async ({ page }) => {
+    await page.setViewportSize({ width: 1030, height: 768 });
+    await upload(page, {
+        apiVersion: "2026-06-01-preview",
+        contents: [{ kind: "document", unit: "inch",
+            pages: [{ pageNumber: 1, width: 8.5, height: 11 }, { pageNumber: 4, width: 8.2639, height: 11.6806 }],
+            signatures: [{ id: "located", source: "D(4,1,1,2,1)" }, { id: "without-source" }],
+        }],
+    });
+    const pane = page.getByRole("region", { name: "Extraction results", exact: true });
+    const signature = pane.getByRole("button", { name: "Select Signature 1", exact: true });
+    await expect(signature.getByText("Page 4", { exact: true })).toBeVisible();
+    await expect(pane.getByRole("button", { name: "Select Signature 2", exact: true })
+        .getByText("No source region", { exact: true })).toBeVisible();
+    await expect(pane.locator("footer")).toHaveCount(0);
+    const paneBounds = await pane.boundingBox();
+    const panelBounds = await pane.getByRole("tabpanel").boundingBox();
+    if (!paneBounds || !panelBounds) throw new Error("The Signatures result panel is unavailable.");
+    expect(Math.abs(paneBounds.y + paneBounds.height - panelBounds.y - panelBounds.height)).toBeLessThanOrEqual(1);
+
+    await expect(page.getByRole("img", { name: "Rendered source page 1", exact: true })).toBeVisible();
+    await signature.click();
+    await ready(page);
+    await expect(page.getByRole("img", { name: "Rendered source page 4", exact: true })).toBeVisible();
+    await expect(page.getByTestId("source-overlay").locator("polygon"))
+        .toHaveAttribute("data-source-id", "/contents/0/signatures/0");
+});
+
 test("multi-region details reach all pages and raw merged/invalid native tables remain inspectable", async ({ page }) => {
     await upload(page, {
         apiVersion: "2026-06-01-preview",

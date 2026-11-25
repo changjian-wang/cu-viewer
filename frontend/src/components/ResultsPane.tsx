@@ -345,8 +345,5 @@ export function ResultsPane(props: ResultsPaneProps) {
                 { label: "Copy value", icon: "copy", disabled: !props.workflow.menu.field.hasValue,
                     run: () => { if (props.workflow.menu) void props.workflow.copy(props.workflow.menu.field); } },
             ]} />}
-        {view === "signatures" && <footer className="cu-results-footer">
-            Select a returned item to locate its source. All regions on the active source page are highlighted; use document page navigation to view other pages.
-        </footer>}
     </section>;
 }

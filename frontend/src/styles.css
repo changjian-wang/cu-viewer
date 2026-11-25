@@ -118,7 +118,6 @@
 .cu-field.is-nested .cu-field-value { margin-left: 0; }
 .cu-viewer .cu-field-value.is-missing { color: #617087; font-style: italic; }
 .cu-hidden-child-note { padding: 10px 24px 14px 36px; color: #617087; font-size: 12px; }
-.cu-results-footer { flex: none; font-size: 11px; line-height: 16px; padding: 8px 16px; border-top: 1px solid var(--cu-border); color: #667487; }
 .cu-issues { margin: 0 12px 8px; padding: 8px; background: #fff7e6; color: #7b4b00; font-size: 12px; }
 .cu-issues li { margin: 5px 0; overflow-wrap: anywhere; }
 .cu-rich-result-scroll { flex: 1; min-height: 0; overflow: auto; padding: 18px 22px 24px; }
