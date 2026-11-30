@@ -76,6 +76,46 @@ for (const focus of ["pointer", "keyboard"] as const) {
     });
 }
 
+for (const { sample, target, kind } of [
+    { sample: "pdf", target: "InvoiceId", kind: "field name" },
+    { sample: "labels", target: "InvoiceId", kind: "field name" },
+    { sample: "pdf", target: "Select value of InvoiceId", kind: "value" },
+    { sample: "labels", target: "Select label value of BillingAddress", kind: "label value" },
+    { sample: "labels", target: "Select extracted value of BillingAddress", kind: "extracted value" },
+    { sample: "labels", target: "Select label value of LineItems / Item 1 / Description", kind: "array cell" },
+]) {
+    test(`Escape clears a mouse-selected ${sample} ${kind} without adding a keyboard outline`, async ({ page }) => {
+        if (sample === "labels") {
+            await page.goto("/?sample=labels");
+            await ready(page);
+        }
+        const field = page.getByRole("button", { name: target, exact: true });
+        const outline = kind === "field name" ? field : field.locator("..");
+        await field.click();
+        await expect(field).toBeFocused();
+        await expect(field).toHaveAttribute("aria-pressed", "true");
+        await page.keyboard.press("Escape");
+        await expect(field).toHaveAttribute("aria-pressed", "false");
+        await expect(field).toBeFocused();
+        await expect(outline).toHaveCSS("outline-style", "none");
+
+        await page.keyboard.press("Enter");
+        await expect(field).toHaveAttribute("aria-pressed", "true");
+        await expect(outline).toHaveCSS("outline-width", "1px");
+        await page.keyboard.press("Escape");
+        await expect(field).toHaveAttribute("aria-pressed", "false");
+        await expect(field).toBeFocused();
+        await expect(outline).toHaveCSS("outline-width", "1px");
+
+        if (kind === "field name") {
+            await page.keyboard.press("Home");
+            const first = page.getByRole("button", { name: "AmountDue", exact: true });
+            await expect(first).toBeFocused();
+            await expect(first).toHaveCSS("outline-width", "1px");
+        }
+    });
+}
+
 test("desktop keyboard reaches source controls, pans, validates pages and retains focus after rendering", async ({ page }) => {
     const viewport = page.getByRole("group", { name: "Source viewport", exact: true });
     await tabTo(page, viewport);
