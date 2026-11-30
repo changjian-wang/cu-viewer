@@ -509,8 +509,10 @@
 .cu-fields-toolbar-actions:has(> .cu-comparison-filters) { gap: 4px; }
 .cu-json-toolbar { margin-top: auto; }
 .cu-json-toolbar-trailing { grid-column: 2 / -1; display: flex; align-items: center; gap: 8px; }
-.cu-json-bulk-actions { margin-inline-start: auto; }
-.cu-json-find-position { padding-inline: 3px; white-space: nowrap; font-size: 11px; color: #526276; }
+.cu-json-bulk-actions { flex: none; margin-inline-start: auto; }
+.cu-json-match-navigation { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.cu-json-match-navigation .cu-icon-button { width: 26px; height: 28px; padding: 3px; }
+.cu-json-find-position { min-width: 0; padding-inline: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; font-variant-numeric: tabular-nums; color: #526276; }
 .cu-json-bulk-notice .cu-icon-button { width: 25px; height: 26px; padding: 4px; background: transparent; }
 .cu-json-toolbar .cu-json-bulk-actions > .cu-text-button { min-height: 28px; padding: 3px 5px; border: 1px solid #dce3eb; border-radius: 4px; }
 .cu-json-toolbar button:is(:hover, :focus-visible):not(:disabled) { background: #eaf3fc; }

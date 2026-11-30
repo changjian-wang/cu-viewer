@@ -125,6 +125,8 @@ export function JsonPane({ value, viewState }: JsonPaneProps) {
         if (viewport.current) { viewport.current.scrollTop = 0; viewport.current.scrollLeft = 0; }
         refresh();
     };
+    const searchStatus = search?.error ? "Search failed" : !index ? "Searching..." : !index.count ? "No matches" :
+        `${position + 1} / ${index.count.toLocaleString("en-US")}`;
     const toolbar = <footer className="cu-fields-review-footer cu-aligned-search-footer cu-json-toolbar" role="group" aria-label="Result JSON toolbar">
         <label className="cu-search-box"><ViewerIcon name="search" /><input type="search" aria-label="Search result JSON"
             placeholder="Search JSON..." title="Find literal text in original JSON keys and values."
@@ -135,10 +137,13 @@ export function JsonPane({ value, viewState }: JsonPaneProps) {
                 if (event.key === "Escape" && query) { event.preventDefault(); event.stopPropagation(); changeQuery(""); }
             }} /></label>
         <div className="cu-json-toolbar-trailing">
-            {query && <span className="cu-json-find-position" role="status" aria-label="JSON search results">{
-                search?.error ? "Search failed" : !index ? "Searching..." : !index.count ? "No matches" :
-                    `${position + 1} / ${index.count.toLocaleString("en-US")}`
-            }</span>}
+            {query && <div className="cu-json-match-navigation" role="group" aria-label="JSON match navigation">
+                <span className="cu-json-find-position" role="status" aria-label="JSON search results" title={searchStatus}>{searchStatus}</span>
+                <button type="button" className="cu-icon-button" aria-label="Previous match" title="Previous match (Shift+Enter)"
+                    disabled={!index?.count} onClick={() => move(-1)}><ViewerIcon name="left" /></button>
+                <button type="button" className="cu-icon-button" aria-label="Next match" title="Next match (Enter)"
+                    disabled={!index?.count} onClick={() => move(1)}><ViewerIcon name="right" /></button>
+            </div>}
             <div className="cu-fields-toolbar-actions cu-json-bulk-actions">
                 <button type="button" className="cu-text-button" disabled={!ready || !isJsonContainer(value)}
                     onClick={() => bulkExpand(false)}><ViewerIcon name="collapseAll" />Collapse all</button>

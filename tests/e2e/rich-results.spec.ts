@@ -67,6 +67,9 @@ for (const sample of ["pdf", "labels"]) {
                 if (!bounds || !right) throw new Error("The Result toolbar controls are missing.");
                 expect(bounds.x + bounds.width - right.x - right.width).toBeCloseTo(fields.x - bounds.x, 0);
                 if (query) {
+                    for (const name of ["Previous match", "Next match"]) {
+                        await expect(toolbar.getByRole("button", { name, exact: true })).toBeInViewport({ ratio: 1 });
+                    }
                     const match = await count.boundingBox(), buttons = await actions.boundingBox();
                     if (!match || !buttons) throw new Error("The match count and bulk actions are missing.");
                     expect(result.x + result.width).toBeLessThan(match.x);
@@ -111,7 +114,7 @@ test("Result JSON has a direct toolbar aligned to Preview and finds a collapsed 
     await expect(hit).toHaveText("AmountDue");
     await expect(hit).toBeInViewport();
     await expect(search).toBeFocused();
-    await expect(toolbar.getByRole("button")).toHaveText(["Collapse all", "Expand all"]);
+    await expect(toolbar.locator(".cu-json-bulk-actions").getByRole("button")).toHaveText(["Collapse all", "Expand all"]);
     await expect(root).toHaveAttribute("aria-expanded", "true");
     await toolbar.getByRole("button", { name: "Collapse all", exact: true }).click();
     await pane.getByRole("tab", { name: "Fields", exact: true }).click();
@@ -121,6 +124,16 @@ test("Result JSON has a direct toolbar aligned to Preview and finds a collapsed 
     await search.clear();
     await toolbar.getByRole("button", { name: "Expand all", exact: true }).click();
     await expect(pane.locator('[data-json-path$="/fields/AmountDue/valueObject/Amount"]')).toBeVisible();
+
+    await search.fill("123 service st,");
+    const count = toolbar.getByRole("status", { name: "JSON search results", exact: true });
+    await expect(count).toHaveText("1 / 2");
+    await toolbar.getByRole("button", { name: "Previous match", exact: true }).click();
+    await expect(count).toHaveText("2 / 2");
+    await expect(hit).toBeInViewport();
+    await toolbar.getByRole("button", { name: "Next match", exact: true }).click();
+    await expect(count).toHaveText("1 / 2");
+    await expect(hit).toBeInViewport();
 });
 
 test("Result JSON protects the 41-page demo from bulk expansion while preserving search", async ({ page }) => {

@@ -50,26 +50,43 @@ describe("original JSON result presentation", () => {
         fireEvent.change(search, { target: { value: "[hit]" } });
         await within(toolbar).findByText("1 / 3");
         const position = within(toolbar).getByRole("status", { name: "JSON search results" });
+        const previous = within(toolbar).getByRole<HTMLButtonElement>("button", { name: "Previous match" });
+        const next = within(toolbar).getByRole<HTMLButtonElement>("button", { name: "Next match" });
         expect(active()?.textContent).toBe("[hit]");
         expect(active()?.closest("[data-json-path]")?.getAttribute("data-json-path")).toBe("/nested/values/201/Tag~0~1[hit]");
         expect(screen.getByText("Entries 201-202 of 202")).toBeTruthy();
         expect(screen.getByText('"not filtered"')).toBeTruthy();
 
-        fireEvent.keyDown(search, { key: "Enter" });
+        fireEvent.click(next);
         expect(position.textContent).toBe("2 / 3");
         expect(active()?.textContent).toBe("[HIT]");
         expect(active()?.parentElement?.textContent).toContain("\\n[HIT] and [hit]");
         expect(screen.getByRole("button", { name: "View full text for /nested/values/201/Tag~0~1[hit]" })).toBeTruthy();
         fireEvent.keyDown(search, { key: "Enter" });
         expect(position.textContent).toBe("3 / 3");
-        fireEvent.keyDown(search, { key: "Enter" });
+        fireEvent.click(next);
         expect(position.textContent).toBe("1 / 3");
-        fireEvent.keyDown(search, { key: "Enter", shiftKey: true });
+        fireEvent.click(previous);
         expect(position.textContent).toBe("3 / 3");
+        fireEvent.keyDown(search, { key: "Enter", shiftKey: true });
+        expect(position.textContent).toBe("2 / 3");
 
         fireEvent.keyDown(search, { key: "Escape" });
         expect(active()).toBeNull();
+        expect(within(toolbar).queryByRole("group", { name: "JSON match navigation" })).toBeNull();
         expect(screen.getByText("Entries 201-202 of 202")).toBeTruthy();
+    });
+
+    it("disables match buttons while indexing and when the query has no matches", async () => {
+        render(<JsonPane value={{ text: "invoice" }} />);
+        fireEvent.change(screen.getByRole("searchbox", { name: "Search result JSON" }), { target: { value: "missing" } });
+        const previous = screen.getByRole<HTMLButtonElement>("button", { name: "Previous match" });
+        const next = screen.getByRole<HTMLButtonElement>("button", { name: "Next match" });
+        expect(previous.disabled).toBe(true);
+        expect(next.disabled).toBe(true);
+        await screen.findByText("No matches");
+        expect(previous.disabled).toBe(true);
+        expect(next.disabled).toBe(true);
     });
 
     it("collapses and expands from the toolbar without resetting the chosen collection page", async () => {
