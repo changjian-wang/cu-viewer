@@ -25,6 +25,7 @@ import type { TableFieldLocation } from "./interaction/tableFields";
 import "./styles.css";
 
 const comparisonReviewSettings = { ...defaultReviewSettings, paneRatio: 0.45 };
+const escapePointerFocusAttribute = "data-escape-pointer-focus";
 
 export function ContentUnderstandingResultViewer(props: ContentUnderstandingResultViewerProps) {
     return <ResultViewer {...props} />;
@@ -110,6 +111,7 @@ export function ResultViewer(props: ContentUnderstandingResultViewerProps & { re
     [outlineContent, view, state.pageNumber, preferences.settings, comparison, boundLabels, labelData.model, fieldReview]);
     const previewId = useId();
     const viewer = useRef<HTMLDivElement>(null);
+    const pointerFieldFocus = useRef<Element | null>(null);
     const previewOrigin = useRef<"pointer" | "focus">("pointer");
     const dismissPreview = useCallback(() => {
         dispatch({ type: "dismiss-preview" });
@@ -191,6 +193,10 @@ export function ResultViewer(props: ContentUnderstandingResultViewerProps & { re
         const firstPage = next.pages.find(page => isPageAvailable(page.pageNumber));
         if (firstPage) dispatch({ type: "page", pageNumber: firstPage.pageNumber });
     };
+    const resetPointerFieldFocus = (): void => {
+        pointerFieldFocus.current?.removeAttribute(escapePointerFocusAttribute);
+        pointerFieldFocus.current = null;
+    };
     const selectField = (field: CuField, regionIndex?: number, origin: "source" | "source-table" | "results" = "results", revealSource = false): void => {
         if (origin !== "source-table" && !(tableLocation &&
             ((tableLocation.focused && origin === "results") || tableFieldIds(tableLocation.match).has(field.id)))) setTableLocation(null);
@@ -200,8 +206,13 @@ export function ResultViewer(props: ContentUnderstandingResultViewerProps & { re
         const currentIndex = regions.findIndex(region => region.pageNumber === state.pageNumber && isPageAvailable(region.pageNumber));
         const index = regionIndex ?? Math.max(0, currentIndex >= 0 ? currentIndex : regions.findIndex(region => isPageAvailable(region.pageNumber)));
         const focused = viewer.current?.ownerDocument.activeElement;
-        const retainPreview = Boolean(!isFieldGroup(field) && focused?.matches(":focus-visible") &&
-            viewer.current?.contains(focused) && focusedFieldId(focused) === field.id);
+        const fieldFocus = focused && viewer.current?.contains(focused) && focusedFieldId(focused) === field.id ? focused : null;
+        const retainPreview = Boolean(!isFieldGroup(field) && fieldFocus?.matches(":focus-visible"));
+        resetPointerFieldFocus();
+        // Escape can make an already focused pointer target match :focus-visible.
+        if (origin === "results" && fieldFocus?.matches("button:is(.cu-field-name, [data-field-value-focus]):not(:focus-visible)")) {
+            pointerFieldFocus.current = fieldFocus;
+        }
         if (retainPreview) previewOrigin.current = "focus";
         dispatch({ type: "select", field, regionIndex: index, pageAvailable: available(field, index), retainPreview });
         setReveal({ sequence: ++revealSequence.current, origin, revealSource });
@@ -224,7 +235,13 @@ export function ResultViewer(props: ContentUnderstandingResultViewerProps & { re
     const handleEscape = (): void => {
         if (workflow.menu) workflow.closeMenu();
         else if (workflow.inspected) workflow.closeDetails();
-        else clearSelection();
+        else {
+            const pointerFocus = pointerFieldFocus.current;
+            if (selected && pointerFocus && pointerFocus === viewer.current?.ownerDocument.activeElement) {
+                pointerFocus.setAttribute(escapePointerFocusAttribute, "");
+            }
+            clearSelection();
+        }
     };
     const escapeAction = useRef(handleEscape);
     escapeAction.current = handleEscape;
@@ -255,7 +272,11 @@ export function ResultViewer(props: ContentUnderstandingResultViewerProps & { re
             "--cu-selected-stroke": FIELD_REVIEW_COLORS.selectedStroke,
         } : {}),
     };
-    return <div className="cu-viewer" ref={viewer} style={layout} onKeyDown={event => {
+    return <div className="cu-viewer" ref={viewer} style={layout} onBlurCapture={event => {
+        if (event.target === pointerFieldFocus.current) resetPointerFieldFocus();
+    }} onKeyDownCapture={event => {
+        if (event.key !== "Escape" && !event.nativeEvent.isComposing) resetPointerFieldFocus();
+    }} onKeyDown={event => {
         if (event.key !== "Escape" || event.defaultPrevented || event.nativeEvent.isComposing ||
             (event.target instanceof Element && event.target.closest("dialog[open]"))) return;
         event.preventDefault();

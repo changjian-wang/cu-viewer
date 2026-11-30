@@ -225,9 +225,9 @@
 :where(.cu-field-review-fields) .cu-items-table thead th { background: #f5f8fc; }
 .cu-field-review-fields .cu-items-table td { padding: 1px 2px; }
 .cu-comparison-value { position: relative; display: flex; align-items: center; min-width: 0; min-height: 24px; gap: 4px; padding: 1px 4px; border-radius: 5px; overflow-wrap: anywhere; }
-.cu-comparison-value:has(> button:focus-visible),
+.cu-comparison-value:has(> button:focus-visible:not([data-escape-pointer-focus])),
 .cu-comparison-value.is-missing:focus-visible,
-:is(.cu-field-value-content, .cu-cell-content):has(> [data-field-value-focus]:focus-visible) { outline: 1px solid var(--cu-focus); outline-offset: 0; border-radius: 5px; }
+:is(.cu-field-value-content, .cu-cell-content):has(> [data-field-value-focus]:focus-visible:not([data-escape-pointer-focus])) { outline: 1px solid var(--cu-focus); outline-offset: 0; border-radius: 5px; }
 .cu-viewer .cu-comparison-value > button:focus-visible,
 .cu-viewer :is(.cu-field-value-content, .cu-cell-content) > [data-field-value-focus]:focus-visible { outline: none; }
 .cu-viewer .cu-comparison-value > .cu-field-value { flex: 1; width: auto; min-width: 0; margin: 0; padding: 0 2px; color: inherit; text-align: left; overflow: hidden; text-overflow: ellipsis; }
@@ -437,6 +437,7 @@
 .cu-field-name-content { display: flex; align-items: center; gap: 3px; min-width: 0; padding-right: 6px; }
 .cu-viewer .cu-field-name { font-size: var(--cu-value-font-size); line-height: 20px; padding: 4px 0; color: #243447 !important; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; min-width: 0; }
 .cu-viewer .cu-field-name:focus-visible { border-radius: 5px; outline: 1px solid var(--cu-focus); outline-offset: -1px; }
+.cu-viewer .cu-field-name[data-escape-pointer-focus]:focus-visible { outline: none; }
 .cu-viewer .cu-field-name.needs-source-review { display: inline-flex; align-items: center; gap: 4px; }
 .cu-source-review-icon { display: inline-flex; flex: none; color: var(--cu-source-review-value); }
 .cu-source-review-icon .cu-icon { width: 14px; height: 14px; }
