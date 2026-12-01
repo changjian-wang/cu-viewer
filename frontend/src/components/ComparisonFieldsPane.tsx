@@ -193,7 +193,14 @@ export function ComparisonFieldsPane(props: FieldsPaneProps & { comparison: Fiel
                 }
                 dragging.current = null; setDragId(null); setDropTarget(null);
             }}>
-            <td><div className="cu-field-name-content" style={{ paddingLeft: 8 + Math.min(depth, 10) * 15 }}>
+            <td><div className="cu-field-name-content" style={{ paddingLeft: 8 + Math.min(depth, 10) * 15 }}
+                onPointerMove={event => {
+                    if (dragging.current || props.workflow.menuOpen.current) return;
+                    if (event.target instanceof Element && event.target.closest("button:not(.cu-field-name)")) {
+                        props.onLeave(original);
+                    } else props.onHover(original);
+                }}
+                onPointerLeave={() => props.onLeave(original)}>
                 <button type="button" className="cu-drag-handle" tabIndex={-1}
                     aria-label={`Reorder ${fieldLabel(node.field)}`}
                     title={reorderReason ?? (entry?.inArray ? "Array business rows and cells cannot be reordered." :
@@ -218,7 +225,6 @@ export function ComparisonFieldsPane(props: FieldsPaneProps & { comparison: Fiel
                     data-review-focus={original.id}
                     data-source-field-id={original.id}
                     aria-expanded={node.children.length ? open : undefined}
-                    onPointerMove={() => props.onHover(original)} onPointerLeave={() => props.onLeave(original)}
                     onFocus={() => { if (!props.restoringFocus.current) props.onHover(original, false); }}
                     onBlur={() => props.onLeave(original)}
                     onClick={() => {

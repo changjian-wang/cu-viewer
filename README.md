@@ -72,6 +72,8 @@ PDF 与 Markdown 的页码输入统一使用 0.5px 发丝底线，以内阴影�
 
 标签按 `fieldLabels` 和相应 `value*` 解析。仅标签／结果未声明首个 content 的 `fields` 时，Fields 显示 `Field Name / Label Value`；有效 `fields: {}` 仍启用对照，标签值判为漏提取。仅标签参考模式仍用于 Demo 和组件输入，不表示恢复独立 CLI 命令。结果和标签均有效时显示 `Field Name / Label Value / Extracted Value`，按完整字段路径和类型值精确比较，保留大小写、空白、`0`、`false`、空字符串和 `null` 的区别。数组按原始下标配对；对象不因 JSON 属性顺序不同而误判。
 
+Field Name 列的名称及其容器空白都可悬停预览默认来源，不包含拖拽手柄和展开按钮。两侧值列仍各自预览自己的来源，不自动翻页。
+
 无 labels PDF 的 Fields 默认复用标签匹配绿 `#DCFBD7`：普通字段、对象摘要和数组值统一绿底，右侧值框、来源高亮与图例保持一致；缺失占位仍透明，低置信度只增加独立红框。绿色仅为默认展示色，不表示已匹配或人工确认，不增加标签列、双表或正确／错误统计。原有 Field／Value／可选 Confidence 列、单张数组表和保存布局保留。左侧 PDF 浮层的值为纯文字，不复用右侧底色；紫色标题和尖角、外框及 Confidence 徽标保留。默认绿底不应用于已有 labels 的会话（包括其他未绑定 content）、图片及非 Fields 详情。
 
 标签 PDF Fields 保留 MUI 切换前的 cu-viewer 旧色值；无 labels PDF 仅在展示层覆盖默认绿底，不修改下列标签配色或比较状态。匹配／错误／漏提取三态仅在有标签且可比较时启用：

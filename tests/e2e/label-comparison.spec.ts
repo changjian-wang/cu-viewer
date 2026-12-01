@@ -122,6 +122,47 @@ for (const mode of ["unlabeled", "reference", "comparison"] as const) {
     });
 }
 
+test("comparison field-name whitespace previews the default source without taking over controls or value sides", async ({ page }) => {
+    const pane = await reference(page);
+    await upload(page, "Choose saved Analyze JSON", result(extracted), "name-hover.pdf.result.json");
+    const row = pane.locator('tr[data-comparison-path="/Equal"]');
+    const name = row.getByRole("button", { name: "Equal", exact: true });
+    const nameArea = row.locator(".cu-field-name-content");
+    const popup = page.getByRole("tooltip", { name: /^(Field|Label) preview$/ });
+    const preview = page.getByTestId("preview-overlay").locator("polygon");
+    await name.scrollIntoViewIfNeeded();
+    const blank = await nameArea.evaluate(element => {
+        const bounds = element.getBoundingClientRect();
+        const point = { x: bounds.width - 8, y: bounds.height / 2 };
+        if (element.ownerDocument.elementFromPoint(bounds.left + point.x, bounds.top + point.y) !== element) {
+            throw new Error("The field-name test point is not in the container's whitespace.");
+        }
+        return point;
+    });
+
+    await nameArea.hover({ position: blank });
+    await expect(popup).toBeVisible();
+    await expect(preview).toHaveAttribute("data-source-id", "/contents/0/fields/Equal");
+    await expect(name).toHaveAttribute("aria-pressed", "false");
+    await row.getByRole("button", { name: "Reorder Equal", exact: true }).hover();
+    await expect(popup).toHaveCount(0);
+
+    await row.getByRole("button", { name: "Select label value of Equal", exact: true }).hover();
+    await expect(preview).toHaveAttribute("data-source-id", "/labels/fields/Equal");
+    await row.getByRole("button", { name: "Select extracted value of Equal", exact: true }).hover();
+    await expect(preview).toHaveAttribute("data-source-id", "/contents/0/fields/Equal");
+    await row.locator(":scope > td").last().getByRole("button", { name: "More value actions for Equal", exact: true }).click();
+    await expect(page.getByRole("menu", { name: "Value actions", exact: true })).toBeVisible();
+    await nameArea.hover({ position: blank });
+    await expect(popup).toHaveCount(0);
+    await page.keyboard.press("Escape");
+
+    const expander = pane.getByRole("button", { name: "Expand Group", exact: true });
+    await expander.hover();
+    await expect(popup).toHaveCount(0);
+    await expect(expander).toHaveAttribute("aria-expanded", "false");
+});
+
 for (const sample of ["labels", "multipage"]) {
     test(`compared Fields navigation is centered across the whole footer on the ${sample} invoice`, async ({ page }) => {
         await page.goto(`/?sample=${sample}`);
