@@ -4,6 +4,7 @@ import type { JsonSearchIndex, JsonSearchMatch, JsonTreeViewState } from "../mod
 import { inspectJson, validateLargeJson } from "../model/resultLimits";
 import type { JsonValidation } from "../model/resultLimits";
 import { PagedJsonTree } from "./PagedJsonTree";
+import type { JsonSourceNavigation } from "./PagedJsonTree";
 import { JsonStringDialog } from "./JsonStringDialog";
 import type { JsonStringSelection } from "./JsonStringDialog";
 import { ViewerIcon } from "./ViewerIcon";
@@ -20,6 +21,7 @@ export interface JsonPaneState {
 interface JsonPaneProps {
     value: unknown;
     viewState?: JsonPaneState;
+    sourceNavigation?: JsonSourceNavigation | undefined;
 }
 
 function revealMatch(state: JsonPaneState, match: JsonSearchMatch): void {
@@ -28,7 +30,7 @@ function revealMatch(state: JsonPaneState, match: JsonSearchMatch): void {
     state.tree = { ...state.tree, nodes };
 }
 
-export function JsonPane({ value, viewState }: JsonPaneProps) {
+export function JsonPane({ value, viewState, sourceNavigation }: JsonPaneProps) {
     const inspection = useMemo(() => inspectJson(value), [value]);
     const ownState = useMemo<JsonPaneState>(() => ({
         tree: { nodes: new Map(), expansion: "root" }, scroll: { top: 0, left: 0 }, validation: null,
@@ -137,10 +139,10 @@ export function JsonPane({ value, viewState }: JsonPaneProps) {
                 if (event.key === "Escape" && query) { event.preventDefault(); event.stopPropagation(); changeQuery(""); }
             }} /></label>
         <div className="cu-json-toolbar-trailing">
-            {query && <div className="cu-json-match-navigation" role="group" aria-label="JSON match navigation">
-                <span className="cu-json-find-position" role="status" aria-label="JSON search results" title={searchStatus}>{searchStatus}</span>
+            {query && <div className="cu-field-navigation cu-json-match-navigation" role="group" aria-label="JSON match navigation">
                 <button type="button" className="cu-icon-button" aria-label="Previous match" title="Previous match (Shift+Enter)"
                     disabled={!index?.count} onClick={() => move(-1)}><ViewerIcon name="left" /></button>
+                <span role="status" aria-label="JSON search results" title={searchStatus}>{searchStatus}</span>
                 <button type="button" className="cu-icon-button" aria-label="Next match" title="Next match (Enter)"
                     disabled={!index?.count} onClick={() => move(1)}><ViewerIcon name="right" /></button>
             </div>}
@@ -169,7 +171,8 @@ export function JsonPane({ value, viewState }: JsonPaneProps) {
         {search?.error && <div className="cu-inline-error" role="alert">JSON search failed: {search.error}</div>}
         <div className="cu-rich-result-scroll" ref={attach} onScroll={event => {
             state.scroll = { top: event.currentTarget.scrollTop, left: event.currentTarget.scrollLeft };
-        }}><PagedJsonTree value={value} state={state.tree} match={match} onViewString={onViewString} /></div>
+        }}><PagedJsonTree value={value} state={state.tree} match={match} onViewString={onViewString}
+            sourceNavigation={sourceNavigation} /></div>
         {toolbar}
         {stringChoice && stringChoice.root === value && <JsonStringDialog key={stringChoice.selection.path}
             selection={stringChoice.selection} onClose={closeString} />}

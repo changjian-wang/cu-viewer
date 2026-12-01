@@ -7,6 +7,7 @@ import { comparisonStatusText } from "../model/fieldComparison";
 import type { FieldComparison } from "../model/fieldComparison";
 import type { ReviewSettings } from "../interaction/reviewFields";
 import { popoverPosition } from "../source/sourceOverlays";
+import type { SourcePopoverPosition } from "../source/sourceOverlays";
 import type { CuField, CuPoint } from "../model/types";
 import type { PageSize } from "../source/geometry";
 import { ViewerIcon } from "./ViewerIcon";
@@ -30,7 +31,7 @@ interface SourcePopoverProps {
 export function SourcePopover(props: SourcePopoverProps) {
     const element = useRef<HTMLElement>(null);
     const measurement = useRef<(PageSize & { onMeasure: SourcePopoverProps["onMeasure"] }) | null>(null);
-    const [position, setPosition] = useState<CuPoint | null>(null);
+    const [position, setPosition] = useState<SourcePopoverPosition | null>(null);
     const [error, setError] = useState<string | null>(null);
     useLayoutEffect(() => {
         const popup = element.current;
@@ -57,7 +58,7 @@ export function SourcePopover(props: SourcePopoverProps) {
                 const next = popoverPosition(anchor, { width: viewport.clientWidth, height: viewport.clientHeight },
                     size);
                 popup.style.setProperty("--cu-arrow-left", `${Math.max(8, Math.min(size.width - 16, anchor.x - (next?.x ?? anchor.x) + 18))}px`);
-                setPosition(next ? { x: next.x + viewport.scrollLeft, y: next.y + viewport.scrollTop } : null);
+                setPosition(next ? { ...next, x: next.x + viewport.scrollLeft, y: next.y + viewport.scrollTop } : null);
                 setError(null);
             } catch (failure) {
                 setPosition(null);
@@ -98,6 +99,7 @@ export function SourcePopover(props: SourcePopoverProps) {
     return <>
         <aside id={props.id} ref={element} role="tooltip" aria-label={props.labelMode ? "Label preview" : paragraph ? "Paragraph preview" : "Field preview"}
             className={`cu-source-popover${pair ? " cu-source-comparison-popover" : ""}`}
+            data-side={position?.side}
             style={{ left: position?.x ?? 0, top: position?.y ?? 0, visibility: position ? "visible" : "hidden" }}>
             {!paragraph && <span className="cu-popover-heading">
                 {fieldLabel(props.field)}

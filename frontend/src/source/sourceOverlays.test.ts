@@ -415,18 +415,27 @@ describe("multi-fragment source preview anchors", () => {
 
 describe("source-anchored preview placement", () => {
     const viewport = { width: 600, height: 400 }, popup = { width: 330, height: 100 };
-    it("places the complete card below, aligned to the source left edge", () => {
-        expect(popoverPosition({ x: 50, y: 200, width: 100, height: 20 }, viewport, popup)).toEqual({ x: 50, y: 232 });
+    it("prefers below when both sides fit, aligned to the source left edge", () => {
+        expect(popoverPosition({ x: 50, y: 200, width: 100, height: 20 }, viewport, popup))
+            .toEqual({ x: 50, y: 232, side: "below" });
     });
 
-    it("flips below at the top edge and clamps to the viewport", () => {
-        expect(popoverPosition({ x: 500, y: 0, width: 50, height: 20 }, viewport, popup)).toEqual({ x: 262, y: 32 });
+    it("places the card below at the top edge and clamps it horizontally", () => {
+        expect(popoverPosition({ x: 500, y: 0, width: 50, height: 20 }, viewport, popup))
+            .toEqual({ x: 262, y: 32, side: "below" });
     });
-    it("does not flip above or beside a source without enough below-value space", () => {
-        expect(popoverPosition({ x: 0, y: 0, width: 100, height: 400 }, viewport, popup)).toBeNull();
+    it("places the complete card above when it cannot fit below", () => {
+        expect(popoverPosition({ x: 50, y: 330, width: 100, height: 20 }, viewport, popup))
+            .toEqual({ x: 50, y: 218, side: "above" });
+    });
+    it("does not overlap the source when neither side has room for the card", () => {
+        expect(popoverPosition({ x: 50, y: 80, width: 100, height: 250 }, viewport, popup)).toBeNull();
     });
     it("absorbs browser subpixel rounding without clipping or overlapping the source", () => {
-        expect(popoverPosition({ x: 50, y: 260.000004, width: 100, height: 20 }, viewport, popup)).toEqual({ x: 50, y: 292 });
+        expect(popoverPosition({ x: 50, y: 260.000004, width: 100, height: 20 }, viewport, popup))
+            .toEqual({ x: 50, y: 292, side: "below" });
+        expect(popoverPosition({ x: 50, y: 119.999996, width: 100, height: 20 }, { ...viewport, height: 190 }, popup))
+            .toEqual({ x: 50, y: 8, side: "above" });
     });
     it("does not display a preview anchored entirely outside the visible viewport", () => {
         expect(popoverPosition({ x: -200, y: 20, width: 100, height: 20 }, viewport, popup)).toBeNull();

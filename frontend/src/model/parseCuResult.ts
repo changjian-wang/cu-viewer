@@ -211,7 +211,7 @@ interface FieldFrame {
     exit?: object;
 }
 
-function parseSource(
+export function parseSource(
     raw: unknown, content: CuContent, path: string, issues: CuParseIssue[],
     pages: ReadonlyMap<number, CuPage> = new Map(content.pages.map(page => [page.pageNumber, page])),
 ): { source?: string; regions: CuRegion[] } {

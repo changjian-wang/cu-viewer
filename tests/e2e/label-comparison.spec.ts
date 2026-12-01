@@ -618,6 +618,42 @@ test("Extracted Value tooltips use short lines for comparison, confidence, and s
     }
 });
 
+test("RemittanceAddress previews above the source when the lower edge is too close", async ({ page }) => {
+    await page.setViewportSize({ width: 1600, height: 768 });
+    await page.goto("/?sample=labels");
+    await ready(page);
+    const viewport = page.getByRole("group", { name: "Source viewport", exact: true });
+    const value = page.getByRole("button", { name: "Select extracted value of RemittanceAddress", exact: true });
+    const popup = page.getByRole("tooltip", { name: "Field preview", exact: true });
+    const regions = page.getByTestId("result-overlay").locator('polygon[data-outline-id="/contents/0/fields/RemittanceAddress"]');
+    const scrollPosition = () => viewport.evaluate(element => ({ top: element.scrollTop, left: element.scrollLeft }));
+    const check = async (side: "above" | "below") => {
+        await expect(regions).toHaveCount(2);
+        const scroll = await scrollPosition();
+        await value.hover();
+        await expect(popup).toHaveAttribute("data-side", side);
+        await expect(popup.locator(".cu-popover-heading")).toHaveText("RemittanceAddress");
+        await expect(popup).toHaveCSS("pointer-events", "none");
+        const [view, card, bounds] = await Promise.all([viewport.boundingBox(), popup.boundingBox(),
+            regions.evaluateAll(items => items.map(item => {
+                const { top, bottom } = item.getBoundingClientRect();
+                return { top, bottom };
+            }))]);
+        if (!view || !card) throw new Error("The source viewport and preview are not visible.");
+        expect(card.y).toBeGreaterThanOrEqual(view.y + 7);
+        expect(card.y + card.height).toBeLessThanOrEqual(view.y + view.height - 7);
+        expect(side === "above" ? Math.min(...bounds.map(item => item.top)) - card.y - card.height :
+            card.y - Math.max(...bounds.map(item => item.bottom))).toBeCloseTo(12, 0);
+        expect(await popup.evaluate((element, edge) => getComputedStyle(element, "::before").getPropertyValue(edge),
+            side === "above" ? "bottom" : "top")).toBe("-5px");
+        expect(await scrollPosition()).toEqual(scroll);
+    };
+    await check("above");
+    await page.setViewportSize({ width: 1600, height: 1080 });
+    await ready(page);
+    await check("below");
+});
+
 test("the invoice tooltip reuses the Extracted Value background without coloring the label or frame", async ({ page }) => {
     await page.goto("/?sample=labels");
     await ready(page);

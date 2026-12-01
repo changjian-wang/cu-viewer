@@ -86,12 +86,14 @@ export function JsonStringDialog({ selection, onClose }: {
                 onKeyDown={event => {
                     if (event.key === "Enter") { event.preventDefault(); move(event.shiftKey ? -1 : 1); }
                 }} /></label>
-            <span role="status" aria-label="Full text search results">{!query ? "0 / 0" : currentSearch?.error ? "Search failed" :
-                !index ? "Searching..." : !index.count ? "No matches" : `${current + 1} / ${index.count.toLocaleString("en-US")}`}</span>
-            <button type="button" className="cu-icon-button" aria-label="Previous text match" disabled={!index?.count}
-                onClick={() => move(-1)}><ViewerIcon name="left" /></button>
-            <button type="button" className="cu-icon-button" aria-label="Next text match" disabled={!index?.count}
-                onClick={() => move(1)}><ViewerIcon name="right" /></button>
+            <div className="cu-field-navigation" role="group" aria-label="Full text match navigation">
+                <button type="button" className="cu-icon-button" aria-label="Previous text match" disabled={!index?.count}
+                    onClick={() => move(-1)}><ViewerIcon name="left" /></button>
+                <span role="status" aria-label="Full text search results">{!query ? "0 / 0" : currentSearch?.error ? "Search failed" :
+                    !index ? "Searching..." : !index.count ? "No matches" : `${current + 1} / ${index.count.toLocaleString("en-US")}`}</span>
+                <button type="button" className="cu-icon-button" aria-label="Next text match" disabled={!index?.count}
+                    onClick={() => move(1)}><ViewerIcon name="right" /></button>
+            </div>
         </div>
         {query && currentSearch?.error && <div className="cu-inline-error" role="alert">Full-text search failed: {currentSearch.error}</div>}
         <JsonStringText text={literal} viewportRef={viewport} searchIndex={index} activeMatch={activeMatch} />

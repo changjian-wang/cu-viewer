@@ -5,6 +5,7 @@ import { createPageGeometry, getFitZoom, getRevealOffset, getScrollablePageLayou
 import type { LoadedSource } from "../source/source";
 import { hasSourcePage, unavailableSourcePageMessage } from "../source/source";
 import type { CuContent, CuField, CuPoint, CuRegion } from "../model/types";
+import type { JsonSourceTarget } from "../model/jsonSources";
 import { fieldLabel, fieldRegions, isFieldGroup } from "../interaction/interaction";
 import type { ReviewSettings } from "../interaction/reviewFields";
 import { FIELD_REVIEW_COLORS, isLowConfidence } from "../interaction/reviewFields";
@@ -35,6 +36,8 @@ interface SourcePaneProps {
     hasSelection: boolean;
     pinnedRegions: readonly CuRegion[];
     view: ResultView | undefined;
+    jsonSource?: JsonSourceTarget | null | undefined;
+    jsonSourceToReveal?: JsonSourceTarget | undefined;
     outlines: readonly SourceOutline[];
     previewId: string;
     onDismissPreview: () => void;
@@ -205,18 +208,21 @@ export function SourcePane(props: SourcePaneProps) {
     const monetaryPairs = useMemo(() => monetarySourcePairs(background.outlines, props.comparison),
         [background.outlines, props.comparison]);
     const selectedPolygons = useMemo(() => {
-        const project = (field: CuField | null, regions: readonly CuRegion[]) => {
-            if (!field || !projectionSize) return [];
-            const content = field.origin === "label" ? props.labelContent ?? props.content : props.content;
+        const project = (content: CuContent | undefined, regions: readonly CuRegion[]) => {
+            if (!projectionSize || !regions.length) return [];
             const cuPage = content?.pages.find(value => value.pageNumber === props.pageNumber);
             if (!cuPage) return [];
             const ownGeometry = createPageGeometry(cuPage, projectionSize, { zoom: 1, rotation, pan: { x: 0, y: 0 } });
             return regions.flatMap((region, regionIndex) => region.pageNumber === props.pageNumber ?
                 [{ regionIndex, polygon: projectRegion(region, ownGeometry).polygon }] : []);
         };
+        const fieldContent = (field: CuField | null) => field?.origin === "label" ? props.labelContent ?? props.content : props.content;
         try {
-            const pinned = project(props.pinned, props.pinnedRegions);
-            const preview = props.preview ? project(props.active, props.regions) : [];
+            const pinned = props.pinned ? project(fieldContent(props.pinned), props.pinnedRegions) : [];
+            const preview = props.preview && props.active ? project(fieldContent(props.active), props.regions) : [];
+            const json = props.jsonSource ? project(props.jsonSource.content, props.jsonSource.regions) : [];
+            const jsonReveal = !props.jsonSourceToReveal ? [] : props.jsonSourceToReveal === props.jsonSource ? json :
+                project(props.jsonSourceToReveal.content, props.jsonSourceToReveal.regions);
             const framesFor = (field: CuField | null, regions: typeof pinned) => {
                 const compared = field && props.comparison?.byFieldId.get(field.id);
                 const related = monetaryPairs.filter(pair => pair.amount.field.id === compared?.extracted?.id);
@@ -285,16 +291,17 @@ export function SourcePane(props: SourcePaneProps) {
                 preview.filter(item => item.regionIndex === props.regionIndex);
             const objectFrame = objectPreview ? sourceObjectPreviewFrame(preview) : undefined;
             return {
-                pinned, preview, frames: decorate(framesFor(props.pinned, pinned), props.pinned),
+                pinned, preview, json, jsonReveal, frames: decorate(framesFor(props.pinned, pinned), props.pinned),
                 previewFrames: decorate(objectFrame ? [objectFrame] : framesFor(props.active, previewRegions), props.active),
                 card: showCard ? objectFrame?.polygon ??
                     sourcePopoverPoints(props.preview ? preview : pinned, props.regionIndex, props.active?.origin === "label") : undefined,
                 error: null,
             };
-        } catch (error) { return { pinned: [], preview: [], frames: [], previewFrames: [], card: undefined, error: error instanceof Error ? error.message : String(error) }; }
+        } catch (error) { return { pinned: [], preview: [], json: [], jsonReveal: [], frames: [], previewFrames: [],
+            card: undefined, error: error instanceof Error ? error.message : String(error) }; }
     }, [background, monetaryPairs, projectionSize, rotation, props.content, props.labelContent, props.view, props.pinned, props.pinnedRegions,
         props.preview, props.active, props.regions, props.regionIndex, props.pageNumber, props.comparison, props.settings.threshold,
-        showCard, valuePreview, objectPreview, fieldReview]);
+        props.jsonSource, props.jsonSourceToReveal, showCard, valuePreview, objectPreview, fieldReview]);
     const coveredPinnedFrames = props.source?.kind === "pdf" && props.view === "fields" &&
         valuePreview && props.pointerPreview && !previewInSelection && !pinnedGroup ?
         selectedPolygons.frames.filter(frame => selectedPolygons.previewFrames.some(previewFrame =>
@@ -321,7 +328,10 @@ export function SourcePane(props: SourcePaneProps) {
     const interactingPolygons = background.outlines.filter(outline =>
         interactingReviewFields.some(field => outline.field.id === field.id || outline.field.id.startsWith(`${field.id}/`)) ||
         interactingMoney.some(pair => pair.amount === outline || pair.currency === outline)).map(outline => outline.polygon);
-    const activePolygons = props.preview ? selectedPolygons.preview : selectedPolygons.pinned;
+    const activePolygons = props.jsonSourceToReveal ? selectedPolygons.jsonReveal :
+        props.preview ? selectedPolygons.preview : selectedPolygons.pinned;
+    const jsonSourceLocated = props.jsonSource && props.jsonSource.path === props.jsonSourceToReveal?.path;
+    const revealCard = !props.jsonSourceToReveal && showCard;
     const cardPolygon = selectedPolygons.card;
     const measureCard = useCallback((next: PageSize): void => {
         const fieldId = props.active?.id;
@@ -331,17 +341,17 @@ export function SourcePane(props: SourcePaneProps) {
     useLayoutEffect(() => {
         const request = props.revealRequest, viewport = container.current, paper = renderedPage.current;
         if (request === null || request === handledReveal.current || !ready || !viewport || !paper ||
-            !activePolygons.length || (showCard && !cardPolygon)) return;
-        if (props.preview && props.active?.id !== props.pinned?.id) return;
-        if (showCard && popupSize?.fieldId !== props.active?.id) return;
+            !activePolygons.length || (revealCard && !cardPolygon)) return;
+        if (!props.jsonSourceToReveal && props.preview && props.active?.id !== props.pinned?.id) return;
+        if (revealCard && popupSize?.fieldId !== props.active?.id) return;
         try {
-            const points = showCard && cardPolygon ? cardPolygon : activePolygons.flatMap(item => item.polygon);
+            const points = revealCard && cardPolygon ? cardPolygon : activePolygons.flatMap(item => item.polygon);
             let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity;
             for (const point of points) {
                 left = Math.min(left, point.x); right = Math.max(right, point.x);
                 top = Math.min(top, point.y); bottom = Math.max(bottom, point.y);
             }
-            const height = showCard ? popupSize?.height ?? 0 : 0;
+            const height = revealCard ? popupSize?.height ?? 0 : 0;
             const space = height ? height + SOURCE_POPOVER_GAP + 8 : 8;
             const nextReserve = Math.max(0, bottom + space - display.height - 30);
             if (Math.abs(nextReserve - reserve) > 0.01) {
@@ -356,7 +366,8 @@ export function SourcePane(props: SourcePaneProps) {
             handledReveal.current = request;
             setNavigationError(null);
         } catch (error) { handledReveal.current = request; setNavigationError(error instanceof Error ? error.message : String(error)); }
-    }, [props.revealRequest, props.preview, props.active, props.pinned, ready, activePolygons, cardPolygon, showCard, popupSize, display.height, zoom, reserve, shiftPaper]);
+    }, [props.revealRequest, props.preview, props.active, props.pinned, props.jsonSourceToReveal, ready, activePolygons,
+        cardPolygon, revealCard, popupSize, display.height, zoom, reserve, shiftPaper]);
     const zoomRef = useRef(zoom);
     zoomRef.current = zoom;
     const applyZoom = (value: number, client?: CuPoint): void => {
@@ -614,6 +625,14 @@ export function SourcePane(props: SourcePaneProps) {
                             stroke="var(--cu-selected-stroke)" strokeWidth={props.pinned?.origin === "label" ? 1 : 1.8}
                             vectorEffect={props.pinned?.origin === "label" ? "non-scaling-stroke" : undefined}
                             strokeLinejoin={props.pinned?.origin === "label" ? "round" : undefined} />)}
+                    </svg>}
+                    {layersReady && selectedPolygons.json.length > 0 && <svg className="cu-overlay cu-source-interaction"
+                        data-testid="json-source-overlay" data-json-source-path={props.jsonSource?.path}
+                        aria-hidden="true" focusable="false" width={layerFrame?.size.width} height={layerFrame?.size.height}>
+                        {selectedPolygons.json.map(item => <polygon key={item.regionIndex} data-region-index={item.regionIndex}
+                            points={item.polygon.map(point => `${point.x},${point.y}`).join(" ")} fill="none"
+                            strokeWidth={jsonSourceLocated ? 2 : 1.5} strokeDasharray={jsonSourceLocated ? undefined : "3 2"}
+                            stroke={jsonSourceLocated ? "var(--cu-selected-stroke)" : "var(--cu-hover-stroke)"} />)}
                     </svg>}
                 </div>
             </div>

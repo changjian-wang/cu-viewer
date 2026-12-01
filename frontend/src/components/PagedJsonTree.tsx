@@ -7,13 +7,85 @@ import { textBoundary } from "../markdown/model";
 import { isJsonContainer, jsonChildPath, JSON_ENTRIES_PER_PAGE } from "../model/jsonTree";
 import type { JsonNodeViewState, JsonSearchMatch, JsonTreeViewState } from "../model/jsonTree";
 import { jsonSpanPreview } from "../model/jsonSpans";
+import { resolveJsonSource } from "../model/jsonSources";
+import type { JsonSourceTarget } from "../model/jsonSources";
+import type { CuContent } from "../model/types";
+import { unavailableSourcePageMessage } from "../source/source";
 import { SOURCE_POPOVER_GAP } from "../source/sourceOverlays";
 import type { JsonStringSelection } from "./JsonStringDialog";
+import { ViewerIcon } from "./ViewerIcon";
 
 const STRING_SUMMARY_CHARACTERS = 240;
 
 interface SpanPreviewOwner { current: { id: string; close: () => void } | null }
 const SpanPreviewContext = createContext<SpanPreviewOwner | null>(null);
+
+export interface JsonSourceNavigation {
+    contents: readonly CuContent[];
+    pageNumber: number;
+    sourceReady: boolean;
+    previewPath: string | null;
+    locatedPath: string | null;
+    isPageAvailable: (pageNumber: number) => boolean;
+    onPreview: (path: string, target: JsonSourceTarget | null) => void;
+    onLeave: (path: string) => void;
+    onLocate: (target: JsonSourceTarget, pageNumber: number) => void;
+}
+
+const JsonSourceContext = createContext<JsonSourceNavigation | null>(null);
+
+function JsonSourceRow({ value, path, level, label, children }: {
+    value: unknown; path: string; level: number; label: ReactNode; children: ReactNode;
+}) {
+    const navigation = useContext(JsonSourceContext);
+    const contents = navigation?.contents;
+    const source = useMemo(() => contents ? resolveJsonSource(path, value, contents) : undefined, [contents, path, value]);
+    const trigger = useRef<HTMLButtonElement>(null);
+    const pointerInside = useRef(false);
+    const leave = navigation?.onLeave;
+    const target = source?.target;
+    useEffect(() => () => leave?.(path), [leave, path, target]);
+    if (!navigation || !source) return <li className="cu-json-node" role="treeitem" aria-level={level}
+        data-json-path={path}>{label}{children}</li>;
+
+    const show = () => navigation.onPreview(path, source.target);
+    const active = navigation.previewPath === path;
+    const located = navigation.locatedPath === path;
+    const pages = [...new Set(target?.regions.map(region => region.pageNumber))];
+    const availablePages = navigation.sourceReady ? pages.filter(navigation.isPageAvailable) : [];
+    const destination = availablePages.includes(navigation.pageNumber) ? navigation.pageNumber : availablePages[0];
+    const warnings = active ? [...source.warnings, ...(navigation.sourceReady ?
+        pages.filter(page => !navigation.isPageAvailable(page)).map(unavailableSourcePageMessage) :
+        pages.length ? ["Source is not ready for navigation."] : [])] : [];
+    return <li className="cu-json-node cu-json-source-row" role="treeitem" aria-level={level}
+        tabIndex={destination === undefined ? 0 : undefined} data-json-path={path} data-json-source-active={active || undefined}
+        data-json-source-located={located || undefined}
+        onMouseEnter={() => { pointerInside.current = true; show(); }}
+        onMouseLeave={event => {
+            pointerInside.current = false;
+            if (!event.currentTarget.querySelector(":focus-visible") && !event.currentTarget.matches(":focus-visible")) leave?.(path);
+        }}
+        onFocus={event => { if (!event.currentTarget.contains(event.relatedTarget)) show(); }}
+        onBlur={event => { if (!pointerInside.current && !event.currentTarget.contains(event.relatedTarget)) leave?.(path); }}
+        onClick={target && destination !== undefined ? event => {
+            const button = event.target instanceof Element ? event.target.closest("button") : null;
+            if (event.defaultPrevented || (button && button !== trigger.current)) return;
+            if (!button) {
+                const selection = event.currentTarget.ownerDocument.getSelection();
+                if (selection && !selection.isCollapsed && selection.containsNode(event.currentTarget, true)) return;
+                trigger.current?.focus({ preventScroll: true });
+            }
+            show();
+            navigation.onLocate(target, destination);
+        } : undefined}>
+        {target && destination !== undefined ? <button ref={trigger} type="button" className="cu-json-source-trigger"
+            aria-label="Locate source" aria-current={located ? "location" : undefined} title={`Locate source on page ${destination}`}>
+            <ViewerIcon name={located ? "checkCircle" : "locate"} />{label}
+        </button> : label}
+        {children}
+        {warnings.length > 0 && <span className="cu-json-source-warning" role="status">{warnings.join(" ")}</span>}
+    </li>;
+}
 
 function JsonSpanTooltip({ text, children }: {
     text: string; children: (descriptionId?: string) => ReactNode;
@@ -169,8 +241,8 @@ function JsonScalar({ value, root, path, level, label, match, onViewString }: Js
     const active = match?.path === path ? match : null;
     const valueMatch = active?.part === "value" ? active : null;
     const excerpt = long && valueMatch !== null && valueMatch.range.end >= (text?.length ?? 0);
+    const key = label === undefined ? null : <JsonLabel label={label} match={active?.part === "key" ? active : null} />;
     const content = (descriptionId?: string) => <>
-        {label !== undefined && <JsonLabel label={label} match={active?.part === "key" ? active : null} />}
         <span className={`cu-json-${style}`} aria-describedby={descriptionId}>
             {matchingText(text, valueMatch, excerpt)}
         </span>
@@ -180,8 +252,11 @@ function JsonScalar({ value, root, path, level, label, match, onViewString }: Js
                 onClick={event => onViewString({ value, path, label, trigger: event.currentTarget })}>View Full Text</button>
         </span></>}
     </>;
+    if (label === "source") return <JsonSourceRow value={value} path={path} level={level} label={key}>{content()}</JsonSourceRow>;
     return <li className="cu-json-node" role="treeitem" aria-level={level} data-json-path={path} aria-description={hint}>
-        {hint === undefined ? content() : <JsonSpanTooltip text={hint}>{content}</JsonSpanTooltip>}
+        {hint === undefined ? <>{key}{content()}</> : <JsonSpanTooltip text={hint}>
+            {id => <>{key}{content(id)}</>}
+        </JsonSpanTooltip>}
     </li>;
 }
 
@@ -239,13 +314,14 @@ function JsonNode(props: JsonNodeProps) {
         : <JsonScalar {...props} />;
 }
 
-export function PagedJsonTree({ value, state, match, onViewString }: {
+export function PagedJsonTree({ value, state, match, onViewString, sourceNavigation }: {
     value: unknown; state: JsonTreeViewState; match: JsonSearchMatch | null; onViewString: (selection: JsonStringSelection) => void;
+    sourceNavigation?: JsonSourceNavigation | undefined;
 }) {
     const root = useRef<HTMLUListElement>(null);
     const previewOwner = useRef<SpanPreviewOwner["current"]>(null);
-    return <SpanPreviewContext.Provider value={previewOwner}>
-        <div className="cu-json-notice" role="status">Expand nodes to inspect the original data. Collections are paged; hover spans for their Markdown text. Long strings open in a full-text viewer.</div>
+    return <JsonSourceContext.Provider value={sourceNavigation ?? null}><SpanPreviewContext.Provider value={previewOwner}>
+        <div className="cu-json-notice" role="status">Expand nodes to inspect the original data. Collections are paged; hover spans for their Markdown text{sourceNavigation?.contents.length ? " or source rows to locate regions" : ""}. Long strings open in a full-text viewer.</div>
         <ul ref={root} className="cu-json-tree cu-json-paged" role="tree" aria-label="Original Analyze result JSON"
             onKeyDown={event => {
                 if (!(event.target instanceof HTMLElement) || !event.target.matches(".cu-json-toggle") ||
@@ -260,5 +336,5 @@ export function PagedJsonTree({ value, state, match, onViewString }: {
             }}>
             <JsonNode value={value} root={value} state={state} match={match} path="" level={1} onViewString={onViewString} />
         </ul>
-    </SpanPreviewContext.Provider>;
+    </SpanPreviewContext.Provider></JsonSourceContext.Provider>;
 }

@@ -9,6 +9,7 @@ import { focusedFieldId } from "./interaction/fieldNavigation";
 import { CuResultParseError, parseCuResult } from "./model/parseCuResult";
 import { parseLabels } from "./model/parseLabels";
 import { compareFields } from "./model/fieldComparison";
+import type { JsonSourceTarget } from "./model/jsonSources";
 import { inspectJson, validateLargeJson } from "./model/resultLimits";
 import type { JsonValidation } from "./model/resultLimits";
 import type { LoadedSource } from "./source/source";
@@ -26,6 +27,12 @@ import "./styles.css";
 
 const comparisonReviewSettings = { ...defaultReviewSettings, paneRatio: 0.45 };
 const escapePointerFocusAttribute = "data-escape-pointer-focus";
+
+interface JsonSourceInteraction {
+    context: object;
+    preview: { path: string; target: JsonSourceTarget | null } | null;
+    selection: { target: JsonSourceTarget; request: number } | null;
+}
 
 export function ContentUnderstandingResultViewer(props: ContentUnderstandingResultViewerProps) {
     return <ResultViewer {...props} />;
@@ -101,6 +108,16 @@ export function ResultViewer(props: ContentUnderstandingResultViewerProps & { re
         props.reconcileSavedOrder);
     const context = useMemo(() => ({}), [props.source, props.result, props.labels, analysisContent, labelData.model]);
     const jsonContext = useMemo(() => ({}), [props.source, props.result, props.labels]);
+    const [jsonSourceState, setJsonSource] = useState<JsonSourceInteraction | null>(null);
+    const jsonSource = view === "result" && jsonSourceState?.context === jsonContext ? jsonSourceState : null;
+    const previewJsonSource = useCallback((path: string, target: JsonSourceTarget | null) => {
+        setJsonSource(current => current?.context === jsonContext && current.preview?.path === path && current.preview.target === target ?
+            current : { context: jsonContext, preview: { path, target }, selection: current?.context === jsonContext ? current.selection : null });
+    }, [jsonContext]);
+    const leaveJsonSource = useCallback((path: string) => {
+        setJsonSource(current => current?.context === jsonContext && current.preview?.path === path ?
+            { ...current, preview: null } : current);
+    }, [jsonContext]);
     const workflow = useValueWorkflow(context);
     useEffect(() => {
         if (view !== requestedView) setView(view);
@@ -115,6 +132,7 @@ export function ResultViewer(props: ContentUnderstandingResultViewerProps & { re
     const previewOrigin = useRef<"pointer" | "focus">("pointer");
     const dismissPreview = useCallback(() => {
         dispatch({ type: "dismiss-preview" });
+        setJsonSource(current => current?.preview ? { ...current, preview: null } : current);
     }, []);
     const [width, setWidth] = useState(1280);
     useLayoutEffect(() => {
@@ -136,6 +154,7 @@ export function ResultViewer(props: ContentUnderstandingResultViewerProps & { re
         let loaded: LoadedSource | null = null;
         setRenderReady(false);
         setReveal(null);
+        setJsonSource(null);
         dispatch({ type: "clear" });
         dispatch({ type: "page", pageNumber: 1 });
         void loadSource(props.source, controller.signal).then(value => {
@@ -157,6 +176,7 @@ export function ResultViewer(props: ContentUnderstandingResultViewerProps & { re
     useEffect(() => {
         dispatch({ type: "clear" });
         setReveal(null);
+        setJsonSource(null);
     }, [props.result, props.labels]);
     const onRenderReady = useCallback((ready: boolean) => setRenderReady(ready), []);
     const isPageAvailable = (pageNumber: number | undefined): boolean => hasSourcePage(source?.pages, pageNumber);
@@ -188,6 +208,7 @@ export function ResultViewer(props: ContentUnderstandingResultViewerProps & { re
         if (!next) throw new Error("The chosen result content does not exist.");
         setContentChoice({ result: props.result, index });
         setReveal(null);
+        setJsonSource(null);
         dispatch({ type: "clear" });
         workflow.clear();
         const firstPage = next.pages.find(page => isPageAvailable(page.pageNumber));
@@ -224,7 +245,14 @@ export function ResultViewer(props: ContentUnderstandingResultViewerProps & { re
         selectField(field, index, "source-table", revealSource);
     };
     const clearSelection = (): void => {
-        workflow.clear(); setReveal(null); setTableLocation(null); dispatch({ type: "clear" });
+        workflow.clear(); setReveal(null); setJsonSource(null); setTableLocation(null); dispatch({ type: "clear" });
+    };
+    const locateJsonSource = (target: JsonSourceTarget, pageNumber: number): void => {
+        const request = ++revealSequence.current;
+        setJsonSource(current => ({ context: jsonContext,
+            preview: current?.context === jsonContext ? current.preview : null, selection: { target, request } }));
+        setReveal(null);
+        dispatch({ type: "page", pageNumber });
     };
     const previewField = (field: CuField, regionIndex?: number, origin: "pointer" | "focus" = "pointer"): void => {
         previewOrigin.current = origin;
@@ -292,21 +320,25 @@ export function ResultViewer(props: ContentUnderstandingResultViewerProps & { re
             pageNumber={state.pageNumber} active={active} preview={Boolean(hovered)}
             pointerPreview={previewOrigin.current === "pointer"}
             pinned={pinned} pinnedRegions={fieldRegions(pinned)}
-            hasSelection={Boolean(selected)}
+            hasSelection={Boolean(selected || jsonSource?.selection)}
             view={view} outlines={outlines} previewId={previewId}
+            jsonSource={jsonSource?.preview ? jsonSource.preview.target : jsonSource?.selection?.target}
+            jsonSourceToReveal={jsonSource?.selection?.target}
             fieldReview={fieldReview}
             unlabeledPdfFields={unlabeledPdfFields}
             comparison={view === "fields" ? comparison : undefined} referenceMode={view === "fields" && referenceMode}
             onDismissPreview={dismissPreview}
             regions={activeRegions} regionIndex={activeRegionIndex}
             summaryFieldIds={tableLocation?.focused ? tableFieldIds(tableLocation.match) : undefined}
-            revealRequest={reveal?.origin === "source-table" && !reveal.revealSource ? null : revealRequest}
+            revealRequest={jsonSource?.selection?.request ??
+                (reveal?.origin === "source-table" && !reveal.revealSource ? null : revealRequest)}
             onHover={(field, index, keyboard) => previewField(field, index, keyboard ? "focus" : "pointer")}
             onLeave={leavePreview} onSelect={(field, index) => selectField(field, index, "source")} onClear={clearSelection}
             onSelectTable={selectTable}
             settings={preferences.settings} onSettings={preferences.changeSettings}
             onPage={pageNumber => {
                 setReveal(null);
+                setJsonSource(null);
                 dispatch({ type: "page", pageNumber });
             }} onRenderReady={onRenderReady}
         />
@@ -317,11 +349,17 @@ export function ResultViewer(props: ContentUnderstandingResultViewerProps & { re
         <ResultsPane
             result={props.result}
             jsonContext={jsonContext}
+            jsonSourceNavigation={view === "result" ? {
+                contents: parsed.model?.contents ?? [], pageNumber: state.pageNumber, sourceReady: Boolean(source),
+                previewPath: jsonSource?.preview?.path ?? null, locatedPath: jsonSource?.selection?.target.path ?? null,
+                isPageAvailable,
+                onPreview: previewJsonSource, onLeave: leaveJsonSource, onLocate: locateJsonSource,
+            } : undefined}
             hasLabels={hasLabels} labelContent={labelData.model?.content} labelLoading={hasLabels && (!matchingSource || labelPending)}
             fieldContent={fieldContent} comparison={comparison} referenceMode={referenceMode} fieldReview={fieldReview}
             warning={boundLabels && parsed.error ? `Comparison unavailable: ${parsed.error}. Showing reference labels without comparison.` :
                 hasLabels && contentIndex > 0 ? "Labels are associated with the first result content. This content is not compared." : null}
-            view={view} onViewChange={next => { setView(next); dismissPreview(); }}
+            view={view} onViewChange={next => { setView(next); setJsonSource(null); dismissPreview(); }}
             workflow={workflow} preferences={preferences} selectionRequest={revealRequest}
             sourceSelection={reveal?.origin === "source"} sourceTableSelection={reveal?.origin === "source-table"}
             tableLocation={tableLocation} tableScope={tableLocation?.focused ? tableLocation : null}

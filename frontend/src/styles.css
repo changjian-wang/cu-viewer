@@ -33,14 +33,14 @@
 .cu-source-tables polygon:focus-visible { outline: none; stroke: #376fac; stroke-width: 2px; }
 .cu-source-popover { position: absolute; z-index: 5; width: max-content; min-width: 148px; max-width: min(248px, calc(100% - 24px)); padding: 0; border: 1px solid var(--cu-hover-stroke); border-radius: 6px; background: white; color: #243447; box-shadow: 0 4px 14px #2332461c; pointer-events: none; font-size: var(--cu-value-font-size); line-height: 18px; }
 .cu-source-popover::before { content: ""; position: absolute; width: 8px; height: 8px; top: -5px; left: var(--cu-arrow-left, 18px); background: white; border-top: 1px solid var(--cu-hover-stroke); border-left: 1px solid var(--cu-hover-stroke); transform: rotate(45deg); }
-.cu-source-popover:has(.cu-popover-heading)::before { background: var(--cu-selected-bg); }
+.cu-source-popover:not([data-side="above"]):has(.cu-popover-heading)::before { background: var(--cu-selected-bg); }
+.cu-source-popover[data-side="above"]::before { top: auto; bottom: -5px; transform: rotate(225deg); }
 .cu-json-span-trigger { display: inline-flex; align-items: baseline; }
 .cu-json-span-tooltip, .cu-json-span-tooltip::before, .cu-json-span-content { box-sizing: border-box; }
 .cu-json-span-tooltip.cu-source-popover { position: fixed; z-index: 100; min-width: 0; max-width: min(400px, calc(100vw - 16px)); pointer-events: auto; font: var(--cu-value-font-size)/18px "Segoe UI", Arial, sans-serif; }
 .cu-json-span-tooltip::after { content: ""; position: absolute; top: -13px; left: 0; width: 100%; height: 13px; }
 .cu-json-span-tooltip[data-side="right"]::before { top: var(--cu-span-arrow-top); left: -5px; transform: rotate(-45deg); }
 .cu-json-span-tooltip[data-side="right"]::after { top: 0; left: -12px; width: 12px; height: 100%; }
-.cu-json-span-tooltip[data-side="above"]::before { top: auto; bottom: -5px; transform: rotate(225deg); }
 .cu-json-span-tooltip[data-side="above"]::after { top: auto; bottom: -13px; }
 .cu-json-span-content { max-height: min(320px, calc(100vh - 32px), var(--cu-span-content-height, 320px)); overflow: auto; padding: 8px 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .cu-popover-heading { display: block; padding: 6px 10px; border-radius: 5px 5px 0 0; background: var(--cu-selected-bg); font-size: var(--cu-value-font-size); line-height: 18px; color: #4c1d95; font-weight: 400; white-space: normal; overflow-wrap: anywhere; }
@@ -189,6 +189,15 @@
 .cu-json-paged { min-width: 0; padding: 0; list-style: none; white-space: normal; }
 .cu-json-paged .cu-json-toggle { border: 0; padding: 0; background: transparent; font: inherit; text-align: left; }
 .cu-json-paged .cu-json-string { white-space: pre-wrap; overflow-wrap: anywhere; }
+.cu-json-source-row:has(> .cu-json-source-trigger) { cursor: pointer; }
+.cu-json-source-row[data-json-source-active] { background: var(--cu-hover-bg); }
+.cu-json-source-row[data-json-source-located] { background: var(--cu-selected-bg); }
+.cu-json-source-row:focus-visible { outline: 1px solid var(--cu-focus); outline-offset: -1px; border-radius: 3px; }
+.cu-viewer .cu-json-source-trigger { display: inline-flex; align-items: center; gap: 3px; border: 0; border-radius: 3px; padding: 0 2px; background: transparent; color: var(--cu-selected-stroke); }
+.cu-json-source-trigger .cu-icon { width: 13px; height: 13px; }
+.cu-json-source-trigger .cu-json-label { margin: 0; color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+.cu-json-source-trigger:is(:hover, :focus-visible) { background: var(--cu-selected-bg); }
+.cu-json-source-warning { display: block; color: #7b4b00; overflow-wrap: anywhere; }
 .cu-json-paged .cu-result-pagination { padding: 4px 0; }
 .cu-json-string-actions { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: 8px; color: #617087; font: 11px/1.5 "Segoe UI", sans-serif; }
 .cu-json-string-actions > button { border: 0; padding: 2px 0; background: transparent; color: #0067b8; font: inherit; }
@@ -205,8 +214,7 @@
 .cu-json-string-count { flex: none; color: #617087; font-size: 11px; }
 .cu-json-string-search { display: flex; flex: none; align-items: center; gap: 6px; padding: 8px 16px; border-bottom: 1px solid #e0e6ed; font-size: 12px; }
 .cu-json-string-search .cu-search-box { flex: 1; min-width: 80px; }
-.cu-json-string-search > [role="status"] { min-width: 70px; text-align: center; white-space: nowrap; color: #617087; }
-.cu-json-string-search .cu-icon-button { flex: none; width: 28px; height: 28px; padding: 5px; border: 0; background: transparent; }
+.cu-json-string-search .cu-field-navigation { user-select: none; }
 .cu-json-find-match { padding: 0; color: inherit; background: #fff3bf; }
 .cu-json-find-match.is-current { background: #ffdf80; outline: 1px solid #a36900; }
 .cu-json-string-dialog > .cu-rich-result-scroll { padding: 16px; overscroll-behavior: contain; }
@@ -511,12 +519,11 @@
 .cu-json-toolbar { margin-top: auto; }
 .cu-json-toolbar-trailing { grid-column: 2 / -1; display: flex; align-items: center; gap: 8px; }
 .cu-json-bulk-actions { flex: none; margin-inline-start: auto; }
-.cu-json-match-navigation { display: flex; align-items: center; gap: 4px; min-width: 0; }
-.cu-json-match-navigation .cu-icon-button { width: 26px; height: 28px; padding: 3px; }
-.cu-json-find-position { min-width: 0; padding-inline: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; font-variant-numeric: tabular-nums; color: #526276; }
+.cu-json-match-navigation { margin-left: 0; min-width: 0; }
+.cu-json-match-navigation > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .cu-json-bulk-notice .cu-icon-button { width: 25px; height: 26px; padding: 4px; background: transparent; }
 .cu-json-toolbar .cu-json-bulk-actions > .cu-text-button { min-height: 28px; padding: 3px 5px; border: 1px solid #dce3eb; border-radius: 4px; }
-.cu-json-toolbar button:is(:hover, :focus-visible):not(:disabled) { background: #eaf3fc; }
+.cu-json-toolbar .cu-json-bulk-actions > .cu-text-button:is(:hover, :focus-visible):not(:disabled) { background: #eaf3fc; }
 .cu-json-bulk-notice { display: flex; align-items: center; justify-content: space-between; gap: 4px; flex: none; }
 @container cu-fields (max-width: 380px) {
     .cu-json-toolbar .cu-json-bulk-actions { gap: 3px; }

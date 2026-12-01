@@ -46,11 +46,14 @@ for (const sample of ["pdf", "labels"]) {
         const toolbar = pane.getByRole("group", { name: "Result JSON toolbar", exact: true });
         const search = toolbar.getByRole("searchbox", { name: "Search result JSON", exact: true });
         const count = toolbar.getByRole("status", { name: "JSON search results", exact: true });
+        const previous = toolbar.getByRole("button", { name: "Previous match", exact: true });
+        const next = toolbar.getByRole("button", { name: "Next match", exact: true });
         const checkAlignment = async () => {
             await pane.getByRole("tab", { name: "Fields", exact: true }).click();
-            const fieldsSearch = pane.getByRole("group", { name: "Fields toolbar", exact: true }).locator(".cu-search-box");
-            const fields = await fieldsSearch.boundingBox();
-            if (!fields) throw new Error("The Fields search box is missing.");
+            const fieldsToolbar = pane.getByRole("group", { name: "Fields toolbar", exact: true });
+            const fields = await fieldsToolbar.locator(".cu-search-box").boundingBox();
+            const fieldArrow = await fieldsToolbar.getByRole("button", { name: "Previous field", exact: true }).boundingBox();
+            if (!fields || !fieldArrow) throw new Error("The Fields toolbar controls are missing.");
 
             await pane.getByRole("tab", { name: "Result", exact: true }).click();
             for (const query of ["", "AmountDue"]) {
@@ -67,13 +70,21 @@ for (const sample of ["pdf", "labels"]) {
                 if (!bounds || !right) throw new Error("The Result toolbar controls are missing.");
                 expect(bounds.x + bounds.width - right.x - right.width).toBeCloseTo(fields.x - bounds.x, 0);
                 if (query) {
-                    for (const name of ["Previous match", "Next match"]) {
-                        await expect(toolbar.getByRole("button", { name, exact: true })).toBeInViewport({ ratio: 1 });
+                    for (const arrow of [previous, next]) {
+                        await expect(arrow).toBeInViewport({ ratio: 1 });
                     }
-                    const match = await count.boundingBox(), buttons = await actions.boundingBox();
-                    if (!match || !buttons) throw new Error("The match count and bulk actions are missing.");
-                    expect(result.x + result.width).toBeLessThan(match.x);
-                    expect(match.x + match.width).toBeLessThan(buttons.x);
+                    const [before, match, after, buttons] = await Promise.all([
+                        previous.boundingBox(), count.boundingBox(), next.boundingBox(), actions.boundingBox(),
+                    ]);
+                    if (!before || !match || !after || !buttons) throw new Error("The Result navigation or bulk actions are missing.");
+                    expect(result.x + result.width).toBeLessThan(before.x);
+                    expect(before.x + before.width).toBeLessThan(match.x);
+                    expect(match.x + match.width).toBeLessThan(after.x);
+                    expect(after.x + after.width).toBeLessThan(buttons.x);
+                    for (const arrow of [before, after]) {
+                        expect(arrow.width).toBeCloseTo(fieldArrow.width, 0);
+                        expect(arrow.height).toBeCloseTo(fieldArrow.height, 0);
+                    }
                 }
             }
         };

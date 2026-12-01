@@ -19,6 +19,7 @@ import { revealFieldTarget } from "../interaction/fieldNavigation";
 import { useMarkdownDocument } from "../markdown/client";
 import type { FieldComparison } from "../model/fieldComparison";
 import type { JsonPaneState } from "./JsonPane";
+import type { JsonSourceNavigation } from "./PagedJsonTree";
 
 const MarkdownPane = lazy(() => import("./MarkdownPane").then(module => ({ default: module.MarkdownPane })));
 const JsonPane = lazy(() => import("./JsonPane").then(module => ({ default: module.JsonPane })));
@@ -30,6 +31,7 @@ const InfoPane = lazy(() => import("./InfoPane").then(module => ({ default: modu
 interface ResultsPaneProps {
     result: unknown;
     jsonContext?: object;
+    jsonSourceNavigation?: JsonSourceNavigation | undefined;
     hasLabels?: boolean;
     labelContent?: CuContent | undefined;
     labelLoading?: boolean;
@@ -294,7 +296,7 @@ export function ResultsPane(props: ResultsPaneProps) {
                     onPageChange={page => setMarkdownChoice({ context: props.workflow.context, page })} />
             </Suspense>}
             {view === "result" && <Suspense fallback={<div className="cu-state" role="status">Loading Result view…</div>}>
-                <JsonPane value={props.result} viewState={jsonState} />
+                <JsonPane value={props.result} viewState={jsonState} sourceNavigation={props.jsonSourceNavigation} />
             </Suspense>}
             {view && !isFieldView(view) && view !== "markdown" && view !== "result" && <Suspense
                 fallback={<div className="cu-state" role="status">Loading {activeTab?.label} view…</div>}>

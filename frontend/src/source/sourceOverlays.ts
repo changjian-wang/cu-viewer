@@ -273,7 +273,9 @@ export function outsetSourceFrame(polygon: readonly CuPoint[], padding = 1): rea
     });
 }
 
-export function popoverPosition(anchor: SourceAnchor, viewport: PageSize, popup: PageSize): CuPoint | null {
+export interface SourcePopoverPosition extends CuPoint { side: "above" | "below" }
+
+export function popoverPosition(anchor: SourceAnchor, viewport: PageSize, popup: PageSize): SourcePopoverPosition | null {
     if (![anchor.x, anchor.y, anchor.width, anchor.height, viewport.width, viewport.height, popup.width, popup.height]
         .every(Number.isFinite) || anchor.width < 0 || anchor.height < 0 ||
         viewport.width <= 0 || viewport.height <= 0 || popup.width <= 0 || popup.height <= 0) {
@@ -282,9 +284,13 @@ export function popoverPosition(anchor: SourceAnchor, viewport: PageSize, popup:
     const margin = 8;
     if (anchor.x + anchor.width <= 0 || anchor.y + anchor.height <= 0 ||
         anchor.x >= viewport.width || anchor.y >= viewport.height) return null;
-    const y = anchor.y + anchor.height + SOURCE_POPOVER_GAP;
     const bottomLimit = viewport.height - margin - popup.height;
-    if (y < margin || y > bottomLimit + 1 || popup.width > viewport.width - margin * 2) return null;
+    if (bottomLimit < margin || popup.width > viewport.width - margin * 2) return null;
+    const x = Math.max(margin, Math.min(anchor.x, viewport.width - popup.width - margin));
+    const below = anchor.y + anchor.height + SOURCE_POPOVER_GAP;
+    const above = anchor.y - SOURCE_POPOVER_GAP - popup.height;
     // Browser scroll/transform rounding must not hide an otherwise complete card.
-    return { x: Math.max(margin, Math.min(anchor.x, viewport.width - popup.width - margin)), y: Math.min(y, bottomLimit) };
+    if (below <= bottomLimit + 1) return { x, y: Math.min(below, bottomLimit), side: "below" };
+    if (above >= margin - 1) return { x, y: Math.max(margin, above), side: "above" };
+    return null;
 }

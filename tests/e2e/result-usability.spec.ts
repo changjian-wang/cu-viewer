@@ -51,6 +51,160 @@ test.beforeEach(async ({ page }) => {
     await ready(page);
 });
 
+test("Result previews each raw source box and jumps only on request", async ({ page }) => {
+    const related = {
+        ...document(),
+        pages: [1, 2, 5].map(pageNumber => ({ pageNumber, width: 17, height: 22 })),
+        review: {
+            "part/1": { source: "D(5,2,2,1,1);D(2,2,2,1,0.2);D(2,3,3,4,3,4,3.3,3,3.3);D(1,10,1,1,0.2);D(1,10,1.3,1,0.2)" },
+            invalid: { source: "D(2,2,2,0,1)" },
+            missing: { source: "D(5,2,2,1,1)" },
+        },
+    };
+    await upload(page, { status: "Succeeded", result: { apiVersion: "2025-11-01", contents: [document(), related] } });
+    const review = "/result/contents/1/review";
+    await expand(page, ["/result", "/result/contents", "/result/contents/1", review, `${review}/part~11`]);
+    const path = `${review}/part~11/source`;
+    const row = page.locator(`[data-json-path="${path}"]`);
+    const result = page.getByRole("tab", { name: "Result", exact: true });
+    const canvas = page.getByTestId("source-canvas");
+    const overlay = page.getByTestId("json-source-overlay");
+    const regions = overlay.locator("polygon");
+    const trigger = row.getByRole("button", { name: "Locate source", exact: true });
+    await expect(trigger).toBeVisible();
+    await row.hover();
+    await expect(overlay).toHaveAttribute("data-json-source-path", path);
+    await expect(regions).toHaveCount(2);
+    await expect(regions.first()).toHaveAttribute("stroke-dasharray", /\d/);
+    await expect(trigger).not.toHaveAttribute("aria-current", "location");
+    const previewBackground = await row.evaluate(element => getComputedStyle(element).backgroundColor);
+    await expect.poll(() => regions.evaluateAll(items => items.map(item => item.getAttribute("data-region-index")))).toEqual(["3", "4"]);
+    await expect(canvas).toHaveAccessibleName("Rendered source page 1");
+    await expect(row.getByRole("button")).toHaveCount(1);
+    await result.hover();
+    await expect(overlay).toHaveCount(0);
+
+    await row.locator(".cu-json-string").click();
+    await expect(trigger).toBeFocused();
+    await expect(trigger).toHaveAttribute("aria-current", "location");
+    await expect(regions.first()).toHaveCSS("stroke-dasharray", "none");
+    await expect(row).not.toHaveCSS("background-color", previewBackground);
+    await result.hover();
+    await expect(trigger).toHaveAttribute("aria-current", "location");
+    await expect(canvas).toHaveAccessibleName("Rendered source page 1");
+    await expect(regions).toHaveCount(2);
+    await result.press("Escape");
+    await expect(overlay).toHaveCount(0);
+    await expect(trigger).not.toHaveAttribute("aria-current", "location");
+
+    const sourceToolbar = page.getByRole("group", { name: "Source document toolbar", exact: true });
+    await sourceToolbar.getByRole("button", { name: "Previous page", exact: true }).click();
+    await expect(canvas).toHaveAccessibleName("Rendered source page 4");
+    await trigger.focus();
+    await expect(overlay).toHaveCount(0);
+    await expect(canvas).toHaveAccessibleName("Rendered source page 4");
+    await trigger.press("Enter");
+    await expect(trigger).toBeFocused();
+    await expect(canvas).toHaveAccessibleName("Rendered source page 2");
+    await expect(regions).toHaveCount(2);
+    await expect.poll(() => regions.evaluateAll(items => items.map(item => item.getAttribute("data-region-index")))).toEqual(["1", "2"]);
+    await result.focus();
+    await expect(overlay).toHaveAttribute("data-json-source-path", path);
+    await expect(trigger).toHaveAttribute("aria-current", "location");
+    await result.press("Escape");
+    await expect(overlay).toHaveCount(0);
+
+    await expand(page, [`${review}/invalid`, `${review}/missing`]);
+    const invalid = page.locator(`[data-json-path="${review}/invalid/source"]`);
+    await invalid.hover();
+    await expect(invalid.getByRole("button")).toHaveCount(0);
+    await expect(invalid.getByRole("status")).toHaveText("Source rectangle dimensions must be positive.");
+    await expect(overlay).toHaveCount(0);
+    const missing = page.locator(`[data-json-path="${review}/missing/source"]`);
+    await missing.hover();
+    await expect(missing.getByRole("button")).toHaveCount(0);
+    await expect(missing.getByRole("status")).toContainText("Page 5 is not present in the loaded source.");
+    await expect(canvas).toHaveAccessibleName("Rendered source page 2");
+    await expect(overlay).toHaveCount(0);
+});
+
+test("Result locates OCR line and table cell sources without hovering their parents", async ({ page }) => {
+    const result = page.getByRole("tab", { name: "Result", exact: true });
+    await result.click();
+    const root = "/result/contents/0";
+    await expand(page, ["/result", "/result/contents", root]);
+    const overlay = page.getByTestId("json-source-overlay");
+    const line = `${root}/pages/0/lines/0`, cell = `${root}/tables/0/cells/0`;
+    for (const [path, ancestors] of [[line, ["pages", "pages/0", "pages/0/lines"]],
+        [cell, ["tables", "tables/0", "tables/0/cells"]]] as const) {
+        await expand(page, [...ancestors.map(item => `${root}/${item}`), path]);
+        await page.locator(`[data-json-path="${path}"] > .cu-json-toggle`).hover();
+        await expect(overlay).toHaveCount(0);
+        const row = page.locator(`[data-json-path="${path}/source"]`);
+        await row.locator(".cu-json-label").hover();
+        await expect(overlay).toHaveAttribute("data-json-source-path", `${path}/source`);
+        await expect(overlay.locator("polygon")).toHaveCount(1);
+        await result.hover();
+        await expect(overlay).toHaveCount(0);
+    }
+    const pageTwo = `${root}/pages/1`;
+    await expand(page, [pageTwo, `${pageTwo}/lines`, `${pageTwo}/lines/0`]);
+    const offPage = page.locator(`[data-json-path="${pageTwo}/lines/0/source"]`);
+    const locate = offPage.getByRole("button", { name: "Locate source", exact: true });
+    const canvas = page.getByTestId("source-canvas");
+    await locate.hover();
+    await expect(offPage.getByRole("button")).toHaveCount(1);
+    await expect(canvas).toHaveAccessibleName("Rendered source page 1");
+    await expect(overlay).toHaveCount(0);
+    const blank = await offPage.evaluate(element => {
+        const bounds = element.getBoundingClientRect();
+        const point = { x: bounds.width - 8, y: 8 };
+        if (element.ownerDocument.elementFromPoint(bounds.left + point.x, bounds.top + point.y) !== element) {
+            throw new Error("The source row has no clickable whitespace at the test point.");
+        }
+        return point;
+    });
+    await offPage.click({ position: blank });
+    await expect(canvas).toHaveAccessibleName("Rendered source page 2");
+    await expect(overlay).toHaveAttribute("data-json-source-path", `${pageTwo}/lines/0/source`);
+    await expect(overlay.locator("polygon")).toHaveCount(1);
+});
+
+test("Result source coordinates can be selected or opened in full without locating the row", async ({ page }) => {
+    const content = {
+        ...document(),
+        pages: [1, 2].map(pageNumber => ({ pageNumber, width: 8.5, height: 11 })),
+        inspection: { source: Array(250).fill("D(2,1,1,0.5,0.25)").join(";") },
+    };
+    await upload(page, { apiVersion: "2025-11-01", contents: [content] });
+    await expand(page, ["/contents", "/contents/0", "/contents/0/inspection"]);
+    const row = page.locator('[data-json-path="/contents/0/inspection/source"]');
+    const locate = row.getByRole("button", { name: "Locate source", exact: true });
+    const canvas = page.getByTestId("source-canvas");
+    const text = row.locator(".cu-json-string");
+    await text.scrollIntoViewIfNeeded();
+    const { x, y } = await text.evaluate(element => {
+        const line = element.getClientRects()[0];
+        if (!line || line.width < 60) throw new Error("The source coordinate text is not visible.");
+        return { x: line.left + 5, y: line.top + line.height / 2 };
+    });
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + 50, y, { steps: 5 });
+    await page.mouse.up();
+    await expect.poll(() => text.evaluate(element => element.ownerDocument.getSelection()?.toString().length ?? 0))
+        .toBeGreaterThan(0);
+    await expect(canvas).toHaveAccessibleName("Rendered source page 1");
+    await expect(locate).not.toHaveAttribute("aria-current", "location");
+
+    await row.getByRole("button", { name: "View full text for /contents/0/inspection/source", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "source", exact: true });
+    await expect(dialog).toBeVisible();
+    await dialog.press("Escape");
+    await expect(canvas).toHaveAccessibleName("Rendered source page 1");
+    await expect(locate).not.toHaveAttribute("aria-current", "location");
+});
+
 test("Result spans preview their own content in all declared encodings without changing source or raw data", async ({ page }) => {
     for (const [encoding, offset] of [["codePoint", 3], ["utf16", 4], ["utf8", 8]] as const) {
         const value = { result: { apiVersion: "2025-11-01", stringEncoding: encoding, contents: [
@@ -201,6 +355,32 @@ test("Result keeps expansion, collection pages and scroll across tabs/content ch
     await expect(page.locator('[data-json-path="/diagnostic"] > .cu-json-toggle')).toHaveAttribute("aria-expanded", "false");
     await expect(page.locator('[data-json-path="/diagnostic/entries/100"]')).toHaveCount(0);
     await expect.poll(() => scroll.evaluate(element => element.scrollTop)).toBe(0);
+});
+
+test("full-text match arrows frame the count and do not select the body", async ({ page }) => {
+    const raw = "First needle, second needle. " + "padding ".repeat(600);
+    await upload(page, { apiVersion: "2025-11-01", contents: [document(raw)] });
+    await expand(page, ["/contents", "/contents/0"]);
+    await page.getByRole("button", { name: "View full text for /contents/0/markdown", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "markdown", exact: true });
+    const text = dialog.getByRole("region", { name: "Full JSON string", exact: true });
+    const status = dialog.getByRole("status", { name: "Full text search results", exact: true });
+    const previous = dialog.getByRole("button", { name: "Previous text match", exact: true });
+    const next = dialog.getByRole("button", { name: "Next text match", exact: true });
+    await dialog.getByRole("searchbox", { name: "Search full text", exact: true }).fill("needle");
+    await expect(status).toHaveText("1 / 2");
+    for (const [arrow, count] of [[next, "2 / 2"], [previous, "1 / 2"]] as const) {
+        await text.locator("[data-json-search-active]").click();
+        await expect(text).toBeFocused();
+        await arrow.click({ modifiers: ["Shift"] });
+        await expect(status).toHaveText(count);
+        await expect(arrow).toBeFocused();
+        expect(await text.evaluate(element => element.ownerDocument.getSelection()?.toString())).toBe("");
+    }
+    const [before, count, after] = await Promise.all([previous.boundingBox(), status.boundingBox(), next.boundingBox()]);
+    if (!before || !count || !after) throw new Error("The full-text navigation is not visible.");
+    expect(before.x + before.width).toBeLessThan(count.x);
+    expect(count.x + count.width).toBeLessThan(after.x);
 });
 
 test("full-text search reaches late and cross-fragment matches, preserves escapes/copy and keeps a bounded viewport", async ({ page }) => {
