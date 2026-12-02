@@ -28,6 +28,25 @@ describe("original Markdown span previews", () => {
         expect(jsonSpanPreview(result, "/contents/0/fields/a~1b~0/spans")).toContain("span entry is missing");
     });
 
+    it("previews OCR span objects and style span lists from the owning content, not unrelated ranges", () => {
+        const span = { offset: 3, length: 7 };
+        const result = { stringEncoding: "utf16", contents: [
+            { markdown: "An unrelated document" },
+            { markdown: "😀中Invoice", pages: [{ words: [{ span }, { span: { offset: 10, length: 1 } }] }],
+                styles: [{ spans: [{ offset: 0, length: 2 }, span] }], range: span },
+        ] };
+        const word = "/contents/1/pages/0/words/0/span";
+        const style = "/contents/1/styles/0";
+        expect(jsonSpanPreview(result, word)).toBe("Invoice");
+        expect(jsonSpanPreview({ result }, `/result${word}`)).toBe("Invoice");
+        expect(jsonSpanPreview(result, "/contents/1/pages/0/words/1/span")).toContain("Span exceeds");
+        expect(jsonSpanPreview(result, `${style}/spans`)).toBe("😀\nInvoice");
+        expect(jsonSpanPreview(result, `${style}/spans/1`)).toBe("Invoice");
+        expect(jsonSpanPreview(result, style)).toBeUndefined();
+        expect(jsonSpanPreview(result, "/contents/1/range")).toBeUndefined();
+        expect(jsonSpanPreview(result, `${word}/offset`)).toBeUndefined();
+    });
+
     it.each([
         { name: "address lines", fragments: ["Microsoft Finance", "123 Bill St,", "Redmond WA, 98052"] },
         { name: "paragraphs inside one span", fragments: ["First paragraph\n\nSecond paragraph", "Last span"] },

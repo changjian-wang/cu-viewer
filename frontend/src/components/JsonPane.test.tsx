@@ -171,6 +171,29 @@ describe("original JSON result presentation", () => {
         expect(screen.getByRole("alert").textContent).toContain("non-JSON undefined");
     });
 
+    it("previews a single span on hover and keyboard focus without expanding it", () => {
+        const { container } = render(<JsonPane value={{ contents: [{
+            markdown: "An invoice", pages: [{ words: [{ span: { offset: 3, length: 7 } }] }],
+        }] }} />);
+        const owner = "/contents/0/pages/0/words/0";
+        for (const path of ["/contents", "/contents/0", "/contents/0/pages", "/contents/0/pages/0",
+            "/contents/0/pages/0/words", owner]) {
+            const toggle = container.querySelector<HTMLButtonElement>(`[data-json-path="${path}"] > .cu-json-toggle`);
+            if (!toggle) throw new Error(`Missing JSON toggle: ${path}`);
+            fireEvent.click(toggle);
+        }
+        const span = container.querySelector<HTMLElement>(`[data-json-path="${owner}/span"]`)!;
+        const toggle = within(span).getByRole("button", { name: "Expand JSON node" });
+        const trigger = span.querySelector(".cu-json-span-trigger")!;
+        fireEvent.mouseEnter(trigger);
+        expect(screen.getByRole("tooltip", { name: "Span preview" }).textContent).toBe("invoice");
+        fireEvent.mouseLeave(span);
+        expect(screen.queryByRole("tooltip")).toBeNull();
+        act(() => toggle.focus());
+        expect(screen.getByRole("tooltip", { name: "Span preview" }).textContent).toBe("invoice");
+        expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    });
+
     it("exposes the correct raw Markdown span on array/entry hover and keyboard focus without rendering HTML", () => {
         const value = { result: { stringEncoding: "codePoint", contents: [{
             markdown: "😀<b>$610.00</b>", fields: { Amount: { spans: [{ offset: 4, length: 7 }, { offset: 1, length: 3 }] } },

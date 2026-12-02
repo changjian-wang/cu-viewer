@@ -5,7 +5,7 @@ function record(value: unknown): value is Record<string, unknown> {
 }
 
 export function isJsonSpanPath(path: string): boolean {
-    return /^\/(?:result\/)?contents\/(?:0|[1-9]\d*)\/(?:[^/]+\/)*spans(?:\/(?:0|[1-9]\d*))?$/.test(path);
+    return /^\/(?:result\/)?contents\/(?:0|[1-9]\d*)\/(?:[^/]+\/)*(?:span|spans(?:\/(?:0|[1-9]\d*))?)$/.test(path);
 }
 
 export function sliceEncodedSpan(text: string, offset: number, length: number, encoding: unknown = "codePoint"): string {
