@@ -75,6 +75,8 @@ export function ResultsPane(props: ResultsPaneProps) {
     const jsonState = useMemo<JsonPaneState>(() => ({
         tree: { nodes: new Map(), expansion: "root" }, scroll: { top: 0, left: 0 }, validation: null,
     }), [props.result, props.jsonContext]);
+    const [jsonFieldReveal, setJsonFieldReveal] = useState<{ context: object; field: CuField; path: string } | null>(null);
+    const fieldSelectionForResult = useRef<CuField | null>(null);
     const content = isFieldView(props.view) ? props.fieldContent ?? props.content : props.content;
     const fieldTree = (props.fieldContent ?? props.content)?.fields;
     const customization = props.preferences?.customizedFieldOrder;
@@ -121,6 +123,7 @@ export function ResultsPane(props: ResultsPaneProps) {
         paragraphsReveal.current = null;
         figuresReveal.current = null;
         tableViewRequest.current = null; skipFieldsRestore.current = null;
+        fieldSelectionForResult.current = null;
         scopeSnapshot.current = null; pendingScopeRestore.current = null;
     }
     if (props.tableScope && !scopeSnapshot.current) {
@@ -185,9 +188,19 @@ export function ResultsPane(props: ResultsPaneProps) {
         props.workflow.openMenu(field, trigger);
     };
     const changeView = (next: ResultView): void => {
-        panel.current?.querySelectorAll<HTMLElement>(".cu-fields-scroll, .cu-rich-result-scroll, .cu-table-scroll").forEach((element, index) => {
-            scrollPositions.set(`${view}:${index}`, { top: element.scrollTop, left: element.scrollLeft });
-        });
+        if (next !== view) {
+            const field = isFieldView(view) && next === "result" && props.selected === fieldSelectionForResult.current &&
+                !props.sourceSelection && !props.sourceTableSelection ? props.selected : null;
+            const extracted = field?.origin === "label" ? props.comparison?.byFieldId.get(field.id)?.extracted : field;
+            setJsonFieldReveal(field && extracted && !extracted.detailView ?
+                { context: props.workflow.context, field, path: extracted.path } : null);
+            fieldSelectionForResult.current = null;
+        }
+        if (view !== "result") {
+            panel.current?.querySelectorAll<HTMLElement>(".cu-fields-scroll, .cu-rich-result-scroll, .cu-table-scroll").forEach((element, index) => {
+                scrollPositions.set(`${view}:${index}`, { top: element.scrollTop, left: element.scrollLeft });
+            });
+        }
         panel.current?.querySelectorAll<HTMLElement>("[data-array-id]").forEach(element => {
             if (element.dataset.arrayId) tableScroll.set(element.dataset.arrayId, element.scrollLeft);
         });
@@ -205,7 +218,7 @@ export function ResultsPane(props: ResultsPaneProps) {
     }, [hasFieldsTab, props.selectionRequest, props.sourceTableSelection, props.tableLocation, view]);
     useLayoutEffect(() => {
         const element = panel.current;
-        if (!element || !view) return;
+        if (!element || !view || view === "result") return;
         if (view === "fields" && skipFieldsRestore.current === props.selectionRequest && skipFieldsRestore.current !== null) {
             skipFieldsRestore.current = null;
             return;
@@ -256,7 +269,7 @@ export function ResultsPane(props: ResultsPaneProps) {
             className="cu-result-panel"
             ref={panel}
             onScrollCapture={event => {
-                if (!(event.target instanceof HTMLElement)) return;
+                if (view === "result" || !(event.target instanceof HTMLElement)) return;
                 const elements = [...event.currentTarget.querySelectorAll(".cu-fields-scroll, .cu-rich-result-scroll, .cu-table-scroll")];
                 const index = elements.indexOf(event.target);
                 if (index >= 0) scrollPositions.set(`${view}:${index}`, { top: event.target.scrollTop, left: event.target.scrollLeft });
@@ -283,7 +296,10 @@ export function ResultsPane(props: ResultsPaneProps) {
                     { ...customization, disabledReason: "Show all fields before changing field customization." } : customization}
                 review={review} setReview={setReview} onExpansion={changeExpansion}
                 selected={props.selected} hovered={props.hovered} workflow={props.workflow} menuId={`${tabBaseId}-value-menu`}
-                onMenu={openMenu} onHover={props.onHover} onLeave={props.onLeave} onSelect={props.onSelect}
+                onMenu={openMenu} onHover={props.onHover} onLeave={props.onLeave} onSelect={field => {
+                    fieldSelectionForResult.current = field;
+                    props.onSelect(field);
+                }}
                 restoringFocus={restoringFocus} tableScroll={tableScroll} selectionRequest={props.selectionRequest ?? null} handledReveal={fieldsReveal}
                 sourceSelection={(props.sourceSelection || props.sourceTableSelection) ?? false} tableLocation={props.tableLocation ?? null}
                 tableSelection={props.sourceTableSelection ?? false} tableScope={props.tableScope ?? null}
@@ -296,7 +312,9 @@ export function ResultsPane(props: ResultsPaneProps) {
                     onPageChange={page => setMarkdownChoice({ context: props.workflow.context, page })} />
             </Suspense>}
             {view === "result" && <Suspense fallback={<div className="cu-state" role="status">Loading Result view…</div>}>
-                <JsonPane value={props.result} viewState={jsonState} sourceNavigation={props.jsonSourceNavigation} />
+                <JsonPane value={props.result} viewState={jsonState} sourceNavigation={props.jsonSourceNavigation}
+                    fieldPath={jsonFieldReveal?.context === props.workflow.context && jsonFieldReveal.field === props.selected ?
+                        jsonFieldReveal.path : undefined} />
             </Suspense>}
             {view && !isFieldView(view) && view !== "markdown" && view !== "result" && <Suspense
                 fallback={<div className="cu-state" role="status">Loading {activeTab?.label} view…</div>}>

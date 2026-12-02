@@ -38,6 +38,7 @@ interface SourcePaneProps {
     view: ResultView | undefined;
     jsonSource?: JsonSourceTarget | null | undefined;
     jsonSourceToReveal?: JsonSourceTarget | undefined;
+    jsonPreviewPage?: number | undefined;
     outlines: readonly SourceOutline[];
     previewId: string;
     onDismissPreview: () => void;
@@ -71,6 +72,8 @@ export function SourcePane(props: SourcePaneProps) {
     const pendingFocus = useRef<HTMLElement | null>(null);
     const handledReveal = useRef<number | null>(null);
     const previousView = useRef<{ pageNumber: number; zoom: number; source: LoadedSource | null } | null>(null);
+    const [pageReset, setPageReset] = useState(props.pageNumber);
+    const previewScroll = useRef<{ pageNumber: number; source: LoadedSource | null; left: number; top: number } | null>(null);
     const zoomAnchor = useRef<{ point: CuPoint; client: CuPoint; page: LoadedSource["pages"][number];
         rotation: number; request: number | null } | null>(null);
     const sourceId = useId();
@@ -86,18 +89,25 @@ export function SourcePane(props: SourcePaneProps) {
     const [popupSize, setPopupSize] = useState<(PageSize & { fieldId: string }) | null>(null);
     const [navigationError, setNavigationError] = useState<string | null>(null);
     const drag = useRef<{ client: CuPoint; pan: CuPoint; moved: boolean; target: ProjectedOutline | ProjectedTable | undefined } | null>(null);
-    const page = props.source?.pages.find(value => value.pageNumber === props.pageNumber);
-    const zoom = page && fit ? getFitZoom(page, available, rotation, fit) : manualZoom;
-    const fitPageZoom = page ? getFitZoom(page, available, rotation, "page") : 1;
+    const pageNumber = props.jsonPreviewPage ?? props.pageNumber;
+    const currentPage = props.source?.pages.find(value => value.pageNumber === props.pageNumber);
+    const page = pageNumber === props.pageNumber ? currentPage : props.source?.pages.find(value => value.pageNumber === pageNumber);
+    const zoom = currentPage && fit ? getFitZoom(currentPage, available, rotation, fit) : manualZoom;
+    const fitPageZoom = currentPage ? getFitZoom(currentPage, available, rotation, "page") : 1;
     const minZoom = Math.min(0.25, fitPageZoom, zoom), maxZoom = Math.max(3, fitPageZoom, zoom);
     const { canvas, renderedPage, renderKey, dpr, ready, hasPreview, renderError, layerFrame, layersReady, projectionSize, size, displayedPageNumber } =
-        useSourceRendering({ source: props.source, page, pageNumber: props.pageNumber, zoom, rotation, available,
+        useSourceRendering({ source: props.source, page, pageNumber, zoom, rotation, available,
             loading: props.loading, error: props.error, onRenderReady: props.onRenderReady });
+    const temporaryPage = pageNumber !== props.pageNumber;
+    const [previewPan, setPreviewPan] = useState<{ frame: typeof layerFrame; target: JsonSourceTarget; position: CuPoint } | null>(null);
     const display = size ?? (page ? {
         width: (rotation % 180 ? page.height : page.width) * zoom,
         height: (rotation % 180 ? page.width : page.height) * zoom,
     } : { width: 0, height: 0 });
-    const layout = getScrollablePageLayout(display, { width: available.width + 64, height: available.height + 60 }, pan, reserve, available.frame);
+    const currentPreviewPan = temporaryPage && ready && previewPan?.frame === layerFrame &&
+        previewPan.target === props.jsonSource ? previewPan.position : null;
+    const layout = getScrollablePageLayout(display, { width: available.width + 64, height: available.height + 60 },
+        currentPreviewPan ?? pan, currentPreviewPan ? 0 : reserve, available.frame);
     const paperPosition = useCallback((): CuPoint | null => {
         const viewport = container.current, paper = renderedPage.current;
         if (!viewport || !paper) return null;
@@ -178,16 +188,17 @@ export function SourcePane(props: SourcePaneProps) {
     }, []);
     useEffect(() => {
         zoomAnchor.current = null; pendingPanScroll.current = false; setPan(null); setReserve(0); container.current?.scrollTo(0, 0);
+        setPageReset(props.pageNumber);
     }, [props.pageNumber]);
     useEffect(() => { if (!props.hasSelection) setReserve(0); }, [props.hasSelection]);
     useEffect(captureControlFocus, [props.source, props.pageNumber, zoom, rotation, renderKey, dpr]);
     const geometry = useMemo(() => {
-        const cuPage = props.content?.pages.find(value => value.pageNumber === props.pageNumber) ??
-            props.labelContent?.pages.find(value => value.pageNumber === props.pageNumber);
+        const cuPage = props.content?.pages.find(value => value.pageNumber === pageNumber) ??
+            props.labelContent?.pages.find(value => value.pageNumber === pageNumber);
         if (!ready || !projectionSize || !cuPage) return { value: null, error: null };
         try { return { value: createPageGeometry(cuPage, projectionSize, { zoom: 1, rotation, pan: { x: 0, y: 0 } }), error: null }; }
         catch (error) { return { value: null, error: error instanceof Error ? error.message : String(error) }; }
-    }, [props.content, props.labelContent, props.pageNumber, ready, projectionSize, rotation]);
+    }, [props.content, props.labelContent, pageNumber, ready, projectionSize, rotation]);
     const background = useMemo(() => {
         const outlines: ProjectedOutline[] = [], tables: ProjectedTable[] = [];
         if (!geometry.value) return { outlines, tables, error: geometry.error };
@@ -198,22 +209,22 @@ export function SourcePane(props: SourcePaneProps) {
                 outlines.push({ ...outline, polygon: projectRegion(outline.region, ownGeometry).polygon });
             }
             for (const table of props.content?.tables ?? []) table.field.regions.forEach((region, index) => {
-                if (region.pageNumber !== props.pageNumber) return;
+                if (region.pageNumber !== pageNumber) return;
                 tables.push({ key: `${table.id}:${index}`, field: table.field, regionIndex: index,
                     polygon: projectRegion(region, geometry.value).polygon });
             });
             return { outlines, tables, error: null };
         } catch (error) { return { outlines: [], tables: [], error: error instanceof Error ? error.message : String(error) }; }
-    }, [props.outlines, props.content, props.pageNumber, geometry, projectionSize, rotation]);
+    }, [props.outlines, props.content, pageNumber, geometry, projectionSize, rotation]);
     const monetaryPairs = useMemo(() => monetarySourcePairs(background.outlines, props.comparison),
         [background.outlines, props.comparison]);
     const selectedPolygons = useMemo(() => {
         const project = (content: CuContent | undefined, regions: readonly CuRegion[]) => {
             if (!projectionSize || !regions.length) return [];
-            const cuPage = content?.pages.find(value => value.pageNumber === props.pageNumber);
+            const cuPage = content?.pages.find(value => value.pageNumber === pageNumber);
             if (!cuPage) return [];
             const ownGeometry = createPageGeometry(cuPage, projectionSize, { zoom: 1, rotation, pan: { x: 0, y: 0 } });
-            return regions.flatMap((region, regionIndex) => region.pageNumber === props.pageNumber ?
+            return regions.flatMap((region, regionIndex) => region.pageNumber === pageNumber ?
                 [{ regionIndex, polygon: projectRegion(region, ownGeometry).polygon }] : []);
         };
         const fieldContent = (field: CuField | null) => field?.origin === "label" ? props.labelContent ?? props.content : props.content;
@@ -300,7 +311,7 @@ export function SourcePane(props: SourcePaneProps) {
         } catch (error) { return { pinned: [], preview: [], json: [], jsonReveal: [], frames: [], previewFrames: [],
             card: undefined, error: error instanceof Error ? error.message : String(error) }; }
     }, [background, monetaryPairs, projectionSize, rotation, props.content, props.labelContent, props.view, props.pinned, props.pinnedRegions,
-        props.preview, props.active, props.regions, props.regionIndex, props.pageNumber, props.comparison, props.settings.threshold,
+        props.preview, props.active, props.regions, props.regionIndex, pageNumber, props.comparison, props.settings.threshold,
         props.jsonSource, props.jsonSourceToReveal, showCard, valuePreview, objectPreview, fieldReview]);
     const coveredPinnedFrames = props.source?.kind === "pdf" && props.view === "fields" &&
         valuePreview && props.pointerPreview && !previewInSelection && !pinnedGroup ?
@@ -331,8 +342,61 @@ export function SourcePane(props: SourcePaneProps) {
     const activePolygons = props.jsonSourceToReveal ? selectedPolygons.jsonReveal :
         props.preview ? selectedPolygons.preview : selectedPolygons.pinned;
     const jsonSourceLocated = props.jsonSource && props.jsonSource.path === props.jsonSourceToReveal?.path;
+    const jsonHoverActive = props.jsonPreviewPage !== undefined;
+    useLayoutEffect(() => {
+        const viewport = container.current;
+        if (!viewport) return;
+        const saved = previewScroll.current;
+        if (saved && (saved.source !== props.source || saved.pageNumber !== props.pageNumber)) previewScroll.current = null;
+        const currentScroll = () => ({ pageNumber: props.pageNumber, source: props.source,
+            left: viewport.scrollLeft, top: viewport.scrollTop });
+        if (temporaryPage) {
+            // Until the target raster is ready, the committed frame is still displayed.
+            previewScroll.current ??= currentScroll();
+            if (currentPreviewPan) viewport.scrollTo(layout.scroll.x, layout.scroll.y);
+        } else if (jsonHoverActive && layersReady && selectedPolygons.json.length) {
+            const origin = paperPosition();
+            if (!origin || !viewport.clientWidth || !viewport.clientHeight) return;
+            const current = currentScroll(), original = previewScroll.current ?? current;
+            try {
+                // Measure from the committed camera, not an earlier hover's scroll position.
+                const x = origin.x + current.left - original.left, y = origin.y + current.top - original.top;
+                const points = selectedPolygons.json.flatMap(item => item.polygon.map(point => ({ x: x + point.x, y: y + point.y })));
+                const offset = getRevealOffset(points, { width: viewport.clientWidth, height: viewport.clientHeight });
+                const left = original.left - offset.x, top = original.top - offset.y;
+                if (Math.abs(left - current.left) < 0.5 && Math.abs(top - current.top) < 0.5) return;
+                previewScroll.current ??= original;
+                zoomAnchor.current = null;
+                viewport.scrollTo(left, top);
+                setNavigationError(null);
+            } catch (error) { setNavigationError(error instanceof Error ? error.message : String(error)); }
+        } else if (!jsonHoverActive && ready && previewScroll.current) {
+            viewport.scrollTo(previewScroll.current.left, previewScroll.current.top);
+            previewScroll.current = null;
+        }
+    }, [temporaryPage, jsonHoverActive, props.pageNumber, props.source, ready, layersReady, selectedPolygons.json,
+        paperPosition, currentPreviewPan, layout.scroll.x, layout.scroll.y]);
+    const previewTarget = props.jsonSource;
+    useLayoutEffect(() => {
+        if (!temporaryPage) { setPreviewPan(null); return; }
+        const viewport = container.current;
+        if (!layersReady || !layerFrame || !viewport || !previewTarget || !selectedPolygons.json.length ||
+            (previewPan?.frame === layerFrame && previewPan.target === previewTarget)) return;
+        try {
+            const viewportSize = { width: viewport.clientWidth, height: viewport.clientHeight };
+            const { paper } = getScrollablePageLayout(display, viewportSize, null);
+            const points = selectedPolygons.json.flatMap(item => item.polygon.map(point => ({
+                x: paper.x + point.x, y: paper.y + point.y,
+            })));
+            const offset = getRevealOffset(points, viewportSize);
+            setPreviewPan({ frame: layerFrame, target: previewTarget, position: { x: paper.x + offset.x, y: paper.y + offset.y } });
+            setNavigationError(null);
+        } catch (error) { setNavigationError(error instanceof Error ? error.message : String(error)); }
+    }, [temporaryPage, layersReady, layerFrame, previewTarget, selectedPolygons.json, display, previewPan]);
     const revealCard = !props.jsonSourceToReveal && showCard;
     const cardPolygon = selectedPolygons.card;
+    // An already-rendered preview can become the committed page before its camera reset runs.
+    const revealReady = ready && !jsonHoverActive && pageReset === props.pageNumber;
     const measureCard = useCallback((next: PageSize): void => {
         const fieldId = props.active?.id;
         if (fieldId) setPopupSize(current => current?.fieldId === fieldId && current.width === next.width && current.height === next.height ?
@@ -340,7 +404,7 @@ export function SourcePane(props: SourcePaneProps) {
     }, [props.active?.id]);
     useLayoutEffect(() => {
         const request = props.revealRequest, viewport = container.current, paper = renderedPage.current;
-        if (request === null || request === handledReveal.current || !ready || !viewport || !paper ||
+        if (!revealReady || request === null || request === handledReveal.current || !viewport || !paper ||
             !activePolygons.length || (revealCard && !cardPolygon)) return;
         if (!props.jsonSourceToReveal && props.preview && props.active?.id !== props.pinned?.id) return;
         if (revealCard && popupSize?.fieldId !== props.active?.id) return;
@@ -366,7 +430,7 @@ export function SourcePane(props: SourcePaneProps) {
             handledReveal.current = request;
             setNavigationError(null);
         } catch (error) { handledReveal.current = request; setNavigationError(error instanceof Error ? error.message : String(error)); }
-    }, [props.revealRequest, props.preview, props.active, props.pinned, props.jsonSourceToReveal, ready, activePolygons,
+    }, [props.revealRequest, props.preview, props.active, props.pinned, props.jsonSourceToReveal, revealReady, activePolygons,
         cardPolygon, revealCard, popupSize, display.height, zoom, reserve, shiftPaper]);
     const zoomRef = useRef(zoom);
     zoomRef.current = zoom;
@@ -532,7 +596,7 @@ export function SourcePane(props: SourcePaneProps) {
                     style={{ width: display.width, height: display.height, visibility: hasPreview ? "visible" : "hidden",
                         left: Math.floor(layout.paper.x), top: Math.floor(layout.paper.y),
                         transform: `translate(${layout.paper.x % 1}px, ${layout.paper.y % 1}px)` }}>
-                    <canvas ref={canvas} role="img" aria-label={`Rendered source page ${displayedPageNumber ?? props.pageNumber}`} data-testid="source-canvas" />
+                    <canvas ref={canvas} role="img" aria-label={`Rendered source page ${displayedPageNumber ?? pageNumber}`} data-testid="source-canvas" />
                     {layersReady && background.tables.length > 0 && <svg className="cu-overlay cu-source-tables" data-testid="source-tables"
                         width={layerFrame?.size.width} height={layerFrame?.size.height} role="group" aria-label="Source tables" focusable="false">
                         {background.tables.map((table, index) => <polygon key={table.key} data-table-id={table.field.id}
@@ -626,11 +690,12 @@ export function SourcePane(props: SourcePaneProps) {
                             vectorEffect={props.pinned?.origin === "label" ? "non-scaling-stroke" : undefined}
                             strokeLinejoin={props.pinned?.origin === "label" ? "round" : undefined} />)}
                     </svg>}
-                    {layersReady && selectedPolygons.json.length > 0 && <svg className="cu-overlay cu-source-interaction"
+                    {layersReady && selectedPolygons.json.length > 0 && <svg className="cu-overlay cu-source-interaction cu-json-source-overlay"
                         data-testid="json-source-overlay" data-json-source-path={props.jsonSource?.path}
                         aria-hidden="true" focusable="false" width={layerFrame?.size.width} height={layerFrame?.size.height}>
                         {selectedPolygons.json.map(item => <polygon key={item.regionIndex} data-region-index={item.regionIndex}
-                            points={item.polygon.map(point => `${point.x},${point.y}`).join(" ")} fill="none"
+                            points={item.polygon.map(point => `${point.x},${point.y}`).join(" ")}
+                            fill={jsonSourceLocated ? "var(--cu-selected-bg)" : "var(--cu-hover-bg)"}
                             strokeWidth={jsonSourceLocated ? 2 : 1.5} strokeDasharray={jsonSourceLocated ? undefined : "3 2"}
                             stroke={jsonSourceLocated ? "var(--cu-selected-stroke)" : "var(--cu-hover-stroke)"} />)}
                     </svg>}
@@ -653,7 +718,7 @@ export function SourcePane(props: SourcePaneProps) {
             compactLegend={props.unlabeledPdfFields}
             comparisonAvailable={Boolean(props.comparison?.comparable)}
             settings={props.settings} onSettings={props.onSettings} onControlFocus={captureControlFocus}>
-            <SourceDocumentControls source={props.source} pageNumber={props.pageNumber} zoom={zoom}
+            <SourceDocumentControls source={props.source} pageNumber={pageNumber} zoom={zoom}
                 minZoom={minZoom} maxZoom={maxZoom} ready={ready} fit={fit} controlsRef={documentControls}
                 onPage={props.onPage} onZoom={value => applyZoom(value)}
                 onFit={fitDocument} onRotate={rotateDocument} onControlFocus={captureControlFocus} />

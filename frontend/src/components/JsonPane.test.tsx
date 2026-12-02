@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { JsonPane, MAX_JSON_CHARACTERS, MAX_JSON_VALUES } from "./JsonPane";
+import type { JsonPaneState } from "./JsonPane";
 
 const dialogShow = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, "showModal");
 const dialogClose = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, "close");
@@ -36,6 +37,30 @@ describe("original JSON result presentation", () => {
         fireEvent.click(screen.getAllByRole("button", { name: "Expand JSON node" })[0]!);
         expect(screen.getByText("\"first\"")).toBeTruthy();
         expect(screen.getByText("\"second\"")).toBeTruthy();
+    });
+
+    it("reveals an escaped field on a later array page without replaying a pending JSON search", async () => {
+        const rows = Array.from({ length: 101 }, (_, index) => ({ valueObject: {
+            "Tax~/Address": { type: "string", valueString: `Address ${index}`, spans: [{ offset: 0, length: 7 }] },
+        } }));
+        const raw = { diagnostic: { message: "Earlier search" }, contents: [{
+            fields: { Rows: { type: "array", valueArray: rows } },
+        }] };
+        const viewState: JsonPaneState = {
+            tree: { nodes: new Map(), expansion: "root" }, scroll: { top: 0, left: 0 }, validation: null,
+            search: { query: "Earlier search", position: 0 },
+        };
+        const array = "/contents/0/fields/Rows/valueArray";
+        const path = `${array}/100/valueObject/Tax~0~1Address`;
+        const { container } = render(<JsonPane value={raw} viewState={viewState} fieldPath={path} />);
+        expect(container.querySelector(`[data-json-path="${path}"]`)?.getAttribute("aria-current")).toBe("location");
+        expect(screen.getByText("Entries 101-101 of 101")).toBeTruthy();
+        expect(screen.getByText('"Address 100"')).toBeTruthy();
+        expect(screen.queryByText('"Address 0"')).toBeNull();
+        expect(container.querySelector(`[data-json-path="${path}/spans"]`)?.getAttribute("aria-expanded")).toBe("false");
+        await screen.findByText("1 / 1");
+        expect(container.querySelector('[data-json-path="/diagnostic"]')?.getAttribute("aria-expanded")).toBe("false");
+        expect(container.querySelectorAll('[aria-current="location"]')).toHaveLength(1);
     });
 
     it("finds literal text in original order across hidden branches, pages and the full contents of a long value", async () => {
@@ -87,6 +112,34 @@ describe("original JSON result presentation", () => {
         await screen.findByText("No matches");
         expect(previous.disabled).toBe(true);
         expect(next.disabled).toBe(true);
+    });
+
+    it("validates the match number and keeps the selected match until a valid jump", async () => {
+        const { container } = render(<JsonPane value={{ text: ["hit-first", "hit-second", "hit-third"] }} />);
+        fireEvent.change(screen.getByRole("searchbox", { name: "Search result JSON" }), { target: { value: "hit" } });
+        const number = await screen.findByRole<HTMLInputElement>("textbox", { name: "Match number" });
+        const status = screen.getByRole("status", { name: "JSON search results" });
+        const active = () => container.querySelector("mark[data-json-tree-match]")?.closest("[data-json-path]")?.getAttribute("data-json-path");
+        for (const value of ["", "0", "4", "1.5", "2e0", "9007199254740992"]) {
+            fireEvent.change(number, { target: { value } });
+            fireEvent.keyDown(number, { key: "Enter" });
+            expect(number.getAttribute("aria-invalid")).toBe("true");
+            expect(screen.getByRole("alert").textContent).toBe("Enter a whole match number from 1 to 3.");
+            expect(status.textContent).toBe("1 / 3");
+            expect(active()).toBe("/text/0");
+        }
+        fireEvent.change(number, { target: { value: " 3 " } });
+        fireEvent.keyDown(number, { key: "Enter" });
+        expect(number.value).toBe("3");
+        expect(screen.queryByRole("alert")).toBeNull();
+        expect(active()).toBe("/text/2");
+        fireEvent.change(number, { target: { value: "2" } });
+        fireEvent.blur(number);
+        expect(number.value).toBe("3");
+        expect(active()).toBe("/text/2");
+        fireEvent.click(screen.getByRole("button", { name: "Next match" }));
+        expect(number.value).toBe("1");
+        expect(active()).toBe("/text/0");
     });
 
     it("collapses and expands from the toolbar without resetting the chosen collection page", async () => {

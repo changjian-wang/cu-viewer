@@ -2,6 +2,7 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "re
 import { ViewerIcon } from "./ViewerIcon";
 import { JsonStringText } from "./JsonStringText";
 import { CopyButton } from "./CopyButton";
+import { JsonMatchNavigation } from "./JsonMatchNavigation";
 import { indexedTextMatch, indexLiteralText } from "../model/textSearch";
 import type { TextSearchIndex } from "../model/textSearch";
 
@@ -21,13 +22,13 @@ export function JsonStringDialog({ selection, onClose }: {
     const literal = useMemo(() => JSON.stringify(selection.value), [selection.value]);
     const searchInput = useRef<HTMLInputElement>(null);
     const [query, setQuery] = useState("");
-    const [position, setPosition] = useState(0);
+    const [navigation, setNavigation] = useState({ position: 0 });
     const [search, setSearch] = useState<{ text: string; query: string; index: TextSearchIndex | null; error: string | null } | null>(null);
     useEffect(() => {
         if (!query) return;
         const controller = new AbortController();
         void indexLiteralText(literal, query, controller.signal).then(index => {
-            if (!controller.signal.aborted) { setPosition(0); setSearch({ text: literal, query, index, error: null }); }
+            if (!controller.signal.aborted) { setNavigation({ position: 0 }); setSearch({ text: literal, query, index, error: null }); }
         }).catch((error: unknown) => {
             if (!controller.signal.aborted) setSearch({ text: literal, query, index: null,
                 error: error instanceof Error ? error.message : "Full-text search failed." });
@@ -36,10 +37,12 @@ export function JsonStringDialog({ selection, onClose }: {
     }, [literal, query]);
     const currentSearch = search?.text === literal && search.query === query ? search : null;
     const index = query ? currentSearch?.index ?? null : null;
-    const current = index?.count ? Math.min(position, index.count - 1) : 0;
-    const activeMatch = useMemo(() => index?.count ? indexedTextMatch(literal, index, current) : null, [literal, index, current]);
+    const current = index?.count ? Math.min(navigation.position, index.count - 1) : 0;
+    const activeMatch = useMemo(() => index?.count ?
+        indexedTextMatch(literal, index, Math.min(navigation.position, index.count - 1)) : null, [literal, index, navigation]);
+    const jump = (position: number): void => setNavigation({ position });
     const move = (direction: number): void => {
-        if (index?.count) setPosition((current + direction + index.count) % index.count);
+        if (index?.count) jump((current + direction + index.count) % index.count);
     };
     useLayoutEffect(() => {
         const element = dialog.current;
@@ -86,14 +89,10 @@ export function JsonStringDialog({ selection, onClose }: {
                 onKeyDown={event => {
                     if (event.key === "Enter") { event.preventDefault(); move(event.shiftKey ? -1 : 1); }
                 }} /></label>
-            <div className="cu-field-navigation" role="group" aria-label="Full text match navigation">
-                <button type="button" className="cu-icon-button" aria-label="Previous text match" disabled={!index?.count}
-                    onClick={() => move(-1)}><ViewerIcon name="left" /></button>
-                <span role="status" aria-label="Full text search results">{!query ? "0 / 0" : currentSearch?.error ? "Search failed" :
-                    !index ? "Searching..." : !index.count ? "No matches" : `${current + 1} / ${index.count.toLocaleString("en-US")}`}</span>
-                <button type="button" className="cu-icon-button" aria-label="Next text match" disabled={!index?.count}
-                    onClick={() => move(1)}><ViewerIcon name="right" /></button>
-            </div>
+            <JsonMatchNavigation key={query} label="Full text match navigation" statusLabel="Full text search results"
+                previousLabel="Previous text match" nextLabel="Next text match"
+                status={!query ? "0 / 0" : currentSearch?.error ? "Search failed" : index ? "No matches" : "Searching..."}
+                position={current} count={index?.count ?? 0} onStep={move} onJump={jump} />
         </div>
         {query && currentSearch?.error && <div className="cu-inline-error" role="alert">Full-text search failed: {currentSearch.error}</div>}
         <JsonStringText text={literal} viewportRef={viewport} searchIndex={index} activeMatch={activeMatch} />

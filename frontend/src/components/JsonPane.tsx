@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
-import { canExpandJsonTree, indexJsonSearch, isJsonContainer, jsonSearchMatch } from "../model/jsonTree";
+import { canExpandJsonTree, indexJsonSearch, isJsonContainer, jsonSearchMatch, locateJsonNode } from "../model/jsonTree";
 import type { JsonSearchIndex, JsonSearchMatch, JsonTreeViewState } from "../model/jsonTree";
 import { inspectJson, validateLargeJson } from "../model/resultLimits";
 import type { JsonValidation } from "../model/resultLimits";
@@ -7,6 +7,7 @@ import { PagedJsonTree } from "./PagedJsonTree";
 import type { JsonSourceNavigation } from "./PagedJsonTree";
 import { JsonStringDialog } from "./JsonStringDialog";
 import type { JsonStringSelection } from "./JsonStringDialog";
+import { JsonMatchNavigation } from "./JsonMatchNavigation";
 import { ViewerIcon } from "./ViewerIcon";
 
 export { MAX_JSON_CHARACTERS, MAX_JSON_VALUES } from "../model/resultLimits";
@@ -22,15 +23,25 @@ interface JsonPaneProps {
     value: unknown;
     viewState?: JsonPaneState;
     sourceNavigation?: JsonSourceNavigation | undefined;
+    fieldPath?: string | undefined;
 }
 
-function revealMatch(state: JsonPaneState, match: JsonSearchMatch): void {
+function revealJsonPath(state: JsonPaneState, ancestors: JsonSearchMatch["ancestors"], fieldPath?: string): void {
     const nodes = new Map(state.tree.nodes);
-    for (const { path, page } of match.ancestors) nodes.set(path, { expanded: true, page });
+    for (const { path, page } of ancestors) nodes.set(path, { expanded: true, page });
+    if (fieldPath !== undefined) nodes.set(fieldPath, { expanded: true, page: nodes.get(fieldPath)?.page ?? 0 });
     state.tree = { ...state.tree, nodes };
 }
 
-export function JsonPane({ value, viewState, sourceNavigation }: JsonPaneProps) {
+function revealJsonElement(scroll: HTMLElement, target: HTMLElement, section = target): void {
+    const bounds = scroll.getBoundingClientRect(), hit = target.getBoundingClientRect(), block = section.getBoundingClientRect();
+    if (hit.top < bounds.top + 8 || block.bottom > bounds.top + scroll.clientHeight - 8) {
+        scroll.scrollTop += hit.top - bounds.top - Math.max(8, (scroll.clientHeight - block.height) / 2);
+    }
+    if (hit.left < bounds.left || hit.right > bounds.left + scroll.clientWidth) scroll.scrollLeft += hit.left - bounds.left - 8;
+}
+
+export function JsonPane({ value, viewState, sourceNavigation, fieldPath }: JsonPaneProps) {
     const inspection = useMemo(() => inspectJson(value), [value]);
     const ownState = useMemo<JsonPaneState>(() => ({
         tree: { nodes: new Map(), expansion: "root" }, scroll: { top: 0, left: 0 }, validation: null,
@@ -39,13 +50,19 @@ export function JsonPane({ value, viewState, sourceNavigation }: JsonPaneProps) 
     const [, refresh] = useReducer((version: number) => version + 1, 0);
     const viewport = useRef<HTMLDivElement | null>(null);
     const scrollToMatch = useRef(false);
+    const [locatedField, setLocatedField] = useState<{ state: JsonPaneState; path: string } | null>(null);
+    const locatedPath = locatedField?.state === state && locatedField.path === fieldPath ? fieldPath : undefined;
     const attach = useCallback((element: HTMLDivElement | null): void => {
         if (viewport.current) state.scroll = { top: viewport.current.scrollTop, left: viewport.current.scrollLeft };
         viewport.current = element;
         if (element) { element.scrollTop = state.scroll.top; element.scrollLeft = state.scroll.left; }
     }, [state]);
     const [stringChoice, setStringChoice] = useState<{ root: unknown; selection: JsonStringSelection } | null>(null);
-    const onViewString = useCallback((selection: JsonStringSelection): void => setStringChoice({ root: value, selection }), [value]);
+    const leaveSource = sourceNavigation?.onLeave;
+    const onViewString = useCallback((selection: JsonStringSelection): void => {
+        leaveSource?.(selection.path);
+        setStringChoice({ root: value, selection });
+    }, [leaveSource, value]);
     const closeString = useCallback((): void => setStringChoice(null), []);
     const [largeInspection, setLargeInspection] = useState<{ value: unknown; validation: JsonValidation } | null>(null);
     useEffect(() => {
@@ -71,6 +88,16 @@ export function JsonPane({ value, viewState, sourceNavigation }: JsonPaneProps) 
     const position = search?.position ?? 0;
     const pending = query && !index && !search?.error ? search : undefined;
     const [bulkNotice, setBulkNotice] = useState<JsonPaneState | null>(null);
+    useLayoutEffect(() => {
+        if (!ready || !fieldPath) return;
+        const node = locateJsonNode(value, fieldPath);
+        if (!node || !isJsonContainer(node.value)) {
+            console.warn("The selected field could not be located in the original result.");
+            return;
+        }
+        revealJsonPath(state, node.ancestors, fieldPath);
+        setLocatedField({ state, path: fieldPath });
+    }, [ready, value, fieldPath, state]);
     useEffect(() => {
         if (!pending || !ready) return;
         const previousTree = state.tree;
@@ -78,8 +105,8 @@ export function JsonPane({ value, viewState, sourceNavigation }: JsonPaneProps) 
         void indexJsonSearch(value, pending.query, controller.signal).then(index => {
             if (controller.signal.aborted || state.search !== pending) return;
             state.search = { ...pending, index };
-            if (index.count && state.tree === previousTree) {
-                revealMatch(state, jsonSearchMatch(index, pending.position));
+            if (index.count && !locatedPath && state.tree === previousTree) {
+                revealJsonPath(state, jsonSearchMatch(index, pending.position).ancestors);
                 scrollToMatch.current = true;
             }
             refresh();
@@ -89,7 +116,7 @@ export function JsonPane({ value, viewState, sourceNavigation }: JsonPaneProps) 
             refresh();
         });
         return () => controller.abort();
-    }, [pending, ready, state, value]);
+    }, [pending, ready, state, value, locatedPath]);
     const match = useMemo(() => index?.count ? jsonSearchMatch(index, position) : null, [index, position]);
     useLayoutEffect(() => {
         if (!scrollToMatch.current) return;
@@ -97,23 +124,29 @@ export function JsonPane({ value, viewState, sourceNavigation }: JsonPaneProps) 
         const scroll = viewport.current;
         const target = scroll?.querySelector<HTMLElement>("mark[data-json-tree-match]");
         if (!scroll || !target || !match) return;
-        const bounds = scroll.getBoundingClientRect(), hit = target.getBoundingClientRect();
-        if (hit.top < bounds.top + 8 || hit.bottom > bounds.top + scroll.clientHeight - 8) {
-            scroll.scrollTop += hit.top - bounds.top - Math.max(8, (scroll.clientHeight - hit.height) / 2);
-        }
-        if (hit.left < bounds.left || hit.right > bounds.left + scroll.clientWidth) scroll.scrollLeft += hit.left - bounds.left - 8;
+        revealJsonElement(scroll, target);
     }, [match, state.tree]);
+    useLayoutEffect(() => {
+        if (!locatedPath) return;
+        const scroll = viewport.current;
+        const target = scroll?.querySelector<HTMLElement>("[data-json-field-located]");
+        if (scroll && target) revealJsonElement(scroll, target, target.closest("li") ?? target);
+    }, [locatedPath]);
     const changeQuery = (text: string): void => {
+        setLocatedField(null);
         state.search = { query: text, position: 0 };
         refresh();
     };
-    const move = (direction: number): void => {
+    const jump = (next: number): void => {
         if (!index?.count) return;
-        const next = (position + direction + index.count) % index.count;
+        setLocatedField(null);
         state.search = { query, position: next, index };
-        revealMatch(state, jsonSearchMatch(index, next));
+        revealJsonPath(state, jsonSearchMatch(index, next).ancestors);
         scrollToMatch.current = true;
         refresh();
+    };
+    const move = (direction: number): void => {
+        if (index?.count) jump((position + direction + index.count) % index.count);
     };
     const bulkExpand = (expanded: boolean): void => {
         if (expanded && !canExpandJsonTree(value)) {
@@ -121,14 +154,14 @@ export function JsonPane({ value, viewState, sourceNavigation }: JsonPaneProps) 
             return;
         }
         setBulkNotice(null);
+        setLocatedField(null);
         const nodes = new Map<string, { page: number }>();
         for (const [path, node] of state.tree.nodes) if (node.page) nodes.set(path, { page: node.page });
         state.tree = { nodes, expansion: expanded ? "expanded" : "collapsed" };
         if (viewport.current) { viewport.current.scrollTop = 0; viewport.current.scrollLeft = 0; }
         refresh();
     };
-    const searchStatus = search?.error ? "Search failed" : !index ? "Searching..." : !index.count ? "No matches" :
-        `${position + 1} / ${index.count.toLocaleString("en-US")}`;
+    const searchStatus = search?.error ? "Search failed" : index ? "No matches" : "Searching...";
     const toolbar = <footer className="cu-fields-review-footer cu-aligned-search-footer cu-json-toolbar" role="group" aria-label="Result JSON toolbar">
         <label className="cu-search-box"><ViewerIcon name="search" /><input type="search" aria-label="Search result JSON"
             placeholder="Search JSON..." title="Find literal text in original JSON keys and values."
@@ -139,13 +172,9 @@ export function JsonPane({ value, viewState, sourceNavigation }: JsonPaneProps) 
                 if (event.key === "Escape" && query) { event.preventDefault(); event.stopPropagation(); changeQuery(""); }
             }} /></label>
         <div className="cu-json-toolbar-trailing">
-            {query && <div className="cu-field-navigation cu-json-match-navigation" role="group" aria-label="JSON match navigation">
-                <button type="button" className="cu-icon-button" aria-label="Previous match" title="Previous match (Shift+Enter)"
-                    disabled={!index?.count} onClick={() => move(-1)}><ViewerIcon name="left" /></button>
-                <span role="status" aria-label="JSON search results" title={searchStatus}>{searchStatus}</span>
-                <button type="button" className="cu-icon-button" aria-label="Next match" title="Next match (Enter)"
-                    disabled={!index?.count} onClick={() => move(1)}><ViewerIcon name="right" /></button>
-            </div>}
+            {query && <JsonMatchNavigation key={query} label="JSON match navigation" statusLabel="JSON search results"
+                previousLabel="Previous match" nextLabel="Next match" status={searchStatus}
+                position={position} count={index?.count ?? 0} onStep={move} onJump={jump} />}
             <div className="cu-fields-toolbar-actions cu-json-bulk-actions">
                 <button type="button" className="cu-text-button" disabled={!ready || !isJsonContainer(value)}
                     onClick={() => bulkExpand(false)}><ViewerIcon name="collapseAll" />Collapse all</button>
@@ -172,7 +201,7 @@ export function JsonPane({ value, viewState, sourceNavigation }: JsonPaneProps) 
         <div className="cu-rich-result-scroll" ref={attach} onScroll={event => {
             state.scroll = { top: event.currentTarget.scrollTop, left: event.currentTarget.scrollLeft };
         }}><PagedJsonTree value={value} state={state.tree} match={match} onViewString={onViewString}
-            sourceNavigation={sourceNavigation} /></div>
+            locatedPath={locatedPath} sourceNavigation={sourceNavigation} /></div>
         {toolbar}
         {stringChoice && stringChoice.root === value && <JsonStringDialog key={stringChoice.selection.path}
             selection={stringChoice.selection} onClose={closeString} />}

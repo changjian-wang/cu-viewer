@@ -51,7 +51,7 @@ test.beforeEach(async ({ page }) => {
     await ready(page);
 });
 
-test("Result previews each raw source box and jumps only on request", async ({ page }) => {
+test("Result previews each raw source box and keyboard focus does not change pages", async ({ page }) => {
     const related = {
         ...document(),
         pages: [1, 2, 5].map(pageNumber => ({ pageNumber, width: 17, height: 22 })),
@@ -75,6 +75,8 @@ test("Result previews each raw source box and jumps only on request", async ({ p
     await row.hover();
     await expect(overlay).toHaveAttribute("data-json-source-path", path);
     await expect(regions).toHaveCount(2);
+    await expect(regions.first()).toHaveCSS("fill", /^rgb\(/);
+    const previewFill = await regions.first().evaluate(element => getComputedStyle(element).fill);
     await expect(regions.first()).toHaveAttribute("stroke-dasharray", /\d/);
     await expect(trigger).not.toHaveAttribute("aria-current", "location");
     const previewBackground = await row.evaluate(element => getComputedStyle(element).backgroundColor);
@@ -87,6 +89,8 @@ test("Result previews each raw source box and jumps only on request", async ({ p
     await row.locator(".cu-json-string").click();
     await expect(trigger).toBeFocused();
     await expect(trigger).toHaveAttribute("aria-current", "location");
+    await expect(regions.first()).toHaveCSS("fill", /^rgb\(/);
+    await expect(regions.first()).not.toHaveCSS("fill", previewFill);
     await expect(regions.first()).toHaveCSS("stroke-dasharray", "none");
     await expect(row).not.toHaveCSS("background-color", previewBackground);
     await result.hover();
@@ -128,6 +132,150 @@ test("Result previews each raw source box and jumps only on request", async ({ p
     await expect(overlay).toHaveCount(0);
 });
 
+test("Result brings a same-page source into view temporarily and keeps the new location on click", async ({ page }) => {
+    const root = "/contents/0/review";
+    await upload(page, { apiVersion: "2025-11-01", contents: [{
+        ...document(),
+        review: {
+            Pinned: { source: "D(1,2,3,1,0.2)" },
+            Below: { source: "D(1,2,9.5,1,0.3)" },
+        },
+    }] });
+    await expand(page, ["/contents", "/contents/0", root, `${root}/Pinned`, `${root}/Below`]);
+    const sourcePath = (name: string) => `${root}/${name}/source`;
+    const locate = (name: string) => page.locator(`[data-json-path="${sourcePath(name)}"]`)
+        .getByRole("button", { name: "Locate source", exact: true });
+    const result = page.getByRole("tab", { name: "Result", exact: true });
+    const zoom = page.getByRole("combobox", { name: "Zoom", exact: true });
+    const viewport = page.getByRole("group", { name: "Source viewport", exact: true });
+    const overlay = page.getByTestId("json-source-overlay");
+    const polygon = overlay.locator("polygon");
+    const scrollPosition = () => viewport.evaluate(element => ({ left: element.scrollLeft, top: element.scrollTop }));
+    const regionMargin = () => polygon.evaluate(element => {
+        const view = element.closest(".cu-document-container");
+        if (!view) throw new Error("The projected region has no source viewport.");
+        const frame = view.getBoundingClientRect(), box = element.getBoundingClientRect();
+        return Math.round(Math.min(box.top - frame.top - view.clientTop, frame.top + view.clientTop + view.clientHeight - box.bottom));
+    });
+
+    await locate("Pinned").click();
+    await zoom.selectOption("150");
+    await ready(page);
+    await viewport.evaluate(element => element.scrollTo(60, 120));
+    const savedScroll = await scrollPosition();
+    await locate("Pinned").hover();
+    await expect.poll(scrollPosition).toEqual(savedScroll);
+    await result.focus();
+    await locate("Below").focus();
+    await expect.poll(regionMargin).toBeLessThan(0);
+    await expect.poll(scrollPosition).toEqual(savedScroll);
+    await result.focus();
+
+    await locate("Below").hover();
+    await expect(overlay).toHaveAttribute("data-json-source-path", sourcePath("Below"));
+    await expect(polygon).toHaveAttribute("stroke-dasharray", /\d/);
+    await expect.poll(regionMargin).toBeGreaterThanOrEqual(0);
+    await expect(page.getByTestId("source-canvas")).toHaveAccessibleName("Rendered source page 1");
+    await expect(zoom).toHaveValue("150");
+    await result.hover();
+    await expect(overlay).toHaveAttribute("data-json-source-path", sourcePath("Pinned"));
+    await expect.poll(scrollPosition).toEqual(savedScroll);
+
+    await locate("Below").hover();
+    await expect.poll(regionMargin).toBeGreaterThanOrEqual(0);
+    await locate("Below").click();
+    await result.hover();
+    await expect(locate("Below")).toHaveAttribute("aria-current", "location");
+    await expect(overlay).toHaveAttribute("data-json-source-path", sourcePath("Below"));
+    await expect(polygon).toHaveCSS("stroke-dasharray", "none");
+    await expect.poll(regionMargin).toBeGreaterThanOrEqual(0);
+});
+
+test("Result source hover waits before previewing another page and restores the pinned view unless clicked", async ({ page }) => {
+    const root = "/contents/0/review";
+    await upload(page, { apiVersion: "2025-11-01", contents: [{
+        ...document(),
+        pages: [1, 2, 3].map(pageNumber => ({ pageNumber, width: 8.5, height: 11 })),
+        review: {
+            Pinned: { source: "D(1,3,4,0.5,0.2)" },
+            Across: { source: "D(2,7,9,1,0.3)" },
+            Later: { source: "D(3,3,3,1,0.3)" },
+        },
+    }] });
+    await expand(page, ["/contents", "/contents/0", root, `${root}/Pinned`, `${root}/Across`, `${root}/Later`]);
+    const sourcePath = (name: string) => `${root}/${name}/source`;
+    const locate = (name: string) => page.locator(`[data-json-path="${sourcePath(name)}"]`)
+        .getByRole("button", { name: "Locate source", exact: true });
+    const result = page.getByRole("tab", { name: "Result", exact: true });
+    const zoom = page.getByRole("combobox", { name: "Zoom", exact: true });
+    const pageNumber = page.getByRole("textbox", { name: "Page number", exact: true });
+    const canvas = page.getByTestId("source-canvas");
+    const viewport = page.getByRole("group", { name: "Source viewport", exact: true });
+    const overlay = page.getByTestId("json-source-overlay");
+    const polygon = overlay.locator("polygon");
+    const scrollPosition = () => viewport.evaluate(element => ({ left: element.scrollLeft, top: element.scrollTop }));
+
+    await locate("Pinned").click();
+    await zoom.selectOption("150");
+    await ready(page);
+    await viewport.evaluate(element => element.scrollTo(80, 160));
+    const savedScroll = await scrollPosition();
+    expect(savedScroll.left).toBeGreaterThan(0);
+    expect(savedScroll.top).toBeGreaterThan(0);
+    await expect(overlay).toHaveAttribute("data-json-source-path", sourcePath("Pinned"));
+
+    const time = new Date();
+    await page.clock.install({ time });
+    await page.clock.pauseAt(new Date(time.getTime() + 1000));
+    await locate("Across").focus();
+    await page.clock.runFor(350);
+    await expect(pageNumber).toHaveValue("1");
+    await result.focus();
+    await locate("Across").hover();
+    await page.clock.runFor(200);
+    await expect(pageNumber).toHaveValue("1");
+    await locate("Later").hover();
+    await page.clock.runFor(200);
+    await expect(pageNumber).toHaveValue("1");
+    await result.hover();
+    await page.clock.runFor(350);
+    await expect(pageNumber).toHaveValue("1");
+    await locate("Across").hover();
+    await page.clock.runFor(300);
+    await expect(pageNumber).toHaveValue("2");
+    await page.clock.resume();
+
+    await expect(canvas).toHaveAccessibleName("Rendered source page 2");
+    await expect(overlay).toHaveAttribute("data-json-source-path", sourcePath("Across"));
+    await expect(polygon).toHaveAttribute("stroke-dasharray", /\d/);
+    await expect(zoom).toHaveValue("150");
+    const regionMargin = () => polygon.evaluate(element => {
+        const view = element.closest(".cu-document-container");
+        if (!view) throw new Error("The projected region has no source viewport.");
+        const frame = view.getBoundingClientRect(), box = element.getBoundingClientRect();
+        return Math.round(Math.min(box.left - frame.left - view.clientLeft, box.top - frame.top - view.clientTop,
+            frame.left + view.clientLeft + view.clientWidth - box.right, frame.top + view.clientTop + view.clientHeight - box.bottom));
+    });
+    await expect.poll(regionMargin).toBeGreaterThanOrEqual(0);
+
+    await result.hover();
+    await expect(canvas).toHaveAccessibleName("Rendered source page 1");
+    await expect(overlay).toHaveAttribute("data-json-source-path", sourcePath("Pinned"));
+    await expect(polygon).toHaveCSS("stroke-dasharray", "none");
+    await expect(zoom).toHaveValue("150");
+    await expect.poll(scrollPosition).toEqual(savedScroll);
+
+    await locate("Across").hover();
+    await expect(canvas).toHaveAccessibleName("Rendered source page 2");
+    await locate("Across").click();
+    await result.hover();
+    await expect(canvas).toHaveAccessibleName("Rendered source page 2");
+    await expect(overlay).toHaveAttribute("data-json-source-path", sourcePath("Across"));
+    await expect(polygon).toHaveCSS("stroke-dasharray", "none");
+    await expect(locate("Across")).toHaveAttribute("aria-current", "location");
+    await expect.poll(regionMargin).toBeGreaterThanOrEqual(0);
+});
+
 test("Result locates OCR line and table cell sources without hovering their parents", async ({ page }) => {
     const result = page.getByRole("tab", { name: "Result", exact: true });
     await result.click();
@@ -152,7 +300,7 @@ test("Result locates OCR line and table cell sources without hovering their pare
     const offPage = page.locator(`[data-json-path="${pageTwo}/lines/0/source"]`);
     const locate = offPage.getByRole("button", { name: "Locate source", exact: true });
     const canvas = page.getByTestId("source-canvas");
-    await locate.hover();
+    await locate.focus();
     await expect(offPage.getByRole("button")).toHaveCount(1);
     await expect(canvas).toHaveAccessibleName("Rendered source page 1");
     await expect(overlay).toHaveCount(0);
@@ -190,6 +338,11 @@ test("Result source coordinates can be selected or opened in full without locati
     });
     await page.mouse.move(x, y);
     await page.mouse.down();
+    const time = new Date();
+    await page.clock.install({ time });
+    await page.clock.pauseAt(new Date(time.getTime() + 1000));
+    await expect(page.getByRole("textbox", { name: "Page number", exact: true })).toHaveValue("1");
+    await page.clock.resume();
     await page.mouse.move(x + 50, y, { steps: 5 });
     await page.mouse.up();
     await expect.poll(() => text.evaluate(element => element.ownerDocument.getSelection()?.toString().length ?? 0))
@@ -330,6 +483,87 @@ test("the AmountDue span preview sits to the right of either expanded heading an
     }
 });
 
+test("Fields to Result reveals the extracted BillingAddress from the label side without moving the PDF", async ({ page }) => {
+    await page.goto("/?sample=labels");
+    await ready(page);
+    const fields = page.getByRole("tab", { name: "Fields", exact: true });
+    const result = page.getByRole("tab", { name: "Result", exact: true });
+    const search = page.getByRole("searchbox", { name: "Search result JSON", exact: true });
+    const source = page.getByRole("group", { name: "Source viewport", exact: true });
+    const zoom = page.getByRole("combobox", { name: "Zoom", exact: true });
+    const canvas = page.getByTestId("source-canvas");
+    await result.click();
+    await search.fill("apiVersion");
+    await expect(page.getByRole("status", { name: "JSON search results" })).toHaveText("1 / 1");
+    await expand(page, ["/result/infos"]);
+
+    await fields.click();
+    await zoom.selectOption("150");
+    await ready(page);
+    const label = page.getByRole("button", { name: "Select label value of BillingAddress", exact: true });
+    await label.click();
+    await expect(label).toHaveAttribute("aria-pressed", "true");
+    await result.hover();
+    const pageName = await canvas.getAttribute("aria-label");
+    const sourceScroll = () => source.evaluate(element => ({ left: element.scrollLeft, top: element.scrollTop }));
+    await source.evaluate(element => element.scrollTo(40, 130));
+    const saved = await sourceScroll();
+    expect(saved.top).toBeGreaterThan(0);
+    await result.click();
+
+    const path = "/result/contents/0/fields/BillingAddress";
+    const node = page.locator(`[data-json-path="${path}"]`);
+    const heading = node.locator(":scope > .cu-json-toggle");
+    await expect(node).toHaveAttribute("aria-current", "location");
+    await expect(heading).toHaveAttribute("aria-expanded", "true");
+    await expect(heading).toBeInViewport({ ratio: 1 });
+    const value = page.locator(`[data-json-path="${path}/valueString"]`);
+    await expect(value).toBeInViewport();
+    await expect(page.locator(`[data-json-path="${path}/spans"]`)).toHaveAttribute("aria-expanded", "false");
+    await expect(page.locator(`[data-json-path="${path}/spans/0"]`)).toHaveCount(0);
+    await expect(page.locator('[data-json-path="/result/infos"]')).toHaveAttribute("aria-expanded", "true");
+    await expect(search).toHaveValue("apiVersion");
+    await expect(result).toBeFocused();
+    await expect(canvas).toHaveAttribute("aria-label", pageName!);
+    await expect(zoom).toHaveValue("150");
+    await expect.poll(sourceScroll).toEqual(saved);
+
+    await heading.click();
+    await fields.click();
+    await result.click();
+    await expect(node).toHaveAttribute("aria-expanded", "false");
+    await expect(node).not.toHaveAttribute("aria-current", "location");
+});
+
+test("Fields to Result does not jump to a label-only field in a different content", async ({ page }) => {
+    const field = (valueString: string) => ({ type: "string", valueString });
+    await page.getByLabel("Choose local label JSON", { exact: true }).setInputFiles({
+        name: "result-usability.labels.json", mimeType: "application/json",
+        buffer: Buffer.from(JSON.stringify({ fieldLabels: { LabelOnly: field("Reference value") } })),
+    });
+    await upload(page, { apiVersion: "2025-11-01", contents: [document(), {
+        ...document(), fields: { LabelOnly: field("Extracted from the second content") },
+    }] });
+    const fields = page.getByRole("tab", { name: "Fields", exact: true });
+    const result = page.getByRole("tab", { name: "Result", exact: true });
+    const contents = page.locator('[data-json-path="/contents"]');
+    await fields.click();
+    const label = page.getByRole("button", { name: "Select label value of LabelOnly", exact: true });
+    await label.click();
+    await expect(label).toHaveAttribute("aria-pressed", "true");
+    await result.click();
+    await expect(contents).toHaveAttribute("aria-expanded", "false");
+
+    await page.getByRole("combobox", { name: "Result content", exact: true }).selectOption("1");
+    await fields.click();
+    await page.getByRole("button", { name: "LabelOnly", exact: true }).click();
+    await result.click();
+    const path = "/contents/1/fields/LabelOnly";
+    await expect(page.locator(`[data-json-path="${path}"]`)).toHaveAttribute("aria-current", "location");
+    await expect(page.locator(`[data-json-path="${path}/valueString"]`)).toContainText("Extracted from the second content");
+    await expect(page.locator('[data-json-path="/contents/0"]')).toHaveAttribute("aria-expanded", "false");
+});
+
 test("Result keeps expansion, collection pages and scroll across tabs/content changes, then resets on replacement", async ({ page }) => {
     const value = { apiVersion: "2025-11-01", contents: [document(), document("Second content")],
         diagnostic: { entries: Array.from({ length: 250 }, (_, index) => ({ value: `node-${index}` })) } };
@@ -357,6 +591,56 @@ test("Result keeps expansion, collection pages and scroll across tabs/content ch
     await expect.poll(() => scroll.evaluate(element => element.scrollTop)).toBe(0);
 });
 
+test("Result and View Full Text can jump directly to the 70th of 100 matches without turning the PDF page", async ({ page }) => {
+    const raw = Array.from({ length: 100 }, (_, index) =>
+        `jump-token-${String(index + 1).padStart(3, "0")} ${"padding ".repeat(20)}`).join("\n");
+    const canvas = page.getByTestId("source-canvas");
+    await page.getByRole("button", { name: "Next page", exact: true }).click();
+    await expect(canvas).toHaveAccessibleName("Rendered source page 2");
+    await upload(page, { apiVersion: "2025-11-01", contents: [document(raw)] });
+    const toolbar = page.getByRole("group", { name: "Result JSON toolbar", exact: true });
+    await toolbar.getByRole("searchbox", { name: "Search result JSON", exact: true }).fill("jump-token-");
+    const matchNumber = toolbar.getByRole("textbox", { name: "Match number", exact: true });
+    await expect(toolbar.getByRole("status", { name: "JSON search results", exact: true })).toHaveText("1 / 100");
+    await matchNumber.fill("70");
+    await matchNumber.press("Enter");
+    await expect(matchNumber).toHaveValue("70");
+    await expect(matchNumber).toBeFocused();
+    const hit = page.locator("mark[data-json-tree-match]");
+    await expect(hit).toBeInViewport();
+    await expect(hit.locator("..")).toContainText("jump-token-070");
+    await toolbar.getByRole("button", { name: "Next match", exact: true }).click();
+    await expect(matchNumber).toHaveValue("71");
+    await expect(hit.locator("..")).toContainText("jump-token-071");
+    await expect(canvas).toHaveAccessibleName("Rendered source page 2");
+
+    await page.getByRole("button", { name: "View full text for /contents/0/markdown", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "markdown", exact: true });
+    await dialog.getByRole("searchbox", { name: "Search full text", exact: true }).fill("jump-token-");
+    const fullNumber = dialog.getByRole("textbox", { name: "Match number", exact: true });
+    const status = dialog.getByRole("status", { name: "Full text search results", exact: true });
+    const text = dialog.getByRole("region", { name: "Full JSON string", exact: true });
+    await expect(status).toHaveText("1 / 100");
+    await fullNumber.fill("70");
+    await fullNumber.press("Enter");
+    await expect(status).toHaveText("70 / 100");
+    await expect(fullNumber).toBeFocused();
+    await visibleMatch(text);
+    await expect(text.locator("[data-json-search-active]").first().locator("..")).toContainText("jump-token-070");
+    await fullNumber.fill("101");
+    await fullNumber.press("Enter");
+    await expect(dialog.getByRole("alert")).toHaveText("Enter a whole match number from 1 to 100.");
+    await expect(status).toHaveText("70 / 100");
+    await fullNumber.press("Escape");
+    await expect(fullNumber).toHaveValue("70");
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole("button", { name: "Previous text match", exact: true }).click();
+    await expect(status).toHaveText("69 / 100");
+    await expect(text.locator("[data-json-search-active]").first().locator("..")).toContainText("jump-token-069");
+    await dialog.getByRole("button", { name: "Close full text", exact: true }).click();
+    await expect(canvas).toHaveAccessibleName("Rendered source page 2");
+});
+
 test("full-text match arrows frame the count and do not select the body", async ({ page }) => {
     const raw = "First needle, second needle. " + "padding ".repeat(600);
     await upload(page, { apiVersion: "2025-11-01", contents: [document(raw)] });
@@ -377,7 +661,8 @@ test("full-text match arrows frame the count and do not select the body", async 
         await expect(arrow).toBeFocused();
         expect(await text.evaluate(element => element.ownerDocument.getSelection()?.toString())).toBe("");
     }
-    const [before, count, after] = await Promise.all([previous.boundingBox(), status.boundingBox(), next.boundingBox()]);
+    const number = dialog.getByRole("textbox", { name: "Match number", exact: true });
+    const [before, count, after] = await Promise.all([previous.boundingBox(), number.boundingBox(), next.boundingBox()]);
     if (!before || !count || !after) throw new Error("The full-text navigation is not visible.");
     expect(before.x + before.width).toBeLessThan(count.x);
     expect(count.x + count.width).toBeLessThan(after.x);

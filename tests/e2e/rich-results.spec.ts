@@ -46,6 +46,7 @@ for (const sample of ["pdf", "labels"]) {
         const toolbar = pane.getByRole("group", { name: "Result JSON toolbar", exact: true });
         const search = toolbar.getByRole("searchbox", { name: "Search result JSON", exact: true });
         const count = toolbar.getByRole("status", { name: "JSON search results", exact: true });
+        const number = toolbar.getByRole("textbox", { name: "Match number", exact: true });
         const previous = toolbar.getByRole("button", { name: "Previous match", exact: true });
         const next = toolbar.getByRole("button", { name: "Next match", exact: true });
         const checkAlignment = async () => {
@@ -70,11 +71,11 @@ for (const sample of ["pdf", "labels"]) {
                 if (!bounds || !right) throw new Error("The Result toolbar controls are missing.");
                 expect(bounds.x + bounds.width - right.x - right.width).toBeCloseTo(fields.x - bounds.x, 0);
                 if (query) {
-                    for (const arrow of [previous, next]) {
-                        await expect(arrow).toBeInViewport({ ratio: 1 });
+                    for (const control of [previous, number, next]) {
+                        await expect(control).toBeInViewport({ ratio: 1 });
                     }
                     const [before, match, after, buttons] = await Promise.all([
-                        previous.boundingBox(), count.boundingBox(), next.boundingBox(), actions.boundingBox(),
+                        previous.boundingBox(), number.boundingBox(), next.boundingBox(), actions.boundingBox(),
                     ]);
                     if (!before || !match || !after || !buttons) throw new Error("The Result navigation or bulk actions are missing.");
                     expect(result.x + result.width).toBeLessThan(before.x);

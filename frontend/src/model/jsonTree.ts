@@ -13,6 +13,7 @@ export interface JsonTreeViewState {
 
 interface JsonLocation { parent: JsonLocation | null; key: string; index: number }
 interface JsonEntry { value: unknown; label?: string; location: JsonLocation | null; depth: number }
+interface JsonPathStep { path: string; page: number }
 type SearchPart = "key" | "value";
 
 interface JsonSearchEntry {
@@ -29,7 +30,7 @@ export interface JsonSearchMatch {
     part: SearchPart;
     literal: string;
     range: TextRange;
-    ancestors: readonly { path: string; page: number }[];
+    ancestors: readonly JsonPathStep[];
 }
 
 export function jsonChildPath(path: string, key: string): string {
@@ -38,6 +39,23 @@ export function jsonChildPath(path: string, key: string): string {
 
 export function isJsonContainer(value: unknown): value is object {
     return value !== null && typeof value === "object";
+}
+
+export function locateJsonNode(value: unknown, pointer: string): { value: unknown; ancestors: readonly JsonPathStep[] } | null {
+    if (!pointer.startsWith("/")) return null;
+    const ancestors: JsonPathStep[] = [];
+    let path = "";
+    for (const segment of pointer.slice(1).split("/")) {
+        const key = segment.replaceAll("~1", "/").replaceAll("~0", "~");
+        if (!isJsonContainer(value) || !Object.hasOwn(value, key)) return null;
+        const array: readonly unknown[] | null = Array.isArray(value) ? value : null;
+        const index = array ? Number(key) : Object.keys(value).indexOf(key);
+        if (index < 0 || !Number.isSafeInteger(index) || (array && (String(index) !== key || index >= array.length))) return null;
+        ancestors.push({ path, page: Math.floor(index / JSON_ENTRIES_PER_PAGE) });
+        path = jsonChildPath(path, key);
+        value = Reflect.get(value, key);
+    }
+    return path === pointer ? { value, ancestors } : null;
 }
 
 function* children(value: object, parent: JsonLocation | null, depth: number): Generator<JsonEntry> {

@@ -27,10 +27,11 @@ import "./styles.css";
 
 const comparisonReviewSettings = { ...defaultReviewSettings, paneRatio: 0.45 };
 const escapePointerFocusAttribute = "data-escape-pointer-focus";
+const jsonSourceHoverDelay = 300;
 
 interface JsonSourceInteraction {
     context: object;
-    preview: { path: string; target: JsonSourceTarget | null } | null;
+    preview: { path: string; target: JsonSourceTarget | null; page?: { number: number; ready: boolean } } | null;
     selection: { target: JsonSourceTarget; request: number } | null;
 }
 
@@ -110,10 +111,27 @@ export function ResultViewer(props: ContentUnderstandingResultViewerProps & { re
     const jsonContext = useMemo(() => ({}), [props.source, props.result, props.labels]);
     const [jsonSourceState, setJsonSource] = useState<JsonSourceInteraction | null>(null);
     const jsonSource = view === "result" && jsonSourceState?.context === jsonContext ? jsonSourceState : null;
-    const previewJsonSource = useCallback((path: string, target: JsonSourceTarget | null) => {
-        setJsonSource(current => current?.context === jsonContext && current.preview?.path === path && current.preview.target === target ?
-            current : { context: jsonContext, preview: { path, target }, selection: current?.context === jsonContext ? current.selection : null });
-    }, [jsonContext]);
+    const jsonPreview = jsonSource?.preview;
+    const jsonPreviewPage = jsonPreview?.page?.ready ? jsonPreview.page.number : undefined;
+    useEffect(() => {
+        const page = jsonPreview?.page;
+        if (!jsonPreview || !page || page.ready) return;
+        const timer = window.setTimeout(() => {
+            setJsonSource(current => current?.preview === jsonPreview ?
+                { ...current, preview: { ...jsonPreview, page: { ...page, ready: true } } } : current);
+        }, jsonSourceHoverDelay);
+        return () => window.clearTimeout(timer);
+    }, [jsonPreview]);
+    const previewJsonSource = useCallback((path: string, target: JsonSourceTarget | null, hoverPage?: number) => {
+        setJsonSource(current => current?.context === jsonContext && current.preview?.path === path &&
+            current.preview.target === target && current.preview.page?.number === hoverPage ? current : {
+                context: jsonContext,
+                preview: { path, target, ...(hoverPage === undefined ? {} : {
+                    page: { number: hoverPage, ready: hoverPage === state.pageNumber },
+                }) },
+                selection: current?.context === jsonContext ? current.selection : null,
+            });
+    }, [jsonContext, state.pageNumber]);
     const leaveJsonSource = useCallback((path: string) => {
         setJsonSource(current => current?.context === jsonContext && current.preview?.path === path ?
             { ...current, preview: null } : current);
@@ -249,8 +267,7 @@ export function ResultViewer(props: ContentUnderstandingResultViewerProps & { re
     };
     const locateJsonSource = (target: JsonSourceTarget, pageNumber: number): void => {
         const request = ++revealSequence.current;
-        setJsonSource(current => ({ context: jsonContext,
-            preview: current?.context === jsonContext ? current.preview : null, selection: { target, request } }));
+        setJsonSource({ context: jsonContext, preview: { path: target.path, target }, selection: { target, request } });
         setReveal(null);
         dispatch({ type: "page", pageNumber });
     };
@@ -324,6 +341,7 @@ export function ResultViewer(props: ContentUnderstandingResultViewerProps & { re
             view={view} outlines={outlines} previewId={previewId}
             jsonSource={jsonSource?.preview ? jsonSource.preview.target : jsonSource?.selection?.target}
             jsonSourceToReveal={jsonSource?.selection?.target}
+            jsonPreviewPage={jsonPreviewPage}
             fieldReview={fieldReview}
             unlabeledPdfFields={unlabeledPdfFields}
             comparison={view === "fields" ? comparison : undefined} referenceMode={view === "fields" && referenceMode}
@@ -351,7 +369,7 @@ export function ResultViewer(props: ContentUnderstandingResultViewerProps & { re
             jsonContext={jsonContext}
             jsonSourceNavigation={view === "result" ? {
                 contents: parsed.model?.contents ?? [], pageNumber: state.pageNumber, sourceReady: Boolean(source),
-                previewPath: jsonSource?.preview?.path ?? null, locatedPath: jsonSource?.selection?.target.path ?? null,
+                previewPath: jsonPreview?.path ?? null, previewPage: jsonPreviewPage, locatedPath: jsonSource?.selection?.target.path ?? null,
                 isPageAvailable,
                 onPreview: previewJsonSource, onLeave: leaveJsonSource, onLocate: locateJsonSource,
             } : undefined}
