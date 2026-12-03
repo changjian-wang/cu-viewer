@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
 import { MAX_JSON_CHARACTERS, MAX_JSON_VALUES } from "../../frontend/src/components/JsonPane";
 import { MARKDOWN_STATIC_CHARACTERS } from "../../frontend/src/components/MarkdownPane";
-import { contrast, expandField, ready, rotateSource } from "./viewerAssertions";
+import { contrast, expandField, ready, rotateSource, selectContent } from "./viewerAssertions";
 
 const amountId = "/contents/0/fields/AmountDue/valueObject/Amount";
 const verifyProductScreenshots = process.env.CU_VERIFY_PRODUCT_SCREENSHOTS !== "false";
@@ -574,12 +574,13 @@ test("GA and Preview derive Studio tabs from selected content without changing t
     expect(afterSwitch?.x).toBeCloseTo(bounds.x, 1);
     expect(afterSwitch?.y).toBeCloseTo(bounds.y, 1);
 
-    await page.getByRole("combobox", { name: "Result content" }).focus();
-    await page.getByRole("combobox", { name: "Result content" }).selectOption("1");
+    const picker = pane.getByRole("button", { name: "Result contents", exact: true });
+    await picker.focus();
+    await selectContent(pane, 1);
     await expect(pane.getByRole("tab")).toHaveText(["Info", "Result"]);
     await expect(pane.getByRole("tab", { name: "Info", exact: true })).toHaveAttribute("aria-selected", "true");
-    await expect(page.getByRole("combobox", { name: "Result content" })).toBeFocused();
-    await page.getByRole("combobox", { name: "Result content" }).selectOption("0");
+    await expect(picker).toBeFocused();
+    await selectContent(pane, 0);
     await expect(pane.getByRole("tab", { name: "Info", exact: true })).toHaveAttribute("aria-selected", "true");
 
     await page.getByRole("button", { name: "Receipt PNG", exact: true }).click();

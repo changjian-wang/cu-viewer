@@ -3,6 +3,7 @@ import { canExpandJsonTree, indexJsonSearch, isJsonContainer, jsonSearchMatch, l
 import type { JsonSearchIndex, JsonSearchMatch, JsonTreeViewState } from "../model/jsonTree";
 import { inspectJson, validateLargeJson } from "../model/resultLimits";
 import type { JsonValidation } from "../model/resultLimits";
+import { jsonLocationNotice } from "../model/jsonSources";
 import { PagedJsonTree } from "./PagedJsonTree";
 import type { JsonSourceNavigation } from "./PagedJsonTree";
 import { JsonStringDialog } from "./JsonStringDialog";
@@ -192,12 +193,16 @@ export function JsonPane({ value, viewState, sourceNavigation, fieldPath }: Json
     if (!ready) {
         return <><div className="cu-state" role="status">Validating large JSON without blocking the viewer...</div>{toolbar}</>;
     }
+    const locationNotice = sourceNavigation && jsonLocationNotice(
+        sourceNavigation.selection, sourceNavigation.pageNumber, sourceNavigation.isPageAvailable,
+    );
     return <>{bulkNotice === state && <div className="cu-inline-error cu-json-bulk-notice" role="status">
         This result is too large to expand all at once. Search or expand individual nodes.
         <button type="button" className="cu-icon-button" aria-label="Dismiss JSON expansion notice"
             onClick={() => setBulkNotice(null)}><ViewerIcon name="close" /></button>
     </div>}
         {search?.error && <div className="cu-inline-error" role="alert">JSON search failed: {search.error}</div>}
+        {locationNotice && <div className="cu-json-location-status" role="status">{locationNotice}</div>}
         <div className="cu-rich-result-scroll" ref={attach} onScroll={event => {
             state.scroll = { top: event.currentTarget.scrollTop, left: event.currentTarget.scrollLeft };
         }}><PagedJsonTree value={value} state={state.tree} match={match} onViewString={onViewString}

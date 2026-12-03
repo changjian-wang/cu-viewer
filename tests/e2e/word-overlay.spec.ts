@@ -1,7 +1,7 @@
 import { resolve } from "node:path";
 import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
-import { fitSource, ready, rotateSource, selectResultView } from "./viewerAssertions";
+import { fitSource, ready, rotateSource, selectContent, selectResultView } from "./viewerAssertions";
 import { alive, trackSourceResources } from "./sourceResources";
 
 async function upload(page: Page, input: unknown): Promise<void> {
@@ -136,7 +136,7 @@ test("content replacement and pending decoding do not resurrect OCR paint", asyn
         { kind: "document", unit: "pixel", pages: [{ pageNumber: 1, width: 96, height: 64,
             words: [{ content: "Second", source: "D(1,40,20,20,8)" }] }], fields: { Second: { type: "string", valueString: "Second content" } } },
     ] });
-    await page.getByRole("combobox", { name: "Result content" }).selectOption("1");
+    await selectContent(page, 1);
     await expect(page.getByRole("button", { name: "Second", exact: true })).toBeVisible();
     await expect(page.getByTestId("word-overlay")).toHaveCount(0);
     await page.evaluate(() => { window.cuHoldImageDecode = true; });

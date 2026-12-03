@@ -3,7 +3,8 @@ import { resolve } from "node:path";
 import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
 import { inspectJson } from "../../frontend/src/model/resultLimits";
-import { expandField, openFieldsSettings, ready } from "./viewerAssertions";
+import { expandField, openFieldsSettings, ready, selectContent } from "./viewerAssertions";
+import { reviewPdf, standardFontPdf } from "./pdfFixtures";
 
 const host = `/@fs/${resolve("tests", "e2e", "source-inputs.html").replaceAll("\\", "/")}`;
 const cli = `/@fs/${resolve("frontend", "app", "index.html").replaceAll("\\", "/")}`;
@@ -33,6 +34,102 @@ async function openCli(page: Page, result: unknown, labels: unknown, initialOrde
     await page.goto(cli);
     return writes;
 }
+
+test("CLI displays ZIP results and does not request the unsupported source", async ({ page }) => {
+    const result = { status: "Succeeded", result: { apiVersion: "2027-01-01", contents: [
+        { kind: "document", path: "input1" },
+        { kind: "document", path: "input1/notes.txt", markdown: "# Extracted notes" },
+    ] } };
+    const sourceRequests: string[] = [];
+    page.on("request", request => {
+        if (new URL(request.url()).pathname.includes("/frontend/app/source/")) sourceRequests.push(request.url());
+    });
+    await page.route("**/frontend/app/session.json", route => route.fulfill({
+        json: { source: null, name: "files.zip", result },
+    }));
+    await page.goto(cli);
+    const source = page.getByRole("region", { name: "Source document", exact: true });
+    const pane = page.getByRole("region", { name: "Extraction results", exact: true });
+    await expect(source.getByRole("heading", { name: "Source preview unavailable", exact: true })).toBeVisible();
+    await expect(source).toHaveAttribute("aria-busy", "false");
+    await expect(source.getByRole("button", { name: "Next page", exact: true })).toBeDisabled();
+    await selectContent(pane, 1);
+    await pane.getByRole("tab", { name: "Markdown", exact: true }).click();
+    await expect(pane.getByRole("heading", { name: "Extracted notes", exact: true })).toBeVisible();
+    await pane.getByRole("tab", { name: "Result", exact: true }).click();
+    await expect(pane.getByRole("tree", { name: "Original Analyze result JSON", exact: true })).toBeVisible();
+    await expect(page.getByRole("alert")).toHaveCount(0);
+    expect(sourceRequests).toEqual([]);
+});
+
+test("CLI ZIP member preview follows the exact path and does not locate another member's geometry", async ({ page }) => {
+    const pdf = (path: string, markdown: string) => ({
+        kind: "document", unit: "inch", path, markdown,
+        pages: [{ pageNumber: 1, width: 8.5, height: 11 }],
+        paragraphs: [{ content: markdown, source: "D(1,1,1,1,0.2)" }],
+    });
+    const first = "input1/a/report.pdf", second = "input1/b/report.pdf";
+    const nested = "input1/nested.zip/report.pdf";
+    const routes: [string, Buffer][] = [
+        ["./archive-source/1/report.pdf", standardFontPdf()], ["./archive-source/3/report.pdf", reviewPdf()],
+    ];
+    const fetched: string[] = [];
+    await page.route("**/frontend/app/session.json", route => route.fulfill({ json: {
+        source: null, name: "files.zip", contentSources: { [first]: routes[0]![0], [second]: routes[1]![0] },
+        result: { status: "Succeeded", result: { apiVersion: "2027-01-01", contents: [
+            { kind: "document", path: "input1" }, pdf(first, "First report"),
+            pdf(nested, "Nested result only"), pdf(second, "Second report"),
+        ] } },
+    } }));
+    for (const [url, body] of routes) {
+        await page.route(`**/frontend/app/${url.slice(2)}`, route => {
+            fetched.push(url);
+            return route.fulfill({ contentType: "application/pdf", body });
+        });
+    }
+    await page.goto(cli);
+    const picker = page.getByRole("button", { name: "Result contents", exact: true });
+    const pane = page.getByRole("region", { name: "Extraction results", exact: true });
+    const source = page.getByRole("region", { name: "Source document", exact: true });
+    const canvas = page.getByTestId("source-canvas");
+    const unavailable = source.getByRole("heading", { name: "Source preview unavailable", exact: true });
+    await expect(unavailable).toBeVisible();
+    expect(fetched).toEqual([]);
+    await selectContent(pane, 1);
+    await expect(canvas).toHaveAccessibleName("Rendered source page 1");
+    await expect(source.getByLabel("Source information")).toContainText("1 page");
+    expect(fetched).toEqual([routes[0]![0]]);
+
+    await pane.getByRole("tab", { name: "Result", exact: true }).click();
+    for (const path of ["/result", "/result/contents", "/result/contents/3",
+        "/result/contents/3/paragraphs", "/result/contents/3/paragraphs/0"]) {
+        await pane.locator(`[data-json-path="${path}"] > .cu-json-toggle`).click();
+    }
+    const otherSource = pane.locator('[data-json-path="/result/contents/3/paragraphs/0/source"]');
+    await otherSource.hover();
+    await expect(otherSource.getByRole("status")).toContainText("Select this contents entry");
+    await expect(page.getByTestId("json-source-overlay")).toHaveCount(0);
+
+    await picker.click();
+    const nestedItem = pane.getByRole("treeitem", { name: `2: ${nested}`, exact: true });
+    await expect(nestedItem.getByText("Result only", { exact: true })).toBeVisible();
+    await selectContent(pane, 2);
+    await expect(unavailable).toBeVisible();
+    await expect(canvas).not.toBeVisible();
+    await pane.getByRole("tab", { name: "Markdown", exact: true }).click();
+    await expect(pane.getByText("Nested result only", { exact: true })).toBeVisible();
+    expect(fetched).toHaveLength(1);
+
+    await selectContent(pane, 3);
+    await expect(source.getByLabel("Source information")).toContainText("2 pages");
+    await expect(canvas).toHaveAccessibleName("Rendered source page 1");
+    await source.getByRole("button", { name: "Next page", exact: true }).click();
+    await expect(canvas).toHaveAccessibleName("Rendered source page 2");
+    await selectContent(pane, 1);
+    await expect(canvas).toHaveAccessibleName("Rendered source page 1");
+    await expect(source.getByLabel("Source information")).toContainText("1 page");
+    expect(fetched).toEqual([routes[0]![0], routes[1]![0], routes[0]![0]]);
+});
 
 test("labeled Fields honor saved host order, emit changes and retain them across viewer sessions", async ({ page }) => {
     await page.goto(host);
@@ -131,7 +228,6 @@ test("CLI projects saved order per content and retains label-only and object ord
     };
     const writes = await openCli(page, result, labels, saved);
     const groupChildren = page.locator('tr[data-comparison-path^="/Group/"]');
-    const content = page.getByRole("combobox", { name: "Result content", exact: true });
     await expandField(page, "Group");
     await expect(groupChildren.first()).toHaveAttribute("data-comparison-path", "/Group/Right");
     expect(writes).toHaveLength(0);
@@ -139,7 +235,7 @@ test("CLI projects saved order per content and retains label-only and object ord
     const updatedGroup = ["/Group/LabelChild", "/Group/Right", "/Group/Left"];
     await expect.poll(() => writes.at(0)).toEqual({ ...saved, "/Group": updatedGroup });
 
-    await content.selectOption("1");
+    await selectContent(page, 1);
     await expect(page.getByRole("button", { name: "B", exact: true })).toBeVisible();
     await page.getByRole("button", { name: "B", exact: true }).press("Alt+ArrowUp");
     await expect.poll(() => writes.at(1)).toEqual({ $root: ["/LabelOnly", "/A", "/B", "/Group"], "/Group": updatedGroup });

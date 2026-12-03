@@ -241,8 +241,8 @@ test.describe("real PDF at DPR 2", () => {
 test("multiple contents and synthetic scalar values remain truthful and inspectable", async ({ page }) => {
     await page.goto("/");
     await ready(page);
-    const contents = [0, 1].map(index => ({
-        kind: "document", unit: "pixel", pages: [{ pageNumber: 1, width: 100, height: 100 }],
+    const contents = ["input1", "input1/one-page.pdf"].map((path, index) => ({
+        path, kind: "document", unit: "pixel", pages: [{ pageNumber: index + 1, width: 100, height: 100 }],
         fields: index === 0 ? {
             Zero: { type: "integer", valueInteger: 0, confidence: 0, source: "D(1,10,10,20,10,20,20,10,20)" },
             False: { type: "boolean", valueBoolean: false },
@@ -254,8 +254,42 @@ test("multiple contents and synthetic scalar values remain truthful and inspecta
     }));
     await page.getByLabel("Choose saved Analyze JSON").setInputFiles({
         name: "synthetic-boundaries.json", mimeType: "application/json",
-        buffer: Buffer.from(JSON.stringify({ apiVersion: "2025-11-01", contents })),
+        buffer: Buffer.from(JSON.stringify({ apiVersion: "2027-01-01", contents: [
+            ...contents, { kind: "document", path: "input1/two-files.zip" },
+            { kind: "document", path: "input1/two-files.zip/docs/report.pdf" },
+            { kind: "document", path: "input10/not-a-child.pdf" }, { kind: "document" },
+        ] })),
     });
+    const picker = page.getByRole("button", { name: "Result contents", exact: true });
+    const tree = page.getByRole("tree", { name: "Result contents", exact: true });
+    const item = (name: string) => tree.getByRole("treeitem", { name, exact: true });
+    const chosenName = picker.locator(".cu-contents-name");
+    await expect(chosenName).toHaveText("input1");
+    await expect(picker).toContainText("6 items");
+    await picker.press("Enter");
+    await expect(tree).toBeFocused();
+    await expect(tree.getByRole("treeitem").locator(".cu-contents-name")).toHaveText([
+        "input1", "one-page.pdf", "two-files.zip", "docs", "report.pdf", "input10", "not-a-child.pdf", "5",
+    ]);
+    await expect(item("0: input1")).toHaveAttribute("aria-selected", "true");
+    const archive = item("2: input1/two-files.zip"), folder = item("Folder input1/two-files.zip/docs");
+    const report = item("3: input1/two-files.zip/docs/report.pdf");
+    await expect(report).toHaveAttribute("aria-level", "4");
+    await expect(folder).not.toHaveAttribute("aria-selected");
+    await expect(item("Folder input10")).toHaveAttribute("aria-level", "1");
+    await archive.locator(".cu-contents-disclosure").click();
+    await expect(archive).toHaveAttribute("aria-expanded", "false");
+    await expect(report).toHaveCount(0);
+    await expect(chosenName).toHaveText("input1");
+    await tree.press("ArrowRight");
+    await expect(archive).toHaveAttribute("aria-expanded", "true");
+    await report.hover();
+    await expect(page.locator(".cu-contents-path")).toContainText("input1/two-files.zip/docs/report.pdf");
+    await tree.press("End");
+    await expect(page.locator(".cu-contents-path")).toContainText("No path returned");
+    await tree.press("Escape");
+    await expect(picker).toBeFocused();
+    await expect(tree).toHaveCount(0);
     await expect(page.locator('[data-field-id="/contents/0/fields/Zero"] .cu-field-value')).toHaveText("0");
     await expect(page.getByRole("button", { name: "Zero", exact: true })).toHaveAccessibleDescription(/Confidence 0\.00/);
     await expect(page.locator('[data-field-id="/contents/0/fields/False"] .cu-field-value')).toHaveText("false");
@@ -273,10 +307,29 @@ test("multiple contents and synthetic scalar values remain truthful and inspecta
     await page.locator(".cu-issues summary").click();
     await expect(page.locator(".cu-issues")).toContainText("invalid-confidence");
     await expect(page.locator(".cu-issues")).toContainText("invalid-source");
-    await page.getByRole("combobox", { name: "Result content" }).selectOption("1");
+    const zero = page.getByRole("button", { name: "Zero", exact: true });
+    await zero.click();
+    await leave(page);
+    await expect(page.getByTestId("source-overlay")).toBeVisible();
+    await picker.press("ArrowDown");
+    await tree.press("ArrowDown");
+    await expect(page.locator(".cu-contents-path")).toContainText("input1/one-page.pdf");
+    await tree.press("Enter");
+    await expect(chosenName).toHaveText("one-page.pdf");
+    await expect(picker).toBeFocused();
+    await ready(page);
+    await expect(page.getByRole("textbox", { name: "Page number" })).toHaveValue("2");
     await expect(page.locator("[data-field-id]")).toHaveCount(1);
-    await expect(page.locator(".cu-field-value")).toHaveText("second content");
-    await expect(page.getByTestId("rendered-page")).toBeVisible();
+    await expect(page.locator('[data-field-id="/contents/1/fields/OtherContent"] .cu-field-value')).toHaveText("second content");
+    await expect(page.getByTestId("source-overlay")).toHaveCount(0);
+    await picker.press("Enter");
+    await tree.press("ArrowUp");
+    await tree.press("Space");
+    await expect(chosenName).toHaveText("input1");
+    await ready(page);
+    await expect(page.getByRole("textbox", { name: "Page number" })).toHaveValue("1");
+    await expect(zero).toHaveAttribute("aria-pressed", "false");
+    await expect(page.getByTestId("source-overlay")).toHaveCount(0);
 });
 
 test("rapid source replacement and viewport changes never leave stale source content", async ({ page }) => {

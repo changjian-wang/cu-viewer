@@ -86,6 +86,14 @@ export async function selectResultView(pane: Locator, name: string): Promise<voi
     await expect(tab).toHaveAttribute("aria-selected", "true");
 }
 
+export async function selectContent(scope: Page | Locator, index: number): Promise<void> {
+    const picker = scope.getByRole("button", { name: "Result contents", exact: true });
+    if (await picker.getAttribute("aria-expanded") !== "true") await picker.click();
+    const tree = scope.getByRole("tree", { name: "Result contents", exact: true });
+    await tree.getByRole("treeitem", { name: new RegExp(`^${index}(?:: |$)`) }).locator(".cu-contents-name").click();
+    await expect(picker).toHaveAttribute("aria-expanded", "false");
+}
+
 export async function checkPolygon(page: Page, normalized: { x: number; y: number }[], rotation: number,
     polygon?: Locator): Promise<void> {
     let target = polygon ?? page.getByTestId("source-overlay").locator("polygon");

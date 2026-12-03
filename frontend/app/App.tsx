@@ -4,7 +4,8 @@ import type { ViewerFieldOrder } from "../src";
 import { validateFieldOrder } from "../src/interaction/reviewFields";
 
 interface ViewerSession {
-    source: string;
+    source: string | null;
+    contentSources: ReadonlyMap<string, string> | undefined;
     result: unknown;
     labels: unknown;
     fieldOrder: ViewerFieldOrder | undefined;
@@ -20,6 +21,24 @@ function sessionURL(value: string): URL {
         throw new Error("The resource does not belong to this local viewer session.");
     }
     return url;
+}
+
+function archiveSourceURLs(value: unknown): ReadonlyMap<string, string> {
+    if (value === null || typeof value !== "object" || Array.isArray(value)) {
+        throw new Error("The CLI returned an invalid ZIP member source map.");
+    }
+    const root = new URL("./archive-source/", window.location.href).pathname;
+    const urls = new Map<string, string>();
+    for (const path of Object.keys(value)) {
+        const member: unknown = Reflect.get(value, path);
+        if (!path || typeof member !== "string") throw new Error("The CLI returned an invalid ZIP member source.");
+        const url = sessionURL(member);
+        if (!url.pathname.startsWith(root) || url.pathname === root) {
+            throw new Error("The ZIP member does not belong to this local viewer session.");
+        }
+        urls.set(path, url.href);
+    }
+    return urls;
 }
 
 export function App() {
@@ -40,14 +59,24 @@ export function App() {
             });
             if (!response.ok) throw new Error(`Viewer session could not be loaded (${response.status}).`);
             const data: unknown = await response.json();
-            if (!data || typeof data !== "object" || !("source" in data) || typeof data.source !== "string" ||
+            if (!data || typeof data !== "object" || !("source" in data) ||
+                (data.source !== null && typeof data.source !== "string") ||
                 !("name" in data) || typeof data.name !== "string" || (!("result" in data) && !("labels" in data))) {
                 throw new Error("The CLI returned an invalid viewer session.");
+            }
+            if (data.source === null &&
+                (!("result" in data) || data.result === null || typeof data.result !== "object" || "labels" in data)) {
+                throw new Error("A viewer session without a source preview requires analysis results and cannot include labels.");
             }
             if (!("result" in data) && "fieldOrderUrl" in data) {
                 throw new Error("A label-only viewer session cannot specify an analyzer field-order URL.");
             }
-            const source = sessionURL(data.source);
+            const source = data.source === null ? null : sessionURL(data.source).href;
+            let contentSources: ReadonlyMap<string, string> | undefined;
+            if ("contentSources" in data) {
+                if (source !== null) throw new Error("The CLI cannot provide ZIP members with a standalone source preview.");
+                contentSources = archiveSourceURLs(data.contentSources);
+            }
             const result = "result" in data ? data.result : undefined;
             const labels = "labels" in data ? data.labels : undefined;
             const warnings: string[] = [];
@@ -79,7 +108,7 @@ export function App() {
             }
             if (controller.signal.aborted) return;
             confirmedOrder.current = fieldOrder ?? {};
-            setSession({ source: source.href, result, labels, fieldOrder, fieldOrderUrl, warnings });
+            setSession({ source, contentSources, result, labels, fieldOrder, fieldOrderUrl, warnings });
         })().catch((failure: unknown) => {
             if (!controller.signal.aborted) setError(failure instanceof Error ? failure.message : String(failure));
         });
@@ -124,6 +153,7 @@ export function App() {
             {orderError && <p role="alert">{orderError}</p>}
             <span className="cu-visually-hidden" role="status">{orderStatus}</span>
             <ResultViewer source={session.source} result={session.result} labels={session.labels} reconcileSavedOrder
+                {...(session.contentSources ? { contentSources: session.contentSources } : {})}
                 {...(session.fieldOrder === undefined ? {} : { fieldOrder: session.fieldOrder })}
                 {...(session.fieldOrderUrl ? { onFieldOrderChange: changeOrder } : {})} />
         </> : <p role="status">Loading source and saved data...</p>}

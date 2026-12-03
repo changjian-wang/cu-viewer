@@ -114,6 +114,76 @@
       "modelDefaultsChanged": false
     }
   },
+  "nestedZipFixture": {
+    "purpose": "Verify contents selector order and nested paths using a 2027-01-01 analysis.",
+    "source": {
+      "path": "embedded-simple-pdf-nested.zip",
+      "bytes": 1524,
+      "sha256": "0f79bb752d4aa83117e33000182b0ffb1ea965436f4a57d93e0ac4629694bd60",
+      "provenance": "Task owner supplied and approved the archive as a local test fixture; copied byte-for-byte."
+    },
+    "verifiedResult": {
+      "apiVersion": "2027-01-01",
+      "analyzerId": "prebuilt-layout",
+      "contentPaths": [
+        "input1",
+        "input1/one-page.pdf",
+        "input1/two-files.zip",
+        "input1/two-files.zip/two-page.pdf",
+        "input1/two-files.zip/three-page.pdf"
+      ]
+    }
+  },
+  "businessDocumentFixture": {
+    "purpose": "Realistic business acceptance inputs for ZIP member previews and multipage results.",
+    "provenance": "Original fictional documents. No customer files or real payment details. Chromium printed the authored HTML and shared print stylesheet to selectable PDFs.",
+    "generator": "scripts/generate-business-documents.mjs",
+    "source": {
+      "path": "business-documents/business-documents.zip",
+      "bytes": 216480,
+      "sha256": "2bca12899486aee05114e31024a4a94bfaf09080c41c53a5a0a4157393769239"
+    },
+    "documents": [
+      {
+        "path": "business-documents/invoice.pdf",
+        "archivePath": "invoice.pdf",
+        "pageCount": 1,
+        "sha256": "d4557626135e01e465d1c0d70854304ae136f38d87274f1a5ef6f654a94a9e00"
+      },
+      {
+        "path": "business-documents/account-statement.pdf",
+        "archivePath": "statements/account-statement.pdf",
+        "pageCount": 3,
+        "transactionCount": 66,
+        "sha256": "f373cf9ffb9068ce2e36aef82c472d34f1f26aa410269d850a110e7d13a8c62b"
+      },
+      {
+        "path": "business-documents/operations-review.pdf",
+        "archivePath": "supporting-documents.zip/reports/operations-review.pdf",
+        "pageCount": 2,
+        "sha256": "7822e18659e12ee5c51168d218e825785997304611bd8ff6f584bdfdd0a65287"
+      }
+    ],
+    "verifiedResult": {
+      "tool": "azd ai cu-pr",
+      "apiVersion": "2027-01-01",
+      "analyzerId": "prebuilt-layout",
+      "status": "Succeeded",
+      "actualAnalyzeCalls": 1,
+      "markdownCoverage": {
+        "invoiceNumberPresent": false,
+        "invoiceSkusFound": 1,
+        "statementReferencesFound": 28
+      },
+      "contentPaths": [
+        "input1",
+        "input1/invoice.pdf",
+        "input1/statements/account-statement.pdf",
+        "input1/supporting-documents.zip",
+        "input1/supporting-documents.zip/reports/operations-review.pdf"
+      ]
+    }
+  },
   "imageFixtures": {
     "generationNote": "Fixed, checked-in image fixtures; regression tests consume them directly without regeneration.",
     "derivedSource": "receipt.png; original full canvas flattened onto white, no new Analyze JSON.",

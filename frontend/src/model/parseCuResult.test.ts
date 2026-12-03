@@ -145,7 +145,30 @@ describe("verified CU result parsing", () => {
         expect(inner.original).toBe(raw.result);
     });
 
-    it.each(["2025-11-01", "2026-06-01-preview"])("retains %s detail values and unknown properties without mutation", apiVersion => {
+    it("preserves literal content paths and reports malformed optional paths without rejecting the result", () => {
+        const input = {
+            status: "Succeeded",
+            result: {
+                apiVersion: "2027-01-01",
+                contents: [
+                    { kind: "document", path: "input1/Finance & Ops/one-page.pdf" },
+                    { kind: "document", path: 12 },
+                    { kind: "document", path: " \t " },
+                    { kind: "document" },
+                ],
+            },
+        };
+        const model = parseCuResult(input);
+        expect(model.original).toBe(input);
+        expect(model.contents.map(content => content.path)).toEqual([
+            "input1/Finance & Ops/one-page.pdf", undefined, undefined, undefined,
+        ]);
+        expect(model.issues).toEqual([{
+            code: "invalid-content-detail", path: "/result/contents/1/path", message: "path must be a string.",
+        }]);
+    });
+
+    it.each(["2025-11-01", "2026-06-01-preview", "2027-01-01"])("retains %s detail values and unknown properties without mutation", apiVersion => {
         const paragraphs = [{ content: "Saved paragraph", source: "D(1,10,20,30,40)" }];
         const tables = [{ rowCount: 1, columnCount: 1, cells: [{ rowIndex: 0, columnIndex: 0, content: "Saved cell" }] }];
         const figures = [{ id: "figure-1", description: "Saved figure" }];
@@ -161,7 +184,8 @@ describe("verified CU result parsing", () => {
                 analyzerId: "content-analyzer",
                 fields: { Zero: { type: "integer", valueInteger: 0 } },
                 paragraphs, tables, figures,
-                ...(apiVersion === "2026-06-01-preview" ? { signatures, metadata } : {}),
+                ...(apiVersion === "2026-06-01-preview" ? { signatures } : {}),
+                ...(apiVersion !== "2025-11-01" ? { metadata } : {}),
             }],
         };
         const input = { status: "Succeeded", result, usage: { units: 0 } };
@@ -178,7 +202,7 @@ describe("verified CU result parsing", () => {
             expect(content.tables?.[0]?.raw).toBe(tables[0]);
             expect(content.figures?.[0]?.raw).toBe(figures[0]);
             expect(content.signatures?.map(item => item.raw)).toEqual(apiVersion === "2026-06-01-preview" ? signatures : undefined);
-            expect(content.metadata).toEqual(apiVersion === "2026-06-01-preview" ? metadata : undefined);
+            expect(content.metadata).toEqual(apiVersion !== "2025-11-01" ? metadata : undefined);
             expect(model.issues).toEqual([]);
         }
         expect(JSON.stringify(input)).toBe(before);

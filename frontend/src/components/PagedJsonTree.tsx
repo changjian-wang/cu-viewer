@@ -4,11 +4,11 @@ import { createPortal } from "react-dom";
 import { ResultPagination } from "./ResultPagination";
 import { JSON_STRING_PREVIEW_THRESHOLD } from "../model/resultLimits";
 import { textBoundary } from "../markdown/model";
-import { isJsonContainer, jsonChildPath, JSON_ENTRIES_PER_PAGE } from "../model/jsonTree";
+import { isJsonContainer, jsonChildPath, JSON_ENTRIES_PER_PAGE, locateJsonNode } from "../model/jsonTree";
 import type { JsonNodeViewState, JsonSearchMatch, JsonTreeViewState } from "../model/jsonTree";
 import { jsonSpanPreview } from "../model/jsonSpans";
-import { resolveJsonSource } from "../model/jsonSources";
-import type { JsonSourceTarget } from "../model/jsonSources";
+import { indexJsonDescendantSources, isSpanLocateEntry, locateDescendantSources, locateSpanSources, resolveJsonSource } from "../model/jsonSources";
+import type { JsonDescendantSourceIndex, JsonSourceTarget } from "../model/jsonSources";
 import type { CuContent } from "../model/types";
 import { unavailableSourcePageMessage } from "../source/source";
 import { SOURCE_POPOVER_GAP } from "../source/sourceOverlays";
@@ -22,18 +22,28 @@ const SpanPreviewContext = createContext<SpanPreviewOwner | null>(null);
 
 export interface JsonSourceNavigation {
     contents: readonly CuContent[];
+    content: CuContent | undefined;
     pageNumber: number;
     sourceReady: boolean;
+    memberScoped: boolean;
     previewPath: string | null;
     previewPage: number | undefined;
-    locatedPath: string | null;
+    selection: JsonSourceTarget | null;
     isPageAvailable: (pageNumber: number) => boolean;
     onPreview: (path: string, target: JsonSourceTarget | null, hoverPage?: number) => void;
     onLeave: (path: string) => void;
-    onLocate: (target: JsonSourceTarget, pageNumber: number) => void;
+    onLocate: (target: JsonSourceTarget, pageNumber?: number) => void;
 }
 
-const JsonSourceContext = createContext<JsonSourceNavigation | null>(null);
+interface JsonLocationScope {
+    path: string;
+    content: CuContent;
+    index: JsonDescendantSourceIndex | undefined;
+    encoding: unknown;
+    version: unknown;
+}
+
+const JsonSourceContext = createContext<(JsonSourceNavigation & { scope?: JsonLocationScope }) | null>(null);
 
 function JsonSourceRow({ value, path, level, label, children }: {
     value: unknown; path: string; level: number; label: ReactNode; children: ReactNode;
@@ -44,18 +54,20 @@ function JsonSourceRow({ value, path, level, label, children }: {
     const trigger = useRef<HTMLButtonElement>(null);
     const pointerInside = useRef(false);
     const leave = navigation?.onLeave;
-    const target = source?.target;
+    const outsideMember = Boolean(navigation?.memberScoped && source?.target && source.target.content !== navigation.content);
+    const target = outsideMember ? null : source?.target ?? null;
     useEffect(() => () => leave?.(path), [leave, path, target]);
     if (!navigation || !source) return <li className="cu-json-node" role="treeitem" aria-level={level}
         data-json-path={path}>{label}{children}</li>;
 
     const active = navigation.previewPath === path;
-    const located = navigation.locatedPath === path;
+    const located = navigation.selection?.path === path && navigation.selection.mode === "source";
     const pages = [...new Set(target?.regions.map(region => region.pageNumber))];
     const availablePages = navigation.sourceReady ? pages.filter(navigation.isPageAvailable) : [];
     const destination = availablePages.includes(navigation.pageNumber) ? navigation.pageNumber : availablePages[0];
-    const show = (pointer = false) => navigation.onPreview(path, source.target, pointer ? destination : undefined);
-    const warnings = active ? [...source.warnings, ...(navigation.sourceReady ?
+    const show = (pointer = false) => navigation.onPreview(path, target, pointer ? destination : undefined);
+    const warnings = active ? outsideMember ? ["Select this contents entry to locate its ZIP source."] :
+        [...source.warnings, ...(navigation.sourceReady ?
         pages.filter(page => !navigation.isPageAvailable(page)).map(unavailableSourcePageMessage) :
         pages.length ? ["Source is not ready for navigation."] : [])] : [];
     return <li className="cu-json-node cu-json-source-row" role="treeitem" aria-level={level}
@@ -91,6 +103,24 @@ function JsonSourceRow({ value, path, level, label, children }: {
         {children}
         {warnings.length > 0 && <span className="cu-json-source-warning" role="status">{warnings.join(" ")}</span>}
     </li>;
+}
+
+function JsonGroupLocator({ value, path }: { value: object; path: string }) {
+    const navigation = useContext(JsonSourceContext);
+    const scope = navigation?.scope;
+    if (!scope || !navigation || (path !== scope.path && !path.startsWith(`${scope.path}/`))) return null;
+    const span = isSpanLocateEntry(value, path.slice(scope.path.length), scope.version);
+    const index = scope.index;
+    if (!span && !index?.ranges.has(value)) return null;
+    const mode = span ? "span" : "descendants";
+    const located = navigation.selection?.path === path && navigation.selection.mode === mode && navigation.selection.regions.length > 0;
+    const label = span ? "Locate span" : "Locate descendant sources";
+    return <button type="button" className="cu-json-source-trigger cu-json-group-trigger"
+        aria-label={`${label} at ${path}`} aria-current={located ? "location" : undefined} title={label}
+        onClick={() => {
+            if (span) navigation.onLocate(locateSpanSources(value, scope.content, path, scope.encoding));
+            else if (index) navigation.onLocate(locateDescendantSources(index, value, scope.content, path));
+        }}><ViewerIcon name={located ? "checkCircle" : "locate"} /></button>;
 }
 
 function JsonSpanTooltip({ text, children }: {
@@ -301,6 +331,7 @@ function JsonContainer({ value, root, state, path, level, label, match, locatedP
             <span className={`cu-json-expander ${expanded ? "cu-json-collapse" : "cu-json-expand"}`} aria-hidden="true" />
             {label !== undefined && <JsonLabel label={label} match={match?.path === path && match.part === "key" ? match : null} />}
         </button>
+        <JsonGroupLocator value={value} path={path} />
         <span>{array ? "[" : "{"}{expanded ? "" : "..."}</span>
     </>;
     return <li className="cu-json-node" role="treeitem" aria-level={level} aria-expanded={expanded} data-json-path={path}
@@ -331,7 +362,32 @@ export function PagedJsonTree({ value, state, match, locatedPath, onViewString, 
 }) {
     const root = useRef<HTMLUListElement>(null);
     const previewOwner = useRef<SpanPreviewOwner["current"]>(null);
-    return <JsonSourceContext.Provider value={sourceNavigation ?? null}><SpanPreviewContext.Provider value={previewOwner}>
+    const content = sourceNavigation?.sourceReady ? sourceNavigation.content : undefined;
+    const wrapped = isJsonContainer(value) && Object.hasOwn(value, "result");
+    const result: unknown = wrapped ? Reflect.get(value, "result") : value;
+    const contentPath = content ? `${wrapped ? "/result" : ""}${content.id}` : undefined;
+    const raw = useMemo(() => contentPath ? locateJsonNode(value, contentPath)?.value : undefined, [value, contentPath]);
+    const [indexed, setIndexed] = useState<{ node: object; content: CuContent; index?: JsonDescendantSourceIndex; error?: string }>();
+    useEffect(() => {
+        if (!content || !isJsonContainer(raw)) return;
+        const controller = new AbortController();
+        void indexJsonDescendantSources(raw, content, controller.signal).then(index => {
+            if (!controller.signal.aborted) setIndexed({ node: raw, content, index });
+        }).catch((failure: unknown) => {
+            if (!controller.signal.aborted) setIndexed({
+                node: raw, content, error: failure instanceof Error ? failure.message : String(failure),
+            });
+        });
+        return () => controller.abort();
+    }, [raw, content]);
+    const currentIndex = indexed?.node === raw && indexed?.content === content ? indexed : undefined;
+    const scope: JsonLocationScope | undefined = content && contentPath && isJsonContainer(result) ? {
+        content, path: contentPath, index: currentIndex?.index,
+        encoding: Reflect.get(result, "stringEncoding"), version: Reflect.get(result, "apiVersion"),
+    } : undefined;
+    return <JsonSourceContext.Provider value={sourceNavigation ? { ...sourceNavigation, ...(scope ? { scope } : {}) } : null}>
+        <SpanPreviewContext.Provider value={previewOwner}>
+        {currentIndex?.error && <div className="cu-inline-error" role="alert">Source groups could not be indexed: {currentIndex.error}</div>}
         <div className="cu-json-notice" role="status">Expand nodes to inspect the original data. Collections are paged; hover spans for their Markdown text{sourceNavigation?.contents.length ? " or source rows to locate regions" : ""}. Long strings open in a full-text viewer.</div>
         <ul ref={root} className="cu-json-tree cu-json-paged" role="tree" aria-label="Original Analyze result JSON"
             onKeyDown={event => {

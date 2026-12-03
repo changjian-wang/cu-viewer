@@ -1,7 +1,7 @@
 import { resolve } from "node:path";
 import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
-import { checkPolygon, ready, rotateSource } from "./viewerAssertions";
+import { checkPolygon, ready, rotateSource, selectContent } from "./viewerAssertions";
 import { alive, trackSourceResources } from "./sourceResources";
 
 async function upload(page: Page, result: unknown): Promise<void> {
@@ -233,7 +233,7 @@ test("Info shows all content metadata, usage, infos and warnings in order with e
     await expect(table.getByText("Returned warning", { exact: true })).toBeVisible();
     await expect(table.locator('tr[data-info-path="/result/infos/0"] .cu-info-label')).toHaveText("item 1");
     await expect(table.locator('tr[data-info-path="/result/warnings/0"] .cu-info-label')).toHaveText("item 1");
-    await page.getByRole("combobox", { name: "Result content", exact: true }).selectOption("1");
+    await selectContent(page, 1);
     await expect(table.getByText("First document", { exact: true })).toBeVisible();
     await table.getByRole("button", { name: "Collapse metadata.contents[0]", exact: true }).press("Enter");
     await expect(table.getByText("First document", { exact: true })).toHaveCount(0);

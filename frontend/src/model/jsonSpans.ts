@@ -1,7 +1,16 @@
 import { textBoundary } from "../markdown/model";
+import type { CuTextSpan } from "./types";
 
 function record(value: unknown): value is Record<string, unknown> {
     return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+export function readJsonSpan(value: unknown): CuTextSpan | undefined {
+    if (!record(value) || typeof value.offset !== "number" || typeof value.length !== "number") return undefined;
+    const { offset, length } = value;
+    if (!Number.isSafeInteger(offset) || !Number.isSafeInteger(length) || offset < 0 || length < 0 ||
+        !Number.isSafeInteger(offset + length)) return undefined;
+    return { offset, length };
 }
 
 export function isJsonSpanPath(path: string): boolean {

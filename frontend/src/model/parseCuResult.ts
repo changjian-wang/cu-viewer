@@ -2,6 +2,7 @@ import type { CuContent, CuDetailItem, CuDetailRecord, CuDetailView, CuField, Cu
 import { GeometryError, validateRegion } from "../source/geometry";
 import { MAX_JSON_VALUES } from "./resultLimits";
 import { sourceValueMatcher } from "./sourceValueMatch";
+import { readJsonSpan } from "./jsonSpans";
 
 const valueKeys = new Map([
     ["string", "valueString"],
@@ -330,6 +331,11 @@ function parsePageWords(raw: unknown, content: CuContent, path: string, issues: 
             const text = detailString(word, "content", itemPath, issues, true);
             if (text === undefined) return [];
             const parsed: CuWord = { id: `${content.id}/pages/${pageIndex}/words/${index}`, content: text };
+            const span = readJsonSpan(word.span);
+            if (span) parsed.span = span;
+            else if (word.span !== undefined && word.span !== null) {
+                warn(issues, "invalid-word-span", `${itemPath}/span`, "Word span must have a nonnegative integer offset and length.");
+            }
             const region = parseSource(word.source, content, `${itemPath}/source`, issues, pages).regions[0];
             if (region) {
                 if (region.pageNumber === page.pageNumber) parsed.region = region;
@@ -518,8 +524,8 @@ export function parseCuResult(input: unknown): CuResultModel {
         result = input.result;
         rootPath = "/result";
     }
-    if (result.apiVersion !== "2025-11-01" && result.apiVersion !== "2026-06-01-preview") {
-        fail("unsupported-api-version", `${rootPath}/apiVersion`, "Supported CU API versions are 2025-11-01 and 2026-06-01-preview.");
+    if (result.apiVersion !== "2025-11-01" && result.apiVersion !== "2026-06-01-preview" && result.apiVersion !== "2027-01-01") {
+        fail("unsupported-api-version", `${rootPath}/apiVersion`, "Supported CU API versions are 2025-11-01, 2026-06-01-preview, and 2027-01-01.");
     }
     if (!isArray(result.contents)) fail("invalid-contents", `${rootPath}/contents`, "The CU result must contain a contents array.");
     const model: CuResultModel = { apiVersion: result.apiVersion, original: input, contents: [], issues: [] };
@@ -540,6 +546,10 @@ export function parseCuResult(input: unknown): CuResultModel {
         if (entry.unit === "inch" || entry.unit === "pixel") content.unit = entry.unit;
         else if (entry.unit !== undefined) warn(model.issues, "unverified-unit", `${path}/unit`, "Only verified inch/pixel source units can be mapped.");
         parsePageWords(entry.pages, content, `${path}/pages`, model.issues);
+        const contentPath = detailString(entry, "path", path, model.issues);
+        if (contentPath?.trim()) content.path = contentPath;
+        const mimeType = detailString(entry, "mimeType", path, model.issues);
+        if (mimeType) content.mimeType = mimeType;
         const markdown = optionalString(entry, "markdown", path);
         if (markdown !== undefined) content.markdown = markdown;
         const contentAnalyzerId = optionalString(entry, "analyzerId", path);
@@ -557,11 +567,13 @@ export function parseCuResult(input: unknown): CuResultModel {
         if (model.apiVersion === "2026-06-01-preview") {
             const signatures = parseSignatures(entry.signatures, content, `${path}/signatures`, model.issues);
             if (signatures !== undefined) content.signatures = signatures;
+        }
+        if (model.apiVersion === "2026-06-01-preview" || model.apiVersion === "2027-01-01") {
             const metadata = parseMetadata(entry.metadata, `${path}/metadata`, model.issues);
             if (metadata !== undefined) content.metadata = metadata;
         } else if (entry.metadata !== undefined && entry.metadata !== null) {
             warn(model.issues, "unverified-content-property", `${path}/metadata`,
-                "Content metadata is only mapped for 2026-06-01-preview; inspect the original data in Result.");
+                "Content metadata is only mapped for 2026-06-01-preview and 2027-01-01; inspect the original data in Result.");
         }
         for (const key of ["startPageNumber", "endPageNumber"] as const) {
             if (entry[key] !== undefined) {

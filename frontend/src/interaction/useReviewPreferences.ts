@@ -15,7 +15,9 @@ interface PreferenceState extends ReviewPreferences {
 
 const jsonFieldOrder: ViewerFieldOrder = {};
 
-export function useReviewPreferences(props: ContentUnderstandingResultViewerProps, content: CuContent | undefined,
+export function useReviewPreferences(
+    props: Pick<ContentUnderstandingResultViewerProps, "fieldOrder" | "defaultFieldOrder" | "onFieldOrderChange">,
+    content: CuContent | undefined,
     apiVersion: string | undefined, analyzerId: string | undefined, defaults: Readonly<ReviewSettings> = defaultReviewSettings,
     reconcileSavedOrder = false) {
     const schema = useMemo(() => schemaIdentity(content, apiVersion, analyzerId), [content, apiVersion, analyzerId]);

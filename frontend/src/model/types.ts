@@ -1,5 +1,5 @@
 export type CuUnit = "inch" | "pixel";
-export type CuApiVersion = "2025-11-01" | "2026-06-01-preview";
+export type CuApiVersion = "2025-11-01" | "2026-06-01-preview" | "2027-01-01";
 export type CuDetailRecord = Readonly<Record<string, unknown>>;
 export type CuDetailView = "paragraphs" | "tables" | "figures" | "signatures";
 
@@ -13,10 +13,16 @@ export interface CuRegion {
     polygon: [CuPoint, CuPoint, CuPoint, CuPoint];
 }
 
+export interface CuTextSpan {
+    offset: number;
+    length: number;
+}
+
 export interface CuWord {
     id: string;
     content: string;
     region?: CuRegion;
+    span?: CuTextSpan;
 }
 
 export interface CuPage {
@@ -89,6 +95,8 @@ export interface CuSignature extends CuDetailItem {
 export interface CuContent {
     id: string;
     kind: string;
+    path?: string;
+    mimeType?: string;
     analyzerId?: string;
     unit?: CuUnit;
     startPageNumber?: number;

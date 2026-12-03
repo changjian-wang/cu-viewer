@@ -121,7 +121,15 @@ cu analyze sample.pdf --view --result sample.result.json
 
 当前 Go azd 分支从 `cu-viewer-static` 内嵌完整生产页面，不在运行时下载或缓存 Viewer，也没有 `viewer update` 命令、每日版本检查或 Node.js/Python 运行依赖。更新本仓库后，需要完整同步生产资源、重新构建并安装配套扩展；旧安装不会自动获得新页面。静态资源缺失在分析或浏览器启动前明确失败，不打开空白页、不重复分析。
 
+每次修改 Viewer 后，用已核验的新版安装包直接更新本机默认 `azd ai cu-pr`，再用该命令验收。隔离安装不替代这一步；正式版 `azd ai cu` 和现有 Azure 默认配置保持不变。
+
 Go 的 `analyze --view` 沿用正常的分析和认证流程，Viewer 查看阶段不额外调用 Azure，也不改写 PDF、标签或结果。服务保持前台运行至 Ctrl+C；宿主诊断写入 stderr，不污染原始结果输出。
+
+`--view` 接受一份本地文件，能否分析由所选分析器和 API 版本决定，参见 [CU 支持的格式和限制](https://learn.microsoft.com/azure/ai-services/content-understanding/service-limits)。PDF 和支持的图片照常预览；其他可分析文件仍打开完整结果。对于 ZIP，选中 `contents` 中与外层 ZIP 成员精确匹配的 PDF 或支持图片时才读取预览。目录路径可以保留，不递归进入嵌套 ZIP，也不向磁盘解压；没有可用预览的条目仍可查看结果。分析失败仍正常报错。
+
+业务验收使用 [business-documents.zip](tests/fixtures/business-documents/business-documents.zip)：外层是一页发票与含 66 笔流水的三页对账单，内层是一份两页业务报告。用 `azd ai cu-pr analyze .\tests\fixtures\business-documents\business-documents.zip --view` 分析后，可选 `1: input1/invoice.pdf` 或 `2: input1/statements/account-statement.pdf` 预览；内层报告仍可查看分析结果。样本业务数据均为虚构，详细路径和哈希见[样本清单](tests/fixtures/manifest.json)；[原始 Demo ZIP](tests/fixtures/embedded-simple-pdf-nested.zip)保留用于快速回归。可从 [HTML 模板](tests/fixtures/business-documents) 重新导出 PDF：`node .\scripts\generate-business-documents.mjs (Join-Path $env:TEMP 'cu-business-pdfs')`。导出会检查页面和文字，不覆盖已有 PDF；重建 ZIP 后需重新分析，不能复用旧结果。
+
+新功能使用 `2027-01-01` 的真实响应开发和验证。使用已同步 Viewer 的 `azd ai cu-pr` 私测扩展，通过 `config set` 保存该版本和支持它的开发端点；私测配置不覆盖 `azd ai cu` 的用户默认值。以合成 PDF 运行 `azd ai cu-pr analyze .\sample.pdf --view --output json --output-file .\sample.pdf.result.json`，在 **Info** 确认响应版本后，可将保存的 PDF／JSON 用于离线回放。已有版本的样本继续用于兼容性回归。
 
 其他语言宿主可各自实现 Release 下载／验证／缓存与只读本地托管，不依赖本仓库的 Python 包。历史资源预览 [v0.1.0-preview.1](https://github.com/changjian-wang/cu-viewer/releases/tag/v0.1.0-preview.1) 仍保留，但不代表当前 Go 分支正在使用它，也不代表 Python/C# 等宿主已经接入。旧 `python -m cu_viewer`、独立 `cu-viewer` 命令和 Python API 已移除。
 
@@ -293,7 +301,7 @@ export default defineConfig({
 <a id="result-views"></a>
 ## 当前结果交互
 
-从原始 JSON 识别 `2025-11-01`／`2026-06-01-preview`。标签按下列顺序根据选中 content 的适用非空数据出现，Info 例外：它汇总完整响应，保留明确返回的空值；不显示 disabled 占位，未知属性保留在 Result。
+从原始 JSON 识别 `2025-11-01`、`2026-06-01-preview` 和 `2027-01-01`。标签按下列顺序根据选中 content 的适用非空数据出现，Info 例外：它汇总完整响应，保留明确返回的空值；不显示 disabled 占位，未知属性保留在 Result。
 
 Tab 栏按可用宽度展示，放不下的标签收进右侧 `...` 下拉菜单，不再横向滚动。选择菜单项后切换视图，并让当前标签保持可见；支持方向键、Home/End 和菜单 Esc 关闭。不再提供 Code 标签。
 
@@ -307,11 +315,14 @@ Tab 栏按可用宽度展示，放不下的标签收进右侧 `...` 下拉菜单
 | Info | 所有 content 的 metadata、usage、infos、warnings 按固定顺序展示；只读名称／值层次表默认全部展开，可折叠，无 Copy 控件，不改变原值。 |
 | Result | 完整原始输入/envelope，包括原有 usage，不显示内部标准化模型；初次打开根展开，同一结果保留展开、集合分页和滚动位置。`span` 和 `spans` 可悬停查看对应 Markdown；长字符串使用摘要与可搜索的 View Full Text。 |
 
+有多个结果条目时，`contents` 按钮显示当前文件名、类型图标和条目数。弹层按路径分组，保留原始零基索引，纯目录不可选且不编号；悬停或用键盘移动焦点可在底部查看完整 `path`。选中文件或有结果的 ZIP 容器后关闭弹层；无法预览的文件标注 `Result only`。没有可用路径时只显示索引。
+
 切换标签不重挂 Source，不重置页码、缩放、旋转、平移或固定项/区域索引；切换 content 是另一操作，会重算适用视图。
 
 ### Result 原文查阅
 
 - 同一份原始结果往返 Tab 或切换 content 后，保留 JSON 展开节点、集合页码和阅读位置；更换源文件、结果或标签输入时重置。这些状态只留在当前 Viewer 内存中，不写入浏览器偏好或 azd 配置。
+- 当前 `contents` 条目内，有后代 `source` 的节点可用定位图标一次高亮本页所有有效区域，不受 JSON 折叠或分页影响。`sections` 和 `2027-01-01` 的 `styles` 条目可按 span 定位：用同一条目的单词偏移匹配，只合并同页同一行上紧邻的命中词。跨页时，左侧有高亮的 PDF 页下方标出下一个高亮页，不遮挡原文；右侧 Result 仍有文字提示。点击不跳页，手动翻页仍保留定位，Escape、切换条目或离开 Result 时清除。单条 `source` 的悬停和点击行为不变。
 - 悬停单数 `span`、`spans` 数组或其中的单个条目，显示类似 Fields、带尖角的自定义浮层，替代浏览器原生 tooltip。识别不限制父节点，适用于 OCR 单词的 `span` 以及 `styles` 下的 `spans`；只显示该 content 的 `markdown` 截取值，不附加 offset、length 或编码说明。多段之间只换行、不额外插入空行，保留片段本身的换行。展开按钮聚焦时显示同一预览；浮层优先放在 Span 文字右侧，不遮挡 `offset` 和 `length`，右侧放不下时改放展开条目下方或标题上方。Escape 或滚动可关闭；浮层避开视口边缘，不被 JSON 滚动区裁切。索引尊重 `stringEncoding` 的 `codePoint`／`utf16`／`utf8` 单位，缺省为 `codePoint`，遵循 [AnalysisResult 契约](https://learn.microsoft.com/en-us/javascript/api/@azure/ai-content-understanding/analysisresult?view=azure-node-latest)。不按 JSON 转义后的显示文本截取，也不借用其他 content。无原文、非法范围或切开 Unicode 字符时明确提示；长／多条预览明确标注缩略，不改原值。
 - View Full Text 内提供完整显示字面量的、不区分大小写的字面量搜索，不把输入当正则表达式；支持匹配计数、前后循环定位、搜索框内 Enter／Shift+Enter，以及窗口内 Ctrl／Command+F 聚焦搜索。匹配序号像 PDF 页码一样可编辑，输入后按 Enter 直接跳转，非法序号不改变当前匹配。查询 `\n` 等按窗口中可见的转义序列匹配。Copy 始终复制原始值。
 - 搜索覆盖离屏内容，分时索引可取消，只为可见片段生成合并高亮；保留原有 HTML／转义语法颜色和大文本虚拟化。上述功能只影响 Result，不改 PDF、Fields、labels 或 Legend。
@@ -411,7 +422,7 @@ schema 2 清单包含 `viewerVersion`、`protocolVersion: 1`、归档及逐文�
 
 各原生宿主应按 SemVer 查找协议兼容、同时包含两份资源的非草稿 Release，验证后以原子活动记录启用缓存；损坏缓存明确报告并重新获取，失败更新保留旧活动版本。宿主运行不依赖 Node/npm/gh；Go 不依赖 Python。此处定义多语言契约，不代表本仓库实现了新的语言宿主。
 
-宿主提供页面同目录下的 `session.json`（`source`、`name`，以及 `result`／`labels` 至少一项）和指定源文件；`source` 必须属于同源、同会话路径，`result` 是同一次分析的完整 JSON，`labels` 是本地标签文件的完整 JSON。可选 `warnings` 是需要页面明确显示的字符串数组。标签会话不要求分析响应，也不提供 analyzer `fieldOrderUrl`；即使同时提供两类数据，标签对照的显示顺序也不写入 analyzer 偏好。仅监听 loopback，校验 Host/Origin，按 CSP 提供已校验资源，不开放文件目录。分析后查看失败保留输出，不重新分析。`azd ai cu analyze <本地文件> --view` 首版只接受单一本地文件，不扩展批量、目录、URL 或 Python 的离线 `--result` 入口。
+宿主提供页面同目录下的 `session.json`（`source`、`name`，以及 `result`／`labels` 至少一项）。普通预览的 `source` 必须是同源、同会话路径的 URL。没有独立源预览时传 `source: null`，须提供 `result`，不提供 `labels` 或原始输入下载路由。ZIP 会话可附加 `contentSources`，将服务返回的完整 `contents[*].path` 映射到同会话的 `archive-source/` 预览路由；只读取当前选中的成员。`result` 是同一次分析的完整 JSON，`labels` 是本地标签文件的完整 JSON。可选 `warnings` 是需要页面明确显示的字符串数组。标签会话不要求分析响应，也不提供 analyzer `fieldOrderUrl`；即使同时提供两类数据，标签对照的显示顺序也不写入 analyzer 偏好。仅监听 loopback，校验 Host/Origin，按 CSP 提供已校验资源，不开放文件目录。分析后查看失败保留输出，不重新分析。`azd ai cu analyze <本地文件> --view` 只接受单一本地文件，不扩展批量、目录、URL 或 Python 的离线 `--result` 入口。
 
 ### 脚本与验证边界
 

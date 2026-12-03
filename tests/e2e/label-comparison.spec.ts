@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
 import type { Locator, Page } from "@playwright/test";
-import { contrast, expandField, fitSource, ready, rotateSource, screenshotPixels, setShowConfidence } from "./viewerAssertions";
+import { contrast, expandField, fitSource, ready, rotateSource, screenshotPixels, selectContent, setShowConfidence } from "./viewerAssertions";
 
 const pdf = resolve("tests", "fixtures", "labels", "invoice.pdf");
 const text = (value: string, source = "D(1,1,1,1,0.2)") => ({ type: "string", valueString: value, source });
@@ -1952,7 +1952,7 @@ test("labels are never implicitly applied to a different result content", async 
     const second = result({ Equal: text("Unrelated second content") });
     await upload(page, "Choose saved Analyze JSON", { ...first, contents: [...first.contents, ...second.contents] }, "multi-content.result.json");
     await expect(pane.getByRole("treegrid", { name: "Compared fields", exact: true })).toBeVisible();
-    await pane.getByRole("combobox", { name: "Result content", exact: true }).selectOption("1");
+    await selectContent(pane, 1);
     await expect(pane.getByRole("treegrid", { name: "Extracted fields", exact: true })).toBeVisible();
     await expect(pane.getByRole("columnheader", { name: "Label Value", exact: true })).toHaveCount(0);
     await expect(pane.getByRole("alert")).toContainText("This content is not compared");
@@ -1961,7 +1961,7 @@ test("labels are never implicitly applied to a different result content", async 
     await expect(legend.locator(".cu-legend-review-toggle")).toHaveCount(3);
     await expect(legend.locator(".cu-ordinary-field-legend")).toHaveCount(0);
     await legend.getByRole("button", { name: "Close legend", exact: true }).click();
-    await pane.getByRole("combobox", { name: "Result content", exact: true }).selectOption("0");
+    await selectContent(pane, 0);
     await expect(pane.getByRole("treegrid", { name: "Compared fields", exact: true })).toBeVisible();
     await expect(pane.getByRole("button", { name: "Show incorrect fields (5 values)", exact: true })).toBeVisible();
 });

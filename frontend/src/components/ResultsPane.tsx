@@ -20,6 +20,7 @@ import { useMarkdownDocument } from "../markdown/client";
 import type { FieldComparison } from "../model/fieldComparison";
 import type { JsonPaneState } from "./JsonPane";
 import type { JsonSourceNavigation } from "./PagedJsonTree";
+import { ContentsPicker } from "./ContentsPicker";
 
 const MarkdownPane = lazy(() => import("./MarkdownPane").then(module => ({ default: module.MarkdownPane })));
 const JsonPane = lazy(() => import("./JsonPane").then(module => ({ default: module.JsonPane })));
@@ -55,6 +56,7 @@ interface ResultsPaneProps {
     contents: CuContent[];
     contentIndex: number;
     onContentChange: (index: number) => void;
+    hasContentPreview?: (content: CuContent) => boolean;
     onHover: (field: CuField, navigate?: boolean) => void;
     onLeave: (field: CuField) => void;
     onSelect: (field: CuField) => void;
@@ -249,15 +251,9 @@ export function ResultsPane(props: ResultsPaneProps) {
         });
     });
     const panelId = `${tabBaseId}-panel`;
-    const contentSelector = props.contents.length > 1 && <label className="cu-content-selector">Content
-        <select aria-label="Result content" value={props.contentIndex} onChange={event => props.onContentChange(Number(event.target.value))}>
-            {props.contents.map((content, index) => <option key={content.id} value={index}>
-                {index + 1}: {content.kind}{content.startPageNumber ? ` · p. ${content.startPageNumber}` : ""}
-            </option>)}
-        </select>
-    </label>;
     return <section className="cu-fields-pane" aria-label="Extraction results">
-        {contentSelector}
+        {props.contents.length > 1 && <ContentsPicker contents={props.contents} index={props.contentIndex}
+            hasPreview={props.hasContentPreview} onChange={props.onContentChange} />}
         <ResultTabs tabs={tabs} view={view} baseId={tabBaseId} panelId={panelId} onViewChange={changeView} />
         <span className="cu-visually-hidden" role="status">{props.selected ? `Pinned: ${fieldLabel(props.selected)}` : "No field selected"}</span>
         <div

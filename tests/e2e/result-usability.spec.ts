@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import type { Locator, Page } from "@playwright/test";
-import { ready } from "./viewerAssertions";
+import { ready, selectContent } from "./viewerAssertions";
 
 async function upload(page: Page, value: unknown, name = "result-usability.json") {
     await page.getByLabel("Choose saved Analyze JSON", { exact: true }).setInputFiles({
@@ -49,6 +49,99 @@ async function expectPreviewClearOfSpan(entry: Locator, popup: Locator, expected
 test.beforeEach(async ({ page }) => {
     await page.goto("/");
     await ready(page);
+});
+
+test("Result locates a collapsed source group across JSON and PDF pages without mixing contents", async ({ page }) => {
+    const paragraphs = Array.from({ length: 101 }, (_, index) => ({
+        content: `Paragraph ${index}`,
+        ...(index === 0 ? { source: "D(1,1,1,2,0.2)" } : index === 100 ? {
+            source: "D(1,4,3,2,0.2);D(2,1,2,2,0.2)",
+        } : {}),
+    }));
+    await upload(page, { status: "Succeeded", result: { apiVersion: "2027-01-01", contents: [
+        { ...document(), pages: [1, 2].map(pageNumber => ({ pageNumber, width: 8.5, height: 11 })), paragraphs },
+        { ...document(), paragraphs: [{ content: "Other document", source: "D(1,6,6,1,0.2)" }] },
+    ] } });
+    const root = "/result/contents", group = `${root}/0/paragraphs`;
+    await expand(page, ["/result", root, `${root}/0`, `${root}/1`]);
+    const locator = (path: string) => page.getByRole("button", { name: `Locate descendant sources at ${path}`, exact: true });
+    await expect(locator(`${root}/1/paragraphs`)).toHaveCount(0);
+    await expect(page.locator(`[data-json-path="${group}"]`)).toHaveAttribute("aria-expanded", "false");
+    const canvas = page.getByTestId("source-canvas");
+    const overlay = page.getByTestId("json-source-overlay");
+    const regions = overlay.locator("polygon");
+    await locator(group).press("Enter");
+    await expect(overlay).toHaveAttribute("data-json-source-path", group);
+    await expect(canvas).toHaveAccessibleName("Rendered source page 1");
+    await expect(regions).toHaveCount(2);
+    await expect(page.locator(`[data-json-path="${group}/100"]`)).toHaveCount(0);
+    const next = page.getByRole("button", { name: "Next page", exact: true });
+    await next.click();
+    await expect(canvas).toHaveAccessibleName("Rendered source page 2");
+    await expect(regions).toHaveCount(1);
+    await expect(locator(group)).toHaveAttribute("aria-current", "location");
+    await next.click();
+    await expect(canvas).toHaveAccessibleName("Rendered source page 3");
+    await expect(overlay).toHaveCount(0);
+    await expect(page.getByText("No highlights on page 3.", { exact: false })).toBeVisible();
+    await selectContent(page, 1);
+    await expect(locator(group)).toHaveCount(0);
+    await expect(overlay).toHaveCount(0);
+    await locator(`${root}/1/paragraphs`).click();
+    await expect(overlay).toHaveAttribute("data-json-source-path", `${root}/1/paragraphs`);
+    await expect(regions).toHaveCount(1);
+});
+
+test("Result locates section and style spans with word envelopes and a cross-page continuation", async ({ page }) => {
+    const markdown = "CONTOSO LTD.     INVOICE\nNext page\nDistant text";
+    const word = (content: string, pageNumber: number, x: number, width: number) => ({
+        content, span: { offset: markdown.indexOf(content), length: content.length },
+        source: `D(${pageNumber},${x},1,${width},0.2)`,
+    });
+    const raw = { ...document(markdown), pages: [
+        { pageNumber: 1, width: 8.5, height: 11, words: [
+            word("CONTOSO", 1, 1, 0.8), word("LTD.", 1, 1.86, 0.6), word("INVOICE", 1, 2.52, 1.1),
+        ] },
+        { pageNumber: 2, width: 8.5, height: 11, words: [
+            word("Next", 2, 1, 0.5), word("page", 2, 1.55, 0.5), word("Distant", 2, 6, 0.9),
+        ] },
+    ], sections: [{ span: { offset: 0, length: 17 } }], styles: [{ spans: [
+        { offset: 2, length: 2 }, { offset: markdown.indexOf("Next"), length: "Next page".length },
+        { offset: markdown.indexOf("Distant"), length: "Distant".length },
+    ] }] };
+    await upload(page, { apiVersion: "2027-01-01", contents: [raw] });
+    const root = "/contents/0";
+    await expand(page, ["/contents", root, `${root}/sections`, `${root}/styles`]);
+    const locate = (path: string) => page.getByRole("button", { name: `Locate span at ${root}/${path}`, exact: true });
+    const overlay = page.getByTestId("json-source-overlay");
+    const continuation = page.getByTestId("source-span-continuation");
+    const regions = overlay.locator("polygon");
+    await locate("sections/0").click();
+    await expect(overlay).toHaveAttribute("data-json-source-path", `${root}/sections/0`);
+    await expect(regions).toHaveCount(1);
+    await expect(continuation).toHaveCount(0);
+    const points = (await regions.first().getAttribute("points"))!.split(" ").map(point => Number(point.split(",")[0]));
+    const displayedWidth = Number(await overlay.getAttribute("width"));
+    expect(Math.max(...points) / displayedWidth).toBeCloseTo(2.46 / 8.5, 3);
+    await locate("styles/0").click();
+    await expect(regions).toHaveCount(1);
+    await expect(page.getByText("Highlight continues on page 2.", { exact: true })).toBeVisible();
+    await expect(continuation).toHaveText("Continues on page 2");
+    await expect(continuation).toBeInViewport({ ratio: 1 });
+    const paper = await page.getByTestId("rendered-page").boundingBox(), badge = await continuation.boundingBox();
+    expect(paper && badge && badge.y >= paper.y + paper.height).toBe(true);
+    await page.getByRole("button", { name: "Next page", exact: true }).click();
+    await expect(page.getByTestId("source-canvas")).toHaveAccessibleName("Rendered source page 2");
+    await expect(regions).toHaveCount(2);
+    await expect(locate("styles/0")).toHaveAttribute("aria-current", "location");
+    await expect(continuation).toHaveCount(0);
+    await expect(page.getByText("Highlights are also on page 1.", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Previous page", exact: true }).click();
+    await expect(continuation).toBeVisible();
+    await locate("styles/0").press("Escape");
+    await expect(overlay).toHaveCount(0);
+    await expect(continuation).toHaveCount(0);
+    await expect(locate("styles/0")).not.toHaveAttribute("aria-current", "location");
 });
 
 test("Result previews each raw source box and keyboard focus does not change pages", async ({ page }) => {
@@ -554,7 +647,7 @@ test("Fields to Result does not jump to a label-only field in a different conten
     await result.click();
     await expect(contents).toHaveAttribute("aria-expanded", "false");
 
-    await page.getByRole("combobox", { name: "Result content", exact: true }).selectOption("1");
+    await selectContent(page, 1);
     await fields.click();
     await page.getByRole("button", { name: "LabelOnly", exact: true }).click();
     await result.click();
@@ -582,7 +675,7 @@ test("Result keeps expansion, collection pages and scroll across tabs/content ch
     await expect(page.locator('[data-json-path="/diagnostic/entries/100"] > .cu-json-toggle')).toHaveAttribute("aria-expanded", "true");
     await expect(page.locator('[data-json-path="/diagnostic/entries/0"]')).toHaveCount(0);
     await expect.poll(() => scroll.evaluate(element => element.scrollTop)).toBe(position);
-    await page.getByRole("combobox", { name: "Result content", exact: true }).selectOption("1");
+    await selectContent(page, 1);
     await expect(page.locator('[data-json-path="/diagnostic/entries/100"] > .cu-json-toggle')).toHaveAttribute("aria-expanded", "true");
     expect(await page.getByRole("treeitem").count()).toBeLessThan(120);
     await upload(page, { ...value, diagnostic: { entries: ["replacement"] } }, "replacement.result.json");

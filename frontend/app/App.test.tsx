@@ -39,6 +39,26 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe("CLI viewer field-order bridge", () => {
+    it.each(["https://another.example/archive-source/1/invoice.pdf", "./field-order"])(
+        "rejects a ZIP member URL outside the archive source routes (%s)", async url => {
+            fetcher.mockResolvedValueOnce(json({
+                ...session, source: null, contentSources: { "input1/invoice.pdf": url },
+            }));
+            render(<App />);
+            expect((await screen.findByRole("alert")).textContent).toContain("does not belong to this local viewer session");
+            expect(fetcher).toHaveBeenCalledTimes(1);
+        },
+    );
+
+    it("rejects a session with no source preview and no analysis result", async () => {
+        fetcher.mockResolvedValueOnce(json({
+            source: null, name: "invoice.pdf", labels: { fieldLabels: {} }, fieldOrderUrl: "./field-order",
+        }));
+        render(<App />);
+        expect((await screen.findByRole("alert")).textContent).toContain("without a source preview requires analysis results");
+        expect(fetcher).toHaveBeenCalledTimes(1);
+    });
+
     it("loads a local labels-only session without requiring an Analyze result or analyzer preferences", async () => {
         const labels = { fieldLabels: { Name: { type: "string", valueString: "Local label" } } };
         fetcher.mockResolvedValueOnce(json({ source: session.source, name: session.name, labels }));

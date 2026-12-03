@@ -10,6 +10,10 @@ import type { CuContent, CuField, CuPage, CuPoint, CuRegion } from "../model/typ
 
 export const SOURCE_POPOVER_GAP = 12;
 
+export function availableRegionPages(regions: readonly CuRegion[], isAvailable: (page: number) => boolean): number[] {
+    return [...new Set(regions.map(region => region.pageNumber))].filter(isAvailable).sort((a, b) => a - b);
+}
+
 export interface SourceOutline {
     key: string;
     field: CuField;
@@ -82,6 +86,10 @@ function sourceBounds(polygon: readonly CuPoint[]): SourceBounds {
     return { left, right, top, bottom, width: right - left, height: bottom - top };
 }
 
+function boundsPolygon({ left, right, top, bottom }: SourceBounds): CuRegion["polygon"] {
+    return [{ x: left, y: top }, { x: right, y: top }, { x: right, y: bottom }, { x: left, y: bottom }];
+}
+
 export function monetarySourcePairs<T extends SourceOutline & { polygon: readonly CuPoint[] }>(
     outlines: readonly T[], comparison: FieldComparison | undefined,
 ): { amount: T; currency: T }[] {
@@ -129,8 +137,7 @@ export function sourceObjectPreviewFrame(regions: readonly SourceRegionPolygon[]
     const bounds = sourceBounds(regions.flatMap(region => [...region.polygon]));
     return {
         regionIndices: regions.map(region => region.regionIndex).sort((a, b) => a - b),
-        polygon: [{ x: bounds.left, y: bounds.top }, { x: bounds.right, y: bounds.top },
-            { x: bounds.right, y: bounds.bottom }, { x: bounds.left, y: bounds.bottom }],
+        polygon: boundsPolygon(bounds),
     };
 }
 
@@ -149,6 +156,23 @@ function inlineSourceRegions(left: SourceBounds, right: SourceBounds, horizontal
     const gap = horizontal ? Math.max(0, left.left - right.right, right.left - left.right) :
         Math.max(0, left.top - right.bottom, right.top - left.bottom);
     return overlap >= thickness * 0.75 && center <= thickness * 0.35 && gap <= thickness * 0.45;
+}
+
+export function sourceWordEnvelopes(words: readonly (CuRegion | undefined)[]): CuRegion[] {
+    const result: CuRegion[] = [];
+    let run: CuRegion | undefined, previous: SourceBounds | undefined;
+    for (const word of words) {
+        const bounds = word && sourceBounds(word.polygon);
+        if (word && bounds && run?.pageNumber === word.pageNumber && previous && inlineSourceRegions(previous, bounds, true)) {
+            run = { pageNumber: word.pageNumber, polygon: boundsPolygon(sourceBounds([...run.polygon, ...word.polygon])) };
+        } else {
+            if (run) result.push(run);
+            run = word;
+        }
+        previous = bounds;
+    }
+    if (run) result.push(run);
+    return result;
 }
 
 function nearbySourceFragments(left: SourceBounds, right: SourceBounds): boolean {

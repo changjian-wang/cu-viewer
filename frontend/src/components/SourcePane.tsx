@@ -12,11 +12,12 @@ import { FIELD_REVIEW_COLORS, isLowConfidence } from "../interaction/reviewField
 import type { FieldComparison } from "../model/fieldComparison";
 import type { ResultView } from "../model/resultViews";
 import type { SourceOutline } from "../source/sourceOverlays";
-import { isValueSourceField, monetarySourcePairs, outsetSourceFrame, SOURCE_POPOVER_GAP, sourceObjectPreviewFrame, sourcePopoverPoints, sourceSelectionFrames } from "../source/sourceOverlays";
+import { availableRegionPages, isValueSourceField, monetarySourcePairs, outsetSourceFrame, SOURCE_POPOVER_GAP, sourceObjectPreviewFrame, sourcePopoverPoints, sourceSelectionFrames } from "../source/sourceOverlays";
 import { SourcePopover } from "./SourcePopover";
 import { useSourceRendering } from "../source/useSourceRendering";
 import { SourceToolbar } from "./SourceToolbar";
 import { SourceDocumentControls } from "./SourceDocumentControls";
+import { ViewerIcon } from "./ViewerIcon";
 
 interface SourcePaneProps {
     comparison?: FieldComparison | undefined;
@@ -26,6 +27,7 @@ interface SourcePaneProps {
     source: LoadedSource | null;
     loading: boolean;
     error: string | null;
+    previewUnavailable: string | null;
     content: CuContent | undefined;
     labelContent?: CuContent | undefined;
     pageNumber: number;
@@ -343,6 +345,12 @@ export function SourcePane(props: SourcePaneProps) {
         props.preview ? selectedPolygons.preview : selectedPolygons.pinned;
     const jsonSourceLocated = props.jsonSource && props.jsonSource.path === props.jsonSourceToReveal?.path;
     const jsonHoverActive = props.jsonPreviewPage !== undefined;
+    const spanContinuationPage = useMemo(() => {
+        const target = props.jsonSourceToReveal, source = props.source;
+        if (target?.mode !== "span" || source?.kind !== "pdf") return undefined;
+        return availableRegionPages(target.regions, number => hasSourcePage(source.pages, number))
+            .find(number => number > props.pageNumber);
+    }, [props.jsonSourceToReveal, props.source, props.pageNumber]);
     useLayoutEffect(() => {
         const viewport = container.current;
         if (!viewport) return;
@@ -531,7 +539,8 @@ export function SourcePane(props: SourcePaneProps) {
     };
     const fitDocument = (value: "page" | "width"): void => { resetView(); setFit(value); };
     const rotateDocument = (): void => { resetView(); setRotation(value => (value + 90) % 360); };
-    return <section className="cu-source-pane" aria-label="Source document" aria-busy={!ready && !error} style={sourceStyle}>
+    return <section className="cu-source-pane" aria-label="Source document"
+        aria-busy={!ready && !error && !props.previewUnavailable} style={sourceStyle}>
         <span id={`${sourceId}-pan-help`} className="cu-visually-hidden">Ctrl or Command with scroll zooms at the pointer. Ordinary scroll moves the viewport. Drag or use arrow keys to pan; click a source region to select it.</span>
         <div className="cu-document-container" ref={container} role="group" aria-label="Source viewport"
             aria-describedby={`${sourceId}-summary ${sourceId}-pan-help`} aria-disabled={!ready} tabIndex={ready ? 0 : -1}
@@ -699,6 +708,10 @@ export function SourcePane(props: SourcePaneProps) {
                             strokeWidth={jsonSourceLocated ? 2 : 1.5} strokeDasharray={jsonSourceLocated ? undefined : "3 2"}
                             stroke={jsonSourceLocated ? "var(--cu-selected-stroke)" : "var(--cu-hover-stroke)"} />)}
                     </svg>}
+                    {layersReady && jsonSourceLocated && !jsonHoverActive && selectedPolygons.json.length > 0 &&
+                        spanContinuationPage !== undefined && <span className="cu-span-continuation" data-testid="source-span-continuation">
+                        <ViewerIcon name="down" /><span>Continues on page {spanContinuationPage}</span>
+                    </span>}
                 </div>
             </div>
             {layersReady && showCard && props.active && cardPolygon && <SourcePopover id={props.previewId} field={props.active}
@@ -710,7 +723,8 @@ export function SourcePane(props: SourcePaneProps) {
                 settings={props.settings} points={cardPolygon} pan={pan ?? layout.paper} viewport={container} paper={renderedPage}
                 onMeasure={measureCard} />}
             {(!hasPreview || error) && <div className={`cu-source-state cu-state${error ? " cu-error" : ""}`} role={error ? "alert" : "status"}>
-                <h2>{error ? "Source could not be displayed" : "Loading source..."}</h2><p>{error ?? "Valid field data stays available."}</p>
+                <h2>{error ? "Source could not be displayed" : props.previewUnavailable ? "Source preview unavailable" : "Loading source..."}</h2>
+                <p>{error ?? props.previewUnavailable ?? "Valid field data stays available."}</p>
             </div>}
         </div>
         <SourceToolbar source={props.source} summaryId={`${sourceId}-summary`} toolbarRef={toolbar}

@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <title>Account activity statement | Cedar Quay Instruments</title>
+    <link rel="stylesheet" href="print.css">
+</head>
+<body class="statement">
+    <header class="masthead">
+        <div><div class="wordmark">Aster Harbor Components</div><div class="subtle">Accounts receivable &middot; Monthly reconciliation</div></div>
+        <div class="right"><span class="meta-label">Statement reference</span>ST-CQI-2026-11</div>
+    </header>
+    <main>
+        <div class="title"><h1>Account activity statement</h1><p><strong>Cedar Quay Instruments</strong> &middot; Account CQI-0147</p></div>
+        <div class="facts">
+            <div><span class="meta-label">Period start</span>01 Nov 2026</div>
+            <div><span class="meta-label">Period end</span>30 Nov 2026</div>
+            <div><span class="meta-label">Opening balance</span>$14,208.65</div>
+            <div><span class="meta-label">Currency</span>USD</div>
+        </div>
+        <p class="subtle">Posted invoices, credits and receipts. Credits and receipts reduce the running balance.</p>
+        <table aria-label=" November account transactions">
+            <thead><tr><th>Transaction date</th><th>Reference</th><th>Posting description</th>
+                <th class="num">Charges</th><th class="num">Credits</th><th class="num">Balance</th></tr></thead>
+            <tbody id="ledger"></tbody>
+        </table>
+        <div class="notice ledger-totals">
+            <strong>Closing balance:</strong> <span id="closing"></span><br>
+            Total charges: <span id="charges"></span> &middot; Total credits: <span id="credits"></span>
+        </div>
+    </main>
+    <footer class="footer">Fictional business sample for software testing. No payment or banking details are real.</footer>
+    <script>
+        const postings = [
+            ["02", [
+                ["AHC-2026-0991", "Alignment pin sets", 126925],
+                ["CM-2026-019", "Rebate on October tooling", -18250],
+                ["PMT-10651", "October balance receipt", -327990],
+            ]], ["03", [
+                ["AHC-2026-0998", "Jig base plates, line 3", 244480],
+                ["AHC-2026-1001", "Carrier surcharge", 16800],
+                ["PMT-10659", "Receipt against invoice 0972", -148975],
+            ]], ["04", [
+                ["AHC-2026-1010", "Indexing sleeves", 183500],
+                ["CM-2026-021", "Returned sleeves", -62500],
+                ["PMT-10662", "Tooling deposit", -82000],
+            ]], ["05", [
+                ["AHC-2026-1021", "Enclosure mounting kits", 209752],
+                ["AHC-2026-1022", "Protective foam inserts", 27900],
+                ["PMT-10669", "Receipt against invoice 0987", -204500],
+            ]], ["06", [
+                ["AHC-2026-1037", "Stainless clamp brackets", 184896],
+                ["CM-2026-023", "Freight overcharge credit", -12250],
+                ["PMT-10678", "Scheduled weekly receipt", -290000],
+            ]], ["07", [
+                ["AHC-2026-1048", "Hardware and calibration order", 335448],
+                ["PMT-10683", "Deposit applied to invoice 1048", -50000],
+                ["AHC-2026-1050", "Friday receiving inspection", 42500],
+            ]], ["09", [
+                ["AHC-2026-1059", "Fixture plate revision C", 197120],
+                ["CM-2026-024", "Line item correction", -18750],
+                ["PMT-10691", "Partial receipt against invoice 0998", -189900],
+            ]], ["10", [
+                ["AHC-2026-1067", "Linear rail assembly", 217085],
+                ["AHC-2026-1069", "Residual packaging", 13560],
+                ["PMT-10698", "Receipt against invoice 0991", -126925],
+            ]], ["11", [
+                ["AHC-2026-1074", "Locator blocks, batch A4", 152225],
+                ["CM-2026-027", "Returned clamp hardware", -26300],
+                ["PMT-10702", "Electronic receipt", -218000],
+            ]], ["12", [
+                ["AHC-2026-1081", "Sensor mounting plates", 177860],
+                ["AHC-2026-1084", "Traceability labels", 19990],
+                ["PMT-10710", "Receipt against invoice 1010", -121000],
+            ]], ["13", [
+                ["AHC-2026-1090", "Replacement indexing pins", 146575],
+                ["CM-2026-030", "Defective insert allowance", -16500],
+                ["PMT-10713", "Scheduled weekly receipt", -146440],
+            ]], ["16", [
+                ["AHC-2026-1105", "Aluminum rail guards", 231088],
+                ["AHC-2026-1107", "Overnight shipment", 21150],
+                ["PMT-10724", "Receipt against invoice 1021", -209752],
+            ]], ["17", [
+                ["AHC-2026-1113", "Cable guide assemblies", 174520],
+                ["CM-2026-033", "Reconciliation adjustment", -7480],
+                ["PMT-10729", "Installment for October tooling", -168230],
+            ]], ["18", [
+                ["AHC-2026-1121", "Machining services, batch 28", 243990],
+                ["AHC-2026-1123", "Final tolerance certification", 31600],
+                ["PMT-10736", "Receipt against invoice 1037", -184896],
+            ]], ["19", [
+                ["AHC-2026-1132", "Indexing stop assembly", 169250],
+                ["CM-2026-037", "Protective cover adjustment", -24750],
+                ["PMT-10745", "Electronic receipt", -185500],
+            ]], ["20", [
+                ["AHC-2026-1140", "Isolation pad assemblies", 125410],
+                ["AHC-2026-1142", "Urgent handling charge", 7800],
+                ["PMT-10749", "Scheduled weekly receipt", -165750],
+            ]], ["23", [
+                ["AHC-2026-1156", "Guard fixtures, line 2", 199960],
+                ["CM-2026-042", "Returned transit packaging", -11875],
+                ["PMT-10756", "Receipt against invoice 1059", -197120],
+            ]], ["24", [
+                ["AHC-2026-1161", "Enclosure latch kits", 165785],
+                ["AHC-2026-1163", "Surface finish inspection", 28970],
+                ["PMT-10761", "Customer installment", -146550],
+            ]], ["25", [
+                ["AHC-2026-1170", "Cleanroom fixture batch", 239770],
+                ["CM-2026-046", "Stock rotation credit", -12100],
+                ["PMT-10770", "Receipt against invoice 1074", -152225],
+            ]], ["26", [
+                ["AHC-2026-1183", "Mounting channel support", 185760],
+                ["AHC-2026-1185", "Drawing verification service", 44760],
+                ["PMT-10776", "Receipt against invoice 1081", -177860],
+            ]], ["27", [
+                ["AHC-2026-1190", "Repeat order, fixture spacers", 124500],
+                ["CM-2026-050", "Combined shipment credit", -15425],
+                ["PMT-10781", "Scheduled weekly receipt", -184325],
+            ]], ["30", [
+                ["AHC-2026-1206", "Annual tooling maintenance", 272100],
+                ["CM-2026-054", "Service contract adjustment", -32800],
+                ["PMT-10794", "Month-end customer receipt", -218600],
+            ]],
+        ];
+        const currency = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
+        const money = cents => currency.format(cents / 100);
+        const ledger = document.getElementById("ledger");
+        let balance = 1420865, charges = 0, credits = 0;
+        for (const [day, entries] of postings) {
+            for (const [reference, description, amount] of entries) {
+                balance += amount;
+                charges += Math.max(amount, 0);
+                credits += Math.max(-amount, 0);
+                const row = ledger.insertRow();
+                row.dataset.reference = reference;
+                const values = [`Nov ${day}`, reference, description,
+                    amount > 0 ? money(amount) : "-", amount < 0 ? money(-amount) : "-", money(balance)];
+                values.forEach((value, index) => {
+                    const cell = row.insertCell();
+                    cell.textContent = value;
+                    if (index >= 3) cell.className = "num";
+                    else if (index <= 1) cell.className = "nowrap";
+                });
+            }
+        }
+        document.getElementById("closing").textContent = money(balance);
+        document.getElementById("charges").textContent = money(charges);
+        document.getElementById("credits").textContent = money(credits);
+    </script>
+</body>
+</html>

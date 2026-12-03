@@ -32,19 +32,21 @@ const jsonSourceHoverDelay = 300;
 interface JsonSourceInteraction {
     context: object;
     preview: { path: string; target: JsonSourceTarget | null; page?: { number: number; ready: boolean } } | null;
-    selection: { target: JsonSourceTarget; request: number } | null;
+    selection: { target: JsonSourceTarget; request: number | null } | null;
 }
 
 export function ContentUnderstandingResultViewer(props: ContentUnderstandingResultViewerProps) {
     return <ResultViewer {...props} />;
 }
 
-export function ResultViewer(props: ContentUnderstandingResultViewerProps & { reconcileSavedOrder?: boolean }) {
+export function ResultViewer(props: Omit<ContentUnderstandingResultViewerProps, "source"> & {
+    source: ContentUnderstandingResultViewerProps["source"] | null;
+    contentSources?: ReadonlyMap<string, string>;
+    reconcileSavedOrder?: boolean;
+}) {
     const [sourceState, setSourceState] = useState<{
         input: ContentUnderstandingResultViewerProps["source"]; source: LoadedSource | null; error: string | null;
     } | null>(null);
-    const matchingSource = sourceState?.input === props.source ? sourceState : null;
-    const source = matchingSource?.source ?? null;
     const parsed = useMemo(() => {
         if (props.result === undefined) return { model: null, error: null };
         try {
@@ -54,6 +56,20 @@ export function ResultViewer(props: ContentUnderstandingResultViewerProps & { re
             return { model: null, error: `${error.message} (${error.code}${error.path ? ` at ${error.path}` : ""})` };
         }
     }, [props.result, props.labels]);
+    const [contentChoice, setContentChoice] = useState<{ result: unknown; index: number }>({ result: props.result, index: 0 });
+    const contentIndex = contentChoice.result === props.result ? contentChoice.index : 0;
+    const analysisContent = parsed.model?.contents[contentIndex];
+    const sourceFor = (entry: typeof analysisContent) => props.contentSources
+        ? (entry?.path === undefined ? null : props.contentSources.get(entry.path) ?? null)
+        : props.source;
+    const sourceInput = sourceFor(analysisContent);
+    const matchingSource = sourceState?.input === sourceInput ? sourceState : null;
+    const source = matchingSource?.source ?? null;
+    const previewUnavailable = sourceInput === null ? (
+        props.contentSources
+            ? "Choose a supported file from the outer ZIP in contents. Analysis results are still available."
+            : "This file format cannot be previewed. Analysis results are still available."
+    ) : null;
     const labelInspection = useMemo(() => props.labels === undefined ? null : inspectJson(props.labels), [props.labels]);
     const [labelValidation, setLabelValidation] = useState<{ input: unknown; result: JsonValidation } | null>(null);
     const validatedLabels = labelValidation?.input === props.labels ? labelValidation?.result : null;
@@ -82,9 +98,6 @@ export function ResultViewer(props: ContentUnderstandingResultViewerProps & { re
             return { model: null, error: `${error.message} (${error.code}${error.path ? ` at ${error.path}` : ""})` };
         }
     }, [props.labels, matchingSource, source, labelInspection, labelPending, validatedLabels]);
-    const [contentChoice, setContentChoice] = useState<{ result: unknown; index: number }>({ result: props.result, index: 0 });
-    const contentIndex = contentChoice.result === props.result ? contentChoice.index : 0;
-    const analysisContent = parsed.model?.contents[contentIndex];
     const [state, dispatch] = useReducer(interaction, initialInteraction);
     const [requestedView, setView] = useState<ResultView | undefined>("fields");
     const hasLabels = props.labels !== undefined;
@@ -107,7 +120,7 @@ export function ResultViewer(props: ContentUnderstandingResultViewerProps & { re
     const preferences = useReviewPreferences(props, fieldContent,
         boundLabels ? undefined : parsed.model?.apiVersion, boundLabels ? undefined : parsed.model?.analyzerId, reviewDefaults,
         props.reconcileSavedOrder);
-    const context = useMemo(() => ({}), [props.source, props.result, props.labels, analysisContent, labelData.model]);
+    const context = useMemo(() => ({}), [sourceInput, props.result, props.labels, analysisContent, labelData.model]);
     const jsonContext = useMemo(() => ({}), [props.source, props.result, props.labels]);
     const [jsonSourceState, setJsonSource] = useState<JsonSourceInteraction | null>(null);
     const jsonSource = view === "result" && jsonSourceState?.context === jsonContext ? jsonSourceState : null;
@@ -168,29 +181,32 @@ export function ResultViewer(props: ContentUnderstandingResultViewerProps & { re
     const revealRequest = reveal?.sequence ?? null;
     const revealSequence = useRef(0);
     useEffect(() => {
-        const controller = new AbortController();
-        let loaded: LoadedSource | null = null;
+        setSourceState(null);
         setRenderReady(false);
         setReveal(null);
         setJsonSource(null);
         dispatch({ type: "clear" });
         dispatch({ type: "page", pageNumber: 1 });
-        void loadSource(props.source, controller.signal).then(value => {
+        const input = sourceInput;
+        if (input === null) return;
+        const controller = new AbortController();
+        let loaded: LoadedSource | null = null;
+        void loadSource(input, controller.signal).then(value => {
             loaded = value;
             if (controller.signal.aborted) {
                 void value.dispose().catch((error: unknown) => console.error("Obsolete source disposal failed.", error));
                 return;
             }
-            setSourceState({ input: props.source, source: value, error: null });
+            setSourceState({ input, source: value, error: null });
         }).catch((error: unknown) => {
             if (controller.signal.aborted) return;
-            setSourceState({ input: props.source, source: null, error: error instanceof Error ? error.message : String(error) });
+            setSourceState({ input, source: null, error: error instanceof Error ? error.message : String(error) });
         });
         return () => {
             controller.abort();
             if (loaded) void loaded.dispose().catch((error: unknown) => console.error("Source disposal failed.", error));
         };
-    }, [props.source]);
+    }, [sourceInput]);
     useEffect(() => {
         dispatch({ type: "clear" });
         setReveal(null);
@@ -229,7 +245,7 @@ export function ResultViewer(props: ContentUnderstandingResultViewerProps & { re
         setJsonSource(null);
         dispatch({ type: "clear" });
         workflow.clear();
-        const firstPage = next.pages.find(page => isPageAvailable(page.pageNumber));
+        const firstPage = sourceFor(next) === sourceInput && next.pages.find(page => isPageAvailable(page.pageNumber));
         if (firstPage) dispatch({ type: "page", pageNumber: firstPage.pageNumber });
     };
     const resetPointerFieldFocus = (): void => {
@@ -265,11 +281,12 @@ export function ResultViewer(props: ContentUnderstandingResultViewerProps & { re
     const clearSelection = (): void => {
         workflow.clear(); setReveal(null); setJsonSource(null); setTableLocation(null); dispatch({ type: "clear" });
     };
-    const locateJsonSource = (target: JsonSourceTarget, pageNumber: number): void => {
-        const request = ++revealSequence.current;
-        setJsonSource({ context: jsonContext, preview: { path: target.path, target }, selection: { target, request } });
+    const locateJsonSource = (target: JsonSourceTarget, pageNumber?: number): void => {
+        const request = pageNumber === undefined ? null : ++revealSequence.current;
+        setJsonSource({ context: jsonContext, preview: request === null ? null : { path: target.path, target },
+            selection: { target, request } });
         setReveal(null);
-        dispatch({ type: "page", pageNumber });
+        if (pageNumber !== undefined) dispatch({ type: "page", pageNumber });
     };
     const previewField = (field: CuField, regionIndex?: number, origin: "pointer" | "focus" = "pointer"): void => {
         previewOrigin.current = origin;
@@ -332,7 +349,8 @@ export function ResultViewer(props: ContentUnderstandingResultViewerProps & { re
                 <span>Update fieldOrder or defaultFieldOrder in the host.</span>}</div>}
         <SourcePane
             key={source?.name ?? "loading"}
-            source={source} loading={!matchingSource} error={matchingSource?.error ?? null}
+            source={source} loading={!previewUnavailable && !matchingSource} error={matchingSource?.error ?? null}
+            previewUnavailable={previewUnavailable}
             content={content} labelContent={boundLabels ? labelData.model?.content : undefined}
             pageNumber={state.pageNumber} active={active} preview={Boolean(hovered)}
             pointerPreview={previewOrigin.current === "pointer"}
@@ -356,7 +374,8 @@ export function ResultViewer(props: ContentUnderstandingResultViewerProps & { re
             settings={preferences.settings} onSettings={preferences.changeSettings}
             onPage={pageNumber => {
                 setReveal(null);
-                setJsonSource(null);
+                setJsonSource(current => current?.selection && current.selection.target.mode !== "source" ?
+                    { ...current, preview: null } : null);
                 dispatch({ type: "page", pageNumber });
             }} onRenderReady={onRenderReady}
         />
@@ -368,8 +387,9 @@ export function ResultViewer(props: ContentUnderstandingResultViewerProps & { re
             result={props.result}
             jsonContext={jsonContext}
             jsonSourceNavigation={view === "result" ? {
-                contents: parsed.model?.contents ?? [], pageNumber: state.pageNumber, sourceReady: Boolean(source),
-                previewPath: jsonPreview?.path ?? null, previewPage: jsonPreviewPage, locatedPath: jsonSource?.selection?.target.path ?? null,
+                contents: parsed.model?.contents ?? [], content: analysisContent, pageNumber: state.pageNumber, sourceReady: Boolean(source),
+                memberScoped: Boolean(props.contentSources),
+                previewPath: jsonPreview?.path ?? null, previewPage: jsonPreviewPage, selection: jsonSource?.selection?.target ?? null,
                 isPageAvailable,
                 onPreview: previewJsonSource, onLeave: leaveJsonSource, onLocate: locateJsonSource,
             } : undefined}
@@ -389,6 +409,7 @@ export function ResultViewer(props: ContentUnderstandingResultViewerProps & { re
             content={analysisContent} issues={[...(boundLabels ? labelData.model?.issues ?? [] : []), ...(parsed.model?.issues ?? []), ...sourceIssues]}
             error={boundLabels ? labelData.error : parsed.error}
             contents={parsed.model?.contents ?? []} contentIndex={contentIndex} onContentChange={chooseContent}
+            hasContentPreview={entry => sourceFor(entry) !== null}
             selected={selected} hovered={hovered} sourceReady={Boolean(source)} isPageAvailable={isPageAvailable}
             onHover={(field, navigate) => previewField(field, undefined, navigate === false ? "focus" : "pointer")} onDismissPreview={dismissPreview}
             onLeave={leavePreview}

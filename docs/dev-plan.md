@@ -366,6 +366,15 @@ Rename validation passed locally: TypeScript checks, ESLint, 516 frontend unit t
 | --- | --- |
 | `2025-11-01` (GA) | Real saved CU source/result pairs and the authorized live CLI invoice run. |
 | `2026-06-01-preview` (Preview) | Guarded display mappings checked with explicitly synthetic fixtures and schema/reference evidence, not a complete live-service matrix. |
+| `2027-01-01` | Live `prebuilt-layout` analysis of a synthetic single-page PDF through `azd ai cu-pr analyze --view`, using isolated private defaults without endpoint or version flags. Chrome rendered the PDF, Markdown, Info and Result in the bundled Viewer. The response has one section and an empty `styles` array, so it does not verify nonempty styles. |
+
+Stage 2 validation used the owner-approved [nested ZIP](../tests/fixtures/embedded-simple-pdf-nested.zip) with the installed `azd ai cu-pr analyze --view`. The live `2027-01-01` analysis succeeded with five contents and started the Viewer with a preview-unavailable notice on stderr. Through the same installed command, offline replay in Chrome showed the nested entry text and original Result JSON without serving the archive; a separate PDF replay retained page preview and navigation. This does not verify every service-supported format or ZIP-member preview.
+
+Stage 3 validation replayed the saved `2027-01-01` PDF response in the bundled Viewer through `azd ai cu-pr analyze --view --on-existing skip`: both descendant paragraph sources and a real section span located the text. A separate synthetic two-page response checked nonempty `styles`, persistent group selection, and the continuation notice. These runs did not submit a new analysis or claim live style data. The real 41-page fixture retained all 17,027 distinct valid source regions; the verified index yields during parsing so the click can reuse the parsed regions.
+
+Real-input acceptance used the unchanged [USGS Fact Sheet 2025-3044](https://pubs.usgs.gov/publication/fs20253044) and an unmodified `2027-01-01` response. The default local `cu-pr` replay matched the original word geometry for `sections[4]` on both pages (211 and 77 words). Its first page showed the next highlighted page below the PDF without moving the viewport; the final page, a single-page section, and Escape did not show the badge. Real `styles` acceptance remains blocked: `prebuilt-layout` and `prebuilt-read` both returned empty `styles` for the styled document, with `enableStyle` enabled.
+
+Stage 4 (P2) replayed the real `2027-01-01` analysis of the nested ZIP through an isolated `cu-pr` install. Selecting `input1/one-page.pdf` rendered the matching outer-archive member and the served bytes matched that member's SHA-256. Selecting `input1/two-files.zip/two-page.pdf` removed the source preview but retained its Markdown and full Result JSON. The host did not expose the original ZIP, write extracted files, modify either input, or submit another analysis.
 
 Task `4.2a` completion refers to these display mappings and their recorded evidence; it does not imply exhaustive real-service validation of Preview features.
 
