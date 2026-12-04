@@ -127,7 +127,7 @@ Go 的 `analyze --view` 沿用正常的分析和认证流程，Viewer 查看阶�
 
 `--view` 接受一份本地文件，能否分析由所选分析器和 API 版本决定，参见 [CU 支持的格式和限制](https://learn.microsoft.com/azure/ai-services/content-understanding/service-limits)。PDF 和支持的图片照常预览；其他可分析文件仍打开完整结果。对于 ZIP，`contents` 按完整路径预览外层 PDF／支持的图片，以及一层嵌套 ZIP 里的 PDF。目录路径可以保留，不打开更深层 ZIP，也不向磁盘解压；没有可用预览的条目仍可查看结果。分析失败仍正常报错。
 
-当前条目没有原件预览时，Viewer 在左侧顶部显示 `Source preview unavailable`，并在下方显示该条目的 Markdown（未返回时明确提示）。此时不显示原件工具栏，右侧不重复提供 **Markdown** 标签，**Info**、**Result** 等适用标签仍可用。
+当前条目没有原件预览时，Viewer 在左侧顶部用深灰底、橙色文字显示 `Source preview unavailable. Showing Markdown.`，明确下方是分析结果的 Markdown，而非原件。未返回非空 Markdown 时，横幅只提示原件无法预览，下方显示 `No Markdown returned`。此时不显示原件工具栏，右侧不重复提供 **Markdown** 标签，**Info**、**Result** 等适用标签仍可用。
 
 业务验收使用 [business-documents.zip](tests/fixtures/business-documents/business-documents.zip)：外层是一页发票与含 66 笔流水的三页对账单，内层是一份两页业务报告。用 `azd ai cu-pr analyze .\tests\fixtures\business-documents\business-documents.zip --view` 分析后，可在 `contents` 里选择这些 PDF 预览。样本业务数据均为虚构，详细路径和哈希见[样本清单](tests/fixtures/manifest.json)；[原始 Demo ZIP](tests/fixtures/embedded-simple-pdf-nested.zip)包含可预览的两页和三页内层 PDF，用于快速回归。可从 [HTML 模板](tests/fixtures/business-documents) 重新导出 PDF：`node .\scripts\generate-business-documents.mjs (Join-Path $env:TEMP 'cu-business-pdfs')`。导出会检查页面和文字，不覆盖已有 PDF；重建 ZIP 后需重新分析，不能复用旧结果。
 
@@ -324,7 +324,7 @@ Tab 栏按可用宽度展示，放不下的标签收进右侧 `...` 下拉菜单
 ### Result 原文查阅
 
 - 同一份原始结果往返 Tab 或切换 content 后，保留 JSON 展开节点、集合页码和阅读位置；更换源文件、结果或标签输入时重置。这些状态只留在当前 Viewer 内存中，不写入浏览器偏好或 azd 配置。
-- 当前 `contents` 条目内，有后代 `source` 的节点可用定位图标一次高亮本页所有有效区域，不受 JSON 折叠或分页影响。`sections` 和 `2027-01-01` 的 `styles` 条目可按 span 定位：用同一条目的单词偏移匹配，只合并同页同一行上紧邻的命中词。有后续命中时，`Continues on page N` 固定在左侧 PDF 预览区右下角，不随缩放或拖动移动。点击跳到下一处有高亮的页并保留定位；手动翻页也保留定位。右侧 Result 的文字提示不变，切换条目或离开 Result 时清除定位。单条 `source` 仍支持悬停预览和点击坐标定位。
+- 当前 `contents` 条目内，有后代 `source` 的节点可用定位图标一次高亮本页所有有效区域，不受 JSON 折叠或分页影响。`sections` 和 `2027-01-01` 的 `styles` 条目可按 span 定位：用同一条目的单词偏移匹配，只合并同页同一行上紧邻的命中词。有后续命中时，深紫底、白字带箭头的 `Continues on page N` 按钮固定在左侧 PDF 预览区右下角，不随缩放或拖动移动。点击跳到下一处有高亮的页并保留定位；手动翻页也保留定位。右侧 Result 的文字提示不变，切换条目或离开 Result 时清除定位。单条 `source` 仍支持悬停预览和点击坐标定位。
 - `sections` 和 `styles` 数组行也可整组定位（`Locate all spans`），无需先展开。当前页的词／行高亮只绘制一次，每个命中的章节（含子章节）或样式项各有一个略大于实际区域的独立虚线外框。单项定位不加外框；空数组不显示整组按钮。章节、样式和后代 `source` 组的定位优先保留已有命中的当前页，否则跳到首个可预览的命中页；没有可预览命中时只提示。
 - Result 定位只在需要时移动左侧 PDF 视口，让视野外的高亮可见，不改变缩放或右侧 JSON 的阅读位置。整组无法一次显示时，保留已经完整可见的命中，否则把最近的命中带入视野。
 - 再次点击已选中的 Result 定位按钮（提示为 `Clear location`）会清除定位、PDF 高亮和续接按钮，不改变页码、缩放或滚动位置。Esc 或点击原文空白处仍可清除；拖动左侧原生滚动条只移动视口，不清除定位。

@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
 import { inspectJson } from "../../frontend/src/model/resultLimits";
-import { expandField, openFieldsSettings, ready, selectContent } from "./viewerAssertions";
+import { contrast, expandField, openFieldsSettings, ready, selectContent } from "./viewerAssertions";
 import { reviewPdf, standardFontPdf } from "./pdfFixtures";
 
 const host = `/@fs/${resolve("tests", "e2e", "source-inputs.html").replaceAll("\\", "/")}`;
@@ -49,10 +49,15 @@ test("CLI displays Markdown in place of an unsupported source without requesting
     await page.goto(cli);
     const source = page.getByRole("region", { name: "Source document", exact: true });
     const pane = page.getByRole("region", { name: "Extraction results", exact: true });
-    const notice = source.getByRole("status").filter({ hasText: /^Source preview unavailable$/ });
+    const notice = source.getByRole("status").filter({ hasText: /^Source preview unavailable\. Showing Markdown\.$/ });
     const markdown = source.getByRole("heading", { name: "Extracted notes", exact: true });
     await expect(notice).toBeVisible();
     await expect(markdown).toBeVisible();
+    const colors = await notice.evaluate(element => {
+        const { color, backgroundColor } = getComputedStyle(element);
+        return { color, backgroundColor };
+    });
+    expect(contrast(colors.color, colors.backgroundColor)).toBeGreaterThanOrEqual(4.5);
     const [sourceBox, noticeBox, markdownBox] = await Promise.all([source.boundingBox(), notice.boundingBox(), markdown.boundingBox()]);
     if (!sourceBox || !noticeBox || !markdownBox) throw new Error("The result-only source layout is not visible.");
     expect(noticeBox.y).toBe(sourceBox.y);
@@ -83,7 +88,7 @@ test("CLI ZIP member preview follows the exact path and does not locate another 
     await page.route("**/frontend/app/session.json", route => route.fulfill({ json: {
         source: null, name: "files.zip", contentSources: { [first]: routes[0]![0], [second]: routes[1]![0] },
         result: { status: "Succeeded", result: { apiVersion: "2027-01-01", contents: [
-            { kind: "document", path: "input1" }, pdf(first, "First report"),
+            { kind: "document", path: "input1", markdown: " \n\t" }, pdf(first, "First report"),
             pdf(deeper, "Nested result only"), pdf(second, "Second report"),
         ] } },
     } }));
@@ -98,10 +103,10 @@ test("CLI ZIP member preview follows the exact path and does not locate another 
     const pane = page.getByRole("region", { name: "Extraction results", exact: true });
     const source = page.getByRole("region", { name: "Source document", exact: true });
     const canvas = page.getByTestId("source-canvas");
-    const unavailable = source.getByRole("status").filter({ hasText: /^Source preview unavailable$/ });
+    const unavailable = source.getByRole("status").filter({ hasText: /^Source preview unavailable\./ });
     const sourceToolbar = source.getByRole("group", { name: "Source document toolbar", exact: true });
     const markdownTab = pane.getByRole("tab", { name: "Markdown", exact: true });
-    await expect(unavailable).toBeVisible();
+    await expect(unavailable).toHaveText("Source preview unavailable.");
     await expect(source.getByRole("heading", { name: "No Markdown returned", exact: true })).toBeVisible();
     expect(fetched).toEqual([]);
     await selectContent(pane, 1);
@@ -128,7 +133,7 @@ test("CLI ZIP member preview follows the exact path and does not locate another 
     await expect(nestedItem).toBeVisible();
     await expect(nestedItem.getByText("Result only", { exact: true })).toHaveCount(0);
     await selectContent(pane, 2);
-    await expect(unavailable).toBeVisible();
+    await expect(unavailable).toHaveText("Source preview unavailable. Showing Markdown.");
     await expect(canvas).not.toBeVisible();
     await expect(source.getByText("Nested result only", { exact: true })).toBeVisible();
     await expect(sourceToolbar).toHaveCount(0);

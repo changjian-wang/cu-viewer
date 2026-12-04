@@ -17,7 +17,7 @@
 .cu-document-container:focus-visible, .cu-result-panel:focus-visible { outline: 2px solid #0078d4; outline-offset: -2px; }
 .cu-source-pane, .cu-fields-pane { background: white; border: 0; overflow: hidden; min-height: 0; min-width: 0; }
 .cu-source-pane { position: relative; display: flex; flex-direction: column; container: cu-source / inline-size; }
-.cu-source-unavailable { flex: none; margin: 0; padding: 9px 16px; border-bottom: 1px solid var(--cu-border); background: #f6f8fa; color: #526276; font-size: 12px; font-weight: 600; white-space: nowrap; }
+.cu-source-unavailable { flex: none; margin: 0; padding: 9px 16px; border-bottom: 1px solid var(--cu-border); background: #34373d; color: #ffb454; font-size: 12px; font-weight: 600; white-space: nowrap; }
 .cu-source-heading { display: flex; justify-content: space-between; align-items: center; min-height: 46px; padding: 10px 16px; border-bottom: 1px solid #e4e9f0; gap: 12px; }
 .cu-source-heading strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cu-source-heading span { color: #617087; font-size: 12px; white-space: nowrap; }
@@ -55,8 +55,8 @@
 .cu-flyover-confidence dd { display: flex; align-items: center; gap: 3px; white-space: nowrap; font-size: 11px; font-weight: 500; }
 .cu-flyover-confidence .cu-icon { width: 12px; height: 12px; stroke-width: 1.4; }
 .cu-source-regions, .cu-json-source-overlay { mix-blend-mode: multiply; }
-.cu-viewer .cu-span-continuation { position: absolute; inset-block-end: 20px; inset-inline-end: 20px; display: inline-flex; align-items: center; gap: 4px; min-height: 28px; max-width: calc(100% - 40px); padding: 4px 10px; border: 1px solid #d5c6eb; border-radius: 14px; background: #f7f2ff; color: var(--cu-selected-stroke); font-size: 12px; font-weight: 600; line-height: 16px; }
-.cu-viewer .cu-span-continuation:hover { background: var(--cu-selected-bg); }
+.cu-viewer .cu-span-continuation { position: absolute; inset-block-end: 20px; inset-inline-end: 20px; display: inline-flex; align-items: center; gap: 4px; min-height: 28px; max-width: calc(100% - 40px); padding: 4px 10px; border: 1px solid #4c1d95; border-radius: 14px; background: var(--cu-selected-stroke); color: #fff; font-size: 12px; font-weight: 600; line-height: 16px; }
+.cu-viewer .cu-span-continuation:hover { background: #4c1d95; }
 .cu-span-continuation > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cu-span-continuation .cu-icon { flex: none; width: 14px; height: 14px; }
 .cu-source-regions polygon { pointer-events: all; cursor: pointer; }

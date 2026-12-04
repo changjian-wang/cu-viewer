@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import type { Locator, Page } from "@playwright/test";
-import { ready, selectContent } from "./viewerAssertions";
+import { contrast, ready, selectContent } from "./viewerAssertions";
 
 async function upload(page: Page, value: unknown, name = "result-usability.json") {
     await page.getByLabel("Choose saved Analyze JSON", { exact: true }).setInputFiles({
@@ -227,6 +227,23 @@ test("Result locates section and style spans with word envelopes and a cross-pag
     await expect(page.getByText("Highlight continues on page 3.", { exact: true })).toBeVisible();
     await expect(continuation).toHaveAccessibleName("Continues on page 3");
     await expect(continuation).toBeInViewport({ ratio: 1 });
+    await expect(continuation.locator("svg")).toBeVisible();
+    const readButtonColors = () => continuation.evaluate(element => {
+        const { backgroundColor, color } = getComputedStyle(element);
+        return { background: backgroundColor, text: color };
+    });
+    const backgrounds = await Promise.all([paper, viewport].map(region =>
+        region.evaluate(element => getComputedStyle(element).backgroundColor)));
+    const normal = await readButtonColors();
+    await continuation.hover();
+    const hovered = await readButtonColors();
+    expect(hovered.background).not.toBe(normal.background);
+    for (const colors of [normal, hovered]) {
+        expect(contrast(colors.text, colors.background)).toBeGreaterThanOrEqual(4.5);
+        for (const background of backgrounds) {
+            expect(contrast(colors.background, background)).toBeGreaterThanOrEqual(3);
+        }
+    }
     const [bounds, button] = await Promise.all([viewport.boundingBox(), continuation.boundingBox()]);
     if (!bounds || !button) throw new Error("The source viewport and continuation button must be visible.");
     const right = bounds.x + bounds.width - button.x - button.width, bottom = bounds.y + bounds.height - button.y - button.height;
