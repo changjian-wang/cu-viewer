@@ -125,9 +125,11 @@ cu analyze sample.pdf --view --result sample.result.json
 
 Go 的 `analyze --view` 沿用正常的分析和认证流程，Viewer 查看阶段不额外调用 Azure，也不改写 PDF、标签或结果。服务保持前台运行至 Ctrl+C；宿主诊断写入 stderr，不污染原始结果输出。
 
-`--view` 接受一份本地文件，能否分析由所选分析器和 API 版本决定，参见 [CU 支持的格式和限制](https://learn.microsoft.com/azure/ai-services/content-understanding/service-limits)。PDF 和支持的图片照常预览；其他可分析文件仍打开完整结果。对于 ZIP，选中 `contents` 中与外层 ZIP 成员精确匹配的 PDF 或支持图片时才读取预览。目录路径可以保留，不递归进入嵌套 ZIP，也不向磁盘解压；没有可用预览的条目仍可查看结果。分析失败仍正常报错。
+`--view` 接受一份本地文件，能否分析由所选分析器和 API 版本决定，参见 [CU 支持的格式和限制](https://learn.microsoft.com/azure/ai-services/content-understanding/service-limits)。PDF 和支持的图片照常预览；其他可分析文件仍打开完整结果。对于 ZIP，`contents` 按完整路径预览外层 PDF／支持的图片，以及一层嵌套 ZIP 里的 PDF。目录路径可以保留，不打开更深层 ZIP，也不向磁盘解压；没有可用预览的条目仍可查看结果。分析失败仍正常报错。
 
-业务验收使用 [business-documents.zip](tests/fixtures/business-documents/business-documents.zip)：外层是一页发票与含 66 笔流水的三页对账单，内层是一份两页业务报告。用 `azd ai cu-pr analyze .\tests\fixtures\business-documents\business-documents.zip --view` 分析后，可选 `1: input1/invoice.pdf` 或 `2: input1/statements/account-statement.pdf` 预览；内层报告仍可查看分析结果。样本业务数据均为虚构，详细路径和哈希见[样本清单](tests/fixtures/manifest.json)；[原始 Demo ZIP](tests/fixtures/embedded-simple-pdf-nested.zip)保留用于快速回归。可从 [HTML 模板](tests/fixtures/business-documents) 重新导出 PDF：`node .\scripts\generate-business-documents.mjs (Join-Path $env:TEMP 'cu-business-pdfs')`。导出会检查页面和文字，不覆盖已有 PDF；重建 ZIP 后需重新分析，不能复用旧结果。
+当前条目没有原件预览时，Viewer 在左侧顶部显示 `Source preview unavailable`，并在下方显示该条目的 Markdown（未返回时明确提示）。此时不显示原件工具栏，右侧不重复提供 **Markdown** 标签，**Info**、**Result** 等适用标签仍可用。
+
+业务验收使用 [business-documents.zip](tests/fixtures/business-documents/business-documents.zip)：外层是一页发票与含 66 笔流水的三页对账单，内层是一份两页业务报告。用 `azd ai cu-pr analyze .\tests\fixtures\business-documents\business-documents.zip --view` 分析后，可在 `contents` 里选择这些 PDF 预览。样本业务数据均为虚构，详细路径和哈希见[样本清单](tests/fixtures/manifest.json)；[原始 Demo ZIP](tests/fixtures/embedded-simple-pdf-nested.zip)包含可预览的两页和三页内层 PDF，用于快速回归。可从 [HTML 模板](tests/fixtures/business-documents) 重新导出 PDF：`node .\scripts\generate-business-documents.mjs (Join-Path $env:TEMP 'cu-business-pdfs')`。导出会检查页面和文字，不覆盖已有 PDF；重建 ZIP 后需重新分析，不能复用旧结果。
 
 新功能使用 `2027-01-01` 的真实响应开发和验证。使用已同步 Viewer 的 `azd ai cu-pr` 私测扩展，通过 `config set` 保存该版本和支持它的开发端点；私测配置不覆盖 `azd ai cu` 的用户默认值。以合成 PDF 运行 `azd ai cu-pr analyze .\sample.pdf --view --output json --output-file .\sample.pdf.result.json`，在 **Info** 确认响应版本后，可将保存的 PDF／JSON 用于离线回放。已有版本的样本继续用于兼容性回归。
 
@@ -308,7 +310,7 @@ Tab 栏按可用宽度展示，放不下的标签收进右侧 `...` 下拉菜单
 | 视图 | 行为 |
 | --- | --- |
 | Fields | 统一提取值、标签参考与三列对照；无独立 Label tab。数组按下标以双表呈现，搜索覆盖两侧值；按叶子值统计并筛选完整数组。置信度只取值自身的分数，匹配背景与低置信度描边独立。仅有原生表格且无标签／字段时仍不补造 Fields 数据。 |
-| Markdown | 在 Worker 中完整解析 Markdown、GFM 和 CU HTML 表格并安全清理，再按页／块展示；跨页引用和表格先解析、后分页，脚本和危险 URL 等不能执行。 |
+| Markdown | 在 Worker 中完整解析 Markdown、GFM 和 CU HTML 表格并安全清理，再按页／块展示。合法表题保留，普通表格在面板内换行，超宽时横向滚动；跨页引用和表格先解析、后分页，脚本和危险 URL 等不能执行。 |
 | Paragraphs | 保留返回顺序、role/页码，选择定位真实来源。 |
 | Figures | 按连续来源页分组的轻量图文列表，保留真实裁剪、ID、类型、caption、description 和 footnotes；支持折叠、搜索、循环导航和双向来源联动。 |
 | Signatures | 使用已加载 source 的真实区域裁剪及返回 metadata；不补造图片或签名状态。 |
@@ -322,7 +324,10 @@ Tab 栏按可用宽度展示，放不下的标签收进右侧 `...` 下拉菜单
 ### Result 原文查阅
 
 - 同一份原始结果往返 Tab 或切换 content 后，保留 JSON 展开节点、集合页码和阅读位置；更换源文件、结果或标签输入时重置。这些状态只留在当前 Viewer 内存中，不写入浏览器偏好或 azd 配置。
-- 当前 `contents` 条目内，有后代 `source` 的节点可用定位图标一次高亮本页所有有效区域，不受 JSON 折叠或分页影响。`sections` 和 `2027-01-01` 的 `styles` 条目可按 span 定位：用同一条目的单词偏移匹配，只合并同页同一行上紧邻的命中词。跨页时，左侧有高亮的 PDF 页下方标出下一个高亮页，不遮挡原文；右侧 Result 仍有文字提示。点击不跳页，手动翻页仍保留定位，Escape、切换条目或离开 Result 时清除。单条 `source` 的悬停和点击行为不变。
+- 当前 `contents` 条目内，有后代 `source` 的节点可用定位图标一次高亮本页所有有效区域，不受 JSON 折叠或分页影响。`sections` 和 `2027-01-01` 的 `styles` 条目可按 span 定位：用同一条目的单词偏移匹配，只合并同页同一行上紧邻的命中词。有后续命中时，`Continues on page N` 固定在左侧 PDF 预览区右下角，不随缩放或拖动移动。点击跳到下一处有高亮的页并保留定位；手动翻页也保留定位。右侧 Result 的文字提示不变，切换条目或离开 Result 时清除定位。单条 `source` 仍支持悬停预览和点击坐标定位。
+- `sections` 和 `styles` 数组行也可整组定位（`Locate all spans`），无需先展开。当前页的词／行高亮只绘制一次，每个命中的章节（含子章节）或样式项各有一个略大于实际区域的独立虚线外框。单项定位不加外框；空数组不显示整组按钮。章节、样式和后代 `source` 组的定位优先保留已有命中的当前页，否则跳到首个可预览的命中页；没有可预览命中时只提示。
+- Result 定位只在需要时移动左侧 PDF 视口，让视野外的高亮可见，不改变缩放或右侧 JSON 的阅读位置。整组无法一次显示时，保留已经完整可见的命中，否则把最近的命中带入视野。
+- 再次点击已选中的 Result 定位按钮（提示为 `Clear location`）会清除定位、PDF 高亮和续接按钮，不改变页码、缩放或滚动位置。Esc 或点击原文空白处仍可清除；拖动左侧原生滚动条只移动视口，不清除定位。
 - 悬停单数 `span`、`spans` 数组或其中的单个条目，显示类似 Fields、带尖角的自定义浮层，替代浏览器原生 tooltip。识别不限制父节点，适用于 OCR 单词的 `span` 以及 `styles` 下的 `spans`；只显示该 content 的 `markdown` 截取值，不附加 offset、length 或编码说明。多段之间只换行、不额外插入空行，保留片段本身的换行。展开按钮聚焦时显示同一预览；浮层优先放在 Span 文字右侧，不遮挡 `offset` 和 `length`，右侧放不下时改放展开条目下方或标题上方。Escape 或滚动可关闭；浮层避开视口边缘，不被 JSON 滚动区裁切。索引尊重 `stringEncoding` 的 `codePoint`／`utf16`／`utf8` 单位，缺省为 `codePoint`，遵循 [AnalysisResult 契约](https://learn.microsoft.com/en-us/javascript/api/@azure/ai-content-understanding/analysisresult?view=azure-node-latest)。不按 JSON 转义后的显示文本截取，也不借用其他 content。无原文、非法范围或切开 Unicode 字符时明确提示；长／多条预览明确标注缩略，不改原值。
 - View Full Text 内提供完整显示字面量的、不区分大小写的字面量搜索，不把输入当正则表达式；支持匹配计数、前后循环定位、搜索框内 Enter／Shift+Enter，以及窗口内 Ctrl／Command+F 聚焦搜索。匹配序号像 PDF 页码一样可编辑，输入后按 Enter 直接跳转，非法序号不改变当前匹配。查询 `\n` 等按窗口中可见的转义序列匹配。Copy 始终复制原始值。
 - 搜索覆盖离屏内容，分时索引可取消，只为可见片段生成合并高亮；保留原有 HTML／转义语法颜色和大文本虚拟化。上述功能只影响 Result，不改 PDF、Fields、labels 或 Legend。

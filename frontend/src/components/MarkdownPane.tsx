@@ -93,7 +93,7 @@ function MarkdownDocument({ client, pageIndex, onPageChange }: {
                 <MarkdownFlow client={client} flow={flow} />
             </MarkdownErrorBoundary> : <div className="cu-state" role="status">
                 <h2>Formatting Markdown...</h2>
-                <p>The document is being parsed in the background. PDF and other result views remain available.</p>
+                <p>The document is being parsed in the background. Other result views remain available.</p>
                 <button type="button" onClick={() => setRaw("document")}>View original Markdown</button>
             </div>}
         {index && raw !== "document" && <MarkdownPagination page={page} pages={index.pages.length} onChange={onPageChange} />}

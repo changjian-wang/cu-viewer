@@ -13,6 +13,12 @@ import type {
     MarkdownTableIndex, MarkdownTableRange, MarkdownTableWindow,
 } from "./model";
 
+const markdownSchema = {
+    ...defaultSchema,
+    tagNames: [...(defaultSchema.tagNames ?? []), "caption"],
+    ancestors: { ...defaultSchema.ancestors, caption: ["table"] },
+};
+
 interface Statistics { characters: number; nodes: number; }
 interface Fragment extends Statistics { node: MarkdownNode; before: boolean; after: boolean; }
 interface TableModel {
@@ -447,7 +453,7 @@ export async function parseMarkdownDocument(markdown: string): Promise<ParsedMar
         .use(remarkRehype, { allowDangerousHtml: true }).use(rehypeRaw, { tagfilter: true });
     const raw = await processor.run(processor.parse(markdown));
     const breaks = pageBreaks(raw, markdown);
-    const sanitized = await unified().use(rehypeSanitize, defaultSchema).run(raw);
+    const sanitized = await unified().use(rehypeSanitize, markdownSchema).run(raw);
     applyPresentationPolicy(sanitized);
     return new ParsedMarkdownDocument(breaks, sanitized, markdown);
 }

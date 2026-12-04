@@ -1,4 +1,4 @@
-import { GeometryError, pointInPolygon } from "./geometry";
+import { GeometryError, getRevealOffset, pointInPolygon } from "./geometry";
 import type { PageSize } from "./geometry";
 import { fieldRegions, isFieldGroup } from "../interaction/interaction";
 import { appearance, defaultReviewSettings, fieldAppearance, isTableValue } from "../interaction/reviewFields";
@@ -77,17 +77,55 @@ interface SourceBounds extends PageSize { left: number; right: number; top: numb
 export interface SourceSelectionFrame { regionIndices: readonly number[]; polygon: readonly CuPoint[] }
 
 function sourceBounds(polygon: readonly CuPoint[]): SourceBounds {
-    if (!polygon.length || polygon.some(point => !Number.isFinite(point.x) || !Number.isFinite(point.y))) {
+    if (!polygon.length) {
         throw new GeometryError("invalid-source", "Source preview points must be finite.");
     }
-    const left = Math.min(...polygon.map(point => point.x)), right = Math.max(...polygon.map(point => point.x));
-    const top = Math.min(...polygon.map(point => point.y)), bottom = Math.max(...polygon.map(point => point.y));
+    let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity;
+    for (const { x, y } of polygon) {
+        if (!Number.isFinite(x) || !Number.isFinite(y)) {
+            throw new GeometryError("invalid-source", "Source preview points must be finite.");
+        }
+        left = Math.min(left, x); right = Math.max(right, x);
+        top = Math.min(top, y); bottom = Math.max(bottom, y);
+    }
     if (right <= left || bottom <= top) throw new GeometryError("invalid-source", "Source preview bounds must have positive dimensions.");
     return { left, right, top, bottom, width: right - left, height: bottom - top };
 }
 
 function boundsPolygon({ left, right, top, bottom }: SourceBounds): CuRegion["polygon"] {
     return [{ x: left, y: top }, { x: right, y: top }, { x: right, y: bottom }, { x: left, y: bottom }];
+}
+
+export function sourceBoundingPolygon(points: readonly CuPoint[]): CuRegion["polygon"] {
+    return boundsPolygon(sourceBounds(points));
+}
+
+export function getResultRevealOffset(polygons: readonly (readonly CuPoint[])[], viewport: PageSize): CuPoint {
+    let bounds = sourceBounds(polygons.flat());
+    let offset = getRevealOffset(boundsPolygon(bounds), viewport);
+    if (bounds.width > viewport.width || bounds.height > viewport.height) {
+        // An oversized union can cover the viewport even when none of its regions are visible.
+        let nearest = polygons[0]!;
+        offset = getRevealOffset(nearest, viewport);
+        let distance = Math.hypot(offset.x, offset.y);
+        for (let index = 1; index < polygons.length && distance > 0; index++) {
+            const polygon = polygons[index]!;
+            const next = getRevealOffset(polygon, viewport);
+            const nextDistance = Math.hypot(next.x, next.y);
+            if (nextDistance < distance) {
+                nearest = polygon;
+                offset = next;
+                distance = nextDistance;
+            }
+        }
+        bounds = sourceBounds(nearest);
+    }
+    if (!offset.x && !offset.y) return offset;
+    // Keep strokes clear of clipping and scrollbars without moving an already aligned axis.
+    const padX = offset.x ? Math.min(8, Math.max(0, viewport.width - bounds.width) / 2) : 0;
+    const padY = offset.y ? Math.min(8, Math.max(0, viewport.height - bounds.height) / 2) : 0;
+    return getRevealOffset([{ x: bounds.left - padX, y: bounds.top - padY },
+        { x: bounds.right + padX, y: bounds.bottom + padY }], viewport);
 }
 
 export function monetarySourcePairs<T extends SourceOutline & { polygon: readonly CuPoint[] }>(
@@ -134,10 +172,9 @@ export function monetarySourcePairs<T extends SourceOutline & { polygon: readonl
 
 export function sourceObjectPreviewFrame(regions: readonly SourceRegionPolygon[]): SourceSelectionFrame | undefined {
     if (!regions.length) return undefined;
-    const bounds = sourceBounds(regions.flatMap(region => [...region.polygon]));
     return {
         regionIndices: regions.map(region => region.regionIndex).sort((a, b) => a - b),
-        polygon: boundsPolygon(bounds),
+        polygon: sourceBoundingPolygon(regions.flatMap(region => [...region.polygon])),
     };
 }
 

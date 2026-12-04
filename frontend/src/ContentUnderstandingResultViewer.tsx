@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import type { ContentUnderstandingResultViewerProps } from "./index";
+import { LazyMarkdownPane } from "./components/LazyMarkdownPane";
 import { ResultsPane } from "./components/ResultsPane";
 import { SourcePane } from "./components/SourcePane";
 import { ResizeHandle } from "./components/ResizeHandle";
@@ -17,7 +18,7 @@ import { hasSourcePage, loadSource, unavailableSourcePageMessage } from "./sourc
 import type { CuField, CuParseIssue } from "./model/types";
 import { availableResultTabs, isFieldView } from "./model/resultViews";
 import type { ResultView } from "./model/resultViews";
-import { sourceOutlines } from "./source/sourceOverlays";
+import { availableRegionPages, sourceOutlines } from "./source/sourceOverlays";
 import { useReviewPreferences } from "./interaction/useReviewPreferences";
 import { defaultReviewSettings, FIELD_REVIEW_COLORS } from "./interaction/reviewFields";
 import { useValueWorkflow } from "./interaction/useValueWorkflow";
@@ -65,11 +66,7 @@ export function ResultViewer(props: Omit<ContentUnderstandingResultViewerProps, 
     const sourceInput = sourceFor(analysisContent);
     const matchingSource = sourceState?.input === sourceInput ? sourceState : null;
     const source = matchingSource?.source ?? null;
-    const previewUnavailable = sourceInput === null ? (
-        props.contentSources
-            ? "Choose a supported file from the outer ZIP in contents. Analysis results are still available."
-            : "This file format cannot be previewed. Analysis results are still available."
-    ) : null;
+    const previewUnavailable = sourceInput === null;
     const labelInspection = useMemo(() => props.labels === undefined ? null : inspectJson(props.labels), [props.labels]);
     const [labelValidation, setLabelValidation] = useState<{ input: unknown; result: JsonValidation } | null>(null);
     const validatedLabels = labelValidation?.input === props.labels ? labelValidation?.result : null;
@@ -102,7 +99,9 @@ export function ResultViewer(props: Omit<ContentUnderstandingResultViewerProps, 
     const [requestedView, setView] = useState<ResultView | undefined>("fields");
     const hasLabels = props.labels !== undefined;
     const boundLabels = hasLabels && contentIndex === 0;
-    const tabs = availableResultTabs(analysisContent, props.result, parsed.model?.apiVersion, boundLabels);
+    const apiVersion = parsed.model?.apiVersion;
+    const tabs = useMemo(() => availableResultTabs(analysisContent, props.result, apiVersion, boundLabels, previewUnavailable),
+        [analysisContent, props.result, apiVersion, boundLabels, previewUnavailable]);
     const view = (tabs.find(tab => tab.id === requestedView) ?? tabs[0])?.id;
     const comparison = useMemo(() => boundLabels && labelData.model ?
         compareFields(labelData.model.content.fields, analysisContent?.fields ?? [], Boolean(analysisContent?.fieldsDeclared)) : undefined,
@@ -282,11 +281,16 @@ export function ResultViewer(props: Omit<ContentUnderstandingResultViewerProps, 
         workflow.clear(); setReveal(null); setJsonSource(null); setTableLocation(null); dispatch({ type: "clear" });
     };
     const locateJsonSource = (target: JsonSourceTarget, pageNumber?: number): void => {
-        const request = pageNumber === undefined ? null : ++revealSequence.current;
+        let destination = pageNumber;
+        if (destination === undefined) {
+            const pages = availableRegionPages(target.regions, isPageAvailable);
+            destination = pages.includes(state.pageNumber) ? state.pageNumber : pages[0];
+        }
+        const request = destination === undefined ? null : ++revealSequence.current;
         setJsonSource({ context: jsonContext, preview: request === null ? null : { path: target.path, target },
             selection: { target, request } });
         setReveal(null);
-        if (pageNumber !== undefined) dispatch({ type: "page", pageNumber });
+        if (destination !== undefined) dispatch({ type: "page", pageNumber: destination });
     };
     const previewField = (field: CuField, regionIndex?: number, origin: "pointer" | "focus" = "pointer"): void => {
         previewOrigin.current = origin;
@@ -347,10 +351,12 @@ export function ResultViewer(props: Omit<ContentUnderstandingResultViewerProps, 
         {preferences.error && <div className="cu-preference-error cu-inline-error" role="alert">{preferences.error}
             {preferences.storageError ? <button type="button" onClick={preferences.reset}>Reset browser preferences</button> :
                 <span>Update fieldOrder or defaultFieldOrder in the host.</span>}</div>}
-        <SourcePane
+        {previewUnavailable ? <section className="cu-source-pane" aria-label="Source document">
+            <p className="cu-source-unavailable" role="status">Source preview unavailable</p>
+            <LazyMarkdownPane key={analysisContent?.id} markdown={analysisContent?.markdown} content={analysisContent} />
+        </section> : <SourcePane
             key={source?.name ?? "loading"}
-            source={source} loading={!previewUnavailable && !matchingSource} error={matchingSource?.error ?? null}
-            previewUnavailable={previewUnavailable}
+            source={source} loading={!matchingSource} error={matchingSource?.error ?? null}
             content={content} labelContent={boundLabels ? labelData.model?.content : undefined}
             pageNumber={state.pageNumber} active={active} preview={Boolean(hovered)}
             pointerPreview={previewOrigin.current === "pointer"}
@@ -360,6 +366,7 @@ export function ResultViewer(props: Omit<ContentUnderstandingResultViewerProps, 
             jsonSource={jsonSource?.preview ? jsonSource.preview.target : jsonSource?.selection?.target}
             jsonSourceToReveal={jsonSource?.selection?.target}
             jsonPreviewPage={jsonPreviewPage}
+            onSpanContinue={locateJsonSource}
             fieldReview={fieldReview}
             unlabeledPdfFields={unlabeledPdfFields}
             comparison={view === "fields" ? comparison : undefined} referenceMode={view === "fields" && referenceMode}
@@ -378,13 +385,14 @@ export function ResultViewer(props: Omit<ContentUnderstandingResultViewerProps, 
                     { ...current, preview: null } : null);
                 dispatch({ type: "page", pageNumber });
             }} onRenderReady={onRenderReady}
-        />
+        />}
         <ResizeHandle label="Source and results width" className="cu-pane-resizer"
             value={Math.max(570, Math.min(width - 448, (width - 8) * preferences.settings.paneRatio))}
             min={570} max={width - 448} step={24} defaultValue={(width - 8) * reviewDefaults.paneRatio}
             onChange={next => preferences.changeSettings({ ...preferences.settings, paneRatio: next / (width - 8) })} />
         <ResultsPane
             result={props.result}
+            tabs={tabs}
             jsonContext={jsonContext}
             jsonSourceNavigation={view === "result" ? {
                 contents: parsed.model?.contents ?? [], content: analysisContent, pageNumber: state.pageNumber, sourceReady: Boolean(source),
@@ -392,6 +400,7 @@ export function ResultViewer(props: Omit<ContentUnderstandingResultViewerProps, 
                 previewPath: jsonPreview?.path ?? null, previewPage: jsonPreviewPage, selection: jsonSource?.selection?.target ?? null,
                 isPageAvailable,
                 onPreview: previewJsonSource, onLeave: leaveJsonSource, onLocate: locateJsonSource,
+                onClearLocation: () => setJsonSource(null),
             } : undefined}
             hasLabels={hasLabels} labelContent={labelData.model?.content} labelLoading={hasLabels && (!matchingSource || labelPending)}
             fieldContent={fieldContent} comparison={comparison} referenceMode={referenceMode} fieldReview={fieldReview}
@@ -405,7 +414,6 @@ export function ResultViewer(props: Omit<ContentUnderstandingResultViewerProps, 
             previewId={hovered && active && renderReady && available(active) &&
                 activeRegions.some(region => region.pageNumber === state.pageNumber) ? previewId : undefined}
             source={source}
-            apiVersion={parsed.model?.apiVersion}
             content={analysisContent} issues={[...(boundLabels ? labelData.model?.issues ?? [] : []), ...(parsed.model?.issues ?? []), ...sourceIssues]}
             error={boundLabels ? labelData.error : parsed.error}
             contents={parsed.model?.contents ?? []} contentIndex={contentIndex} onContentChange={chooseContent}

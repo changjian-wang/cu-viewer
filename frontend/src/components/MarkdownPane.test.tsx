@@ -21,7 +21,7 @@ describe("safe Markdown result presentation", () => {
             "- first",
             "- second",
             "",
-            "<table><tr><th>Item</th></tr><tr><td>Surface</td></tr></table>",
+            '<table><caption onclick="return false">Recorded items</caption><tr><th>Item</th></tr><tr><td>Surface</td></tr></table>',
             "",
             "`inline`",
             "",
@@ -38,7 +38,9 @@ describe("safe Markdown result presentation", () => {
         const { container } = render(<MarkdownPane markdown={markdown} />);
 
         expect(await screen.findByRole("heading", { name: "Extracted title" })).toBeTruthy();
-        expect(screen.getByRole("table").textContent).toContain("Surface");
+        const table = screen.getByRole("table", { name: "Recorded items" });
+        expect(table.textContent).toContain("Surface");
+        expect(table.querySelector("caption")?.hasAttribute("onclick")).toBe(false);
         expect(screen.getByText("code block").tagName).toBe("CODE");
         expect(screen.getByRole("link", { name: "safe" }).getAttribute("href")).toBe("https://example.com/path");
         expect(screen.queryByRole("link", { name: "unsafe" })).toBeNull();

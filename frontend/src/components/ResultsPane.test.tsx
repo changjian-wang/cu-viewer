@@ -10,15 +10,16 @@ import type { ResultView } from "../model/resultViews";
 import { useValueWorkflow } from "../interaction/useValueWorkflow";
 import { matchTableFields } from "../interaction/tableFields";
 
-function TestPane(props: Omit<Parameters<typeof ResultsPane>[0], "view" | "onViewChange" | "previewId" | "workflow">) {
+function TestPane({ apiVersion, ...props }: Omit<Parameters<typeof ResultsPane>[0], "tabs" | "view" | "onViewChange" | "previewId" | "workflow"> &
+    { apiVersion?: CuApiVersion | undefined }) {
     const [requested, setView] = useState<ResultView | undefined>("fields");
     const workflow = useValueWorkflow(props.content ?? props);
-    const tabs = availableResultTabs(props.content, props.result, props.apiVersion);
+    const tabs = availableResultTabs(props.content, props.result, apiVersion, props.hasLabels && props.contentIndex === 0);
     const view = (tabs.find(tab => tab.id === requested) ?? tabs[0])?.id;
     useEffect(() => {
         if (view !== requested) setView(view);
     }, [view, requested]);
-    return <ResultsPane {...props} view={view} onViewChange={setView} previewId="test-preview" workflow={workflow} />;
+    return <ResultsPane {...props} tabs={tabs} view={view} onViewChange={setView} previewId="test-preview" workflow={workflow} />;
 }
 
 function region(pageNumber: number): CuRegion {

@@ -92,18 +92,112 @@ test("Result locates a collapsed source group across JSON and PDF pages without 
     await expect(regions).toHaveCount(1);
 });
 
+test("Result locators keep a matching page or jump to the earliest previewable match", async ({ page }) => {
+    const markdown = "First\nChapter\nStyled\nUnavailable";
+    const span = (text: string) => ({ offset: markdown.indexOf(text), length: text.length });
+    const word = (content: string, pageNumber: number) => ({
+        content, span: span(content), source: `D(${pageNumber},2,9,1,0.2)`,
+    });
+    await upload(page, { apiVersion: "2027-01-01", contents: [{
+        ...document(markdown),
+        pages: [[1, "First"], [2, "Chapter"], [3, "Styled"], [5, "Unavailable"]].map(([number, text]) => ({
+            pageNumber: number, width: 8.5, height: 11,
+            words: [word(String(text), Number(number))],
+        })),
+        sections: [{ span: span("Chapter") }, { spans: [span("First"), span("Chapter")] }, { span: span("Unavailable") }],
+        styles: [{ spans: [span("Styled")] }],
+        figures: [{ id: "1.1", source: "D(5,2,9,1,0.2);D(3,2,9,1,0.2);D(2,2,9,1,0.2)" }],
+    }] });
+    const root = "/contents/0";
+    await expand(page, ["/contents", root, `${root}/sections`, `${root}/styles`, `${root}/figures`]);
+    const canvas = page.getByTestId("source-canvas");
+    const overlay = page.getByTestId("json-source-overlay");
+    const zoom = page.getByRole("combobox", { name: "Zoom", exact: true });
+    const locator = (action: string, entry: string) =>
+        page.getByRole("button", { name: `${action} at ${root}/${entry}`, exact: true });
+    const locate = async (action: string, entry: string, pageNumber: number) => {
+        await locator(action, entry).click();
+        await expect(overlay).toHaveAttribute("data-json-source-path", `${root}/${entry}`);
+        await expect(canvas).toHaveAccessibleName(`Rendered source page ${pageNumber}`);
+    };
+
+    await zoom.selectOption("200");
+    await ready(page);
+    await locate("Locate span", "sections/0", 2);
+    await expect(overlay.locator("polygon").first()).toBeInViewport({ ratio: 1 });
+    await expect(zoom).toHaveValue("200");
+    await locate("Locate span", "sections/1", 2);
+    await locate("Locate span", "styles/0", 3);
+
+    await locator("Locate span", "sections/2").click();
+    await expect(page.getByText("The highlighted pages are not present in the loaded source.", { exact: true })).toBeVisible();
+    await expect(overlay).toHaveCount(0);
+    await expect(canvas).toHaveAccessibleName("Rendered source page 3");
+
+    await locate("Locate all spans", "sections", 1);
+    await locate("Locate descendant sources", "figures/0", 2);
+});
+
+test("Result reveals offscreen locators on the same page without moving an already visible match", async ({ page }) => {
+    const zoom = page.getByRole("combobox", { name: "Zoom", exact: true });
+    await zoom.selectOption("200");
+    await ready(page);
+    const markdown = "Lower right", span = { offset: 0, length: markdown.length };
+    const rawSource = "D(1,6.6,9,0.8,0.2)";
+    await upload(page, { apiVersion: "2027-01-01", contents: [{
+        ...document(markdown),
+        pages: [{ pageNumber: 1, width: 8.5, height: 11, words: [{ content: markdown, span, source: rawSource }] }],
+        sections: [{ span }], styles: [{ spans: [span] }], figures: [{ id: "1.1", source: rawSource }],
+    }] });
+    const root = "/contents/0";
+    await expand(page, ["/contents", root, `${root}/sections`, `${root}/styles`, `${root}/figures`]);
+    const viewport = page.getByRole("group", { name: "Source viewport", exact: true });
+    const resultsScroll = page.getByRole("tabpanel", { name: "Result", exact: true }).locator(".cu-rich-result-scroll");
+    const overlay = page.getByTestId("json-source-overlay");
+    const highlight = overlay.locator("[data-region-index]");
+    const scrollPosition = (area: Locator) => area.evaluate(element => [element.scrollLeft, element.scrollTop]);
+    const locate = (action: string, entry: string) =>
+        page.getByRole("button", { name: `${action} at ${root}/${entry}`, exact: true });
+
+    for (const [action, entry] of [
+        ["Locate span", "sections/0"], ["Locate span", "styles/0"],
+        ["Locate all spans", "sections"], ["Locate descendant sources", "figures/0"],
+    ] as const) {
+        const button = locate(action, entry);
+        await button.scrollIntoViewIfNeeded();
+        const resultsBefore = await scrollPosition(resultsScroll);
+        await viewport.evaluate(element => element.scrollTo(0, 0));
+        await expect.poll(() => scrollPosition(viewport)).toEqual([0, 0]);
+        await button.click();
+        await expect(overlay).toHaveAttribute("data-json-source-path", `${root}/${entry}`);
+        await expect(highlight).toBeInViewport({ ratio: 1 });
+        await expect.poll(async () => (await scrollPosition(viewport)).every(value => value > 0)).toBe(true);
+        await expect.poll(() => scrollPosition(resultsScroll)).toEqual(resultsBefore);
+        await expect(page.getByTestId("source-canvas")).toHaveAccessibleName("Rendered source page 1");
+        await expect(zoom).toHaveValue("200");
+    }
+
+    const sourceBefore = await scrollPosition(viewport);
+    const paperBefore = await page.getByTestId("rendered-page").boundingBox();
+    await locate("Locate span", "sections/0").click();
+    await expect(overlay).toHaveAttribute("data-json-source-path", `${root}/sections/0`);
+    await expect.poll(() => scrollPosition(viewport)).toEqual(sourceBefore);
+    expect(await page.getByTestId("rendered-page").boundingBox()).toEqual(paperBefore);
+});
+
 test("Result locates section and style spans with word envelopes and a cross-page continuation", async ({ page }) => {
     const markdown = "CONTOSO LTD.     INVOICE\nNext page\nDistant text";
-    const word = (content: string, pageNumber: number, x: number, width: number) => ({
+    const word = (content: string, pageNumber: number, x: number, width: number, y = 1) => ({
         content, span: { offset: markdown.indexOf(content), length: content.length },
-        source: `D(${pageNumber},${x},1,${width},0.2)`,
+        source: `D(${pageNumber},${x},${y},${width},0.2)`,
     });
     const raw = { ...document(markdown), pages: [
         { pageNumber: 1, width: 8.5, height: 11, words: [
             word("CONTOSO", 1, 1, 0.8), word("LTD.", 1, 1.86, 0.6), word("INVOICE", 1, 2.52, 1.1),
         ] },
-        { pageNumber: 2, width: 8.5, height: 11, words: [
-            word("Next", 2, 1, 0.5), word("page", 2, 1.55, 0.5), word("Distant", 2, 6, 0.9),
+        { pageNumber: 2, width: 8.5, height: 11 },
+        { pageNumber: 3, width: 8.5, height: 11, words: [
+            word("Next", 3, 1, 0.5, 9), word("page", 3, 1.55, 0.5, 9), word("Distant", 3, 4.5, 0.9, 9),
         ] },
     ], sections: [{ span: { offset: 0, length: 17 } }], styles: [{ spans: [
         { offset: 2, length: 2 }, { offset: markdown.indexOf("Next"), length: "Next page".length },
@@ -114,7 +208,11 @@ test("Result locates section and style spans with word envelopes and a cross-pag
     await expand(page, ["/contents", root, `${root}/sections`, `${root}/styles`]);
     const locate = (path: string) => page.getByRole("button", { name: `Locate span at ${root}/${path}`, exact: true });
     const overlay = page.getByTestId("json-source-overlay");
-    const continuation = page.getByTestId("source-span-continuation");
+    const continuation = page.getByRole("button", { name: /^Continues on page \d+$/ });
+    const viewport = page.getByRole("group", { name: "Source viewport", exact: true });
+    const zoom = page.getByRole("combobox", { name: "Zoom", exact: true });
+    const canvas = page.getByTestId("source-canvas");
+    const paper = page.getByTestId("rendered-page");
     const regions = overlay.locator("polygon");
     await locate("sections/0").click();
     await expect(overlay).toHaveAttribute("data-json-source-path", `${root}/sections/0`);
@@ -124,24 +222,134 @@ test("Result locates section and style spans with word envelopes and a cross-pag
     const displayedWidth = Number(await overlay.getAttribute("width"));
     expect(Math.max(...points) / displayedWidth).toBeCloseTo(2.46 / 8.5, 3);
     await locate("styles/0").click();
+    await expect(locate("sections/0")).not.toHaveAttribute("aria-current", "location");
     await expect(regions).toHaveCount(1);
-    await expect(page.getByText("Highlight continues on page 2.", { exact: true })).toBeVisible();
-    await expect(continuation).toHaveText("Continues on page 2");
+    await expect(page.getByText("Highlight continues on page 3.", { exact: true })).toBeVisible();
+    await expect(continuation).toHaveAccessibleName("Continues on page 3");
     await expect(continuation).toBeInViewport({ ratio: 1 });
-    const paper = await page.getByTestId("rendered-page").boundingBox(), badge = await continuation.boundingBox();
-    expect(paper && badge && badge.y >= paper.y + paper.height).toBe(true);
-    await page.getByRole("button", { name: "Next page", exact: true }).click();
-    await expect(page.getByTestId("source-canvas")).toHaveAccessibleName("Rendered source page 2");
+    const [bounds, button] = await Promise.all([viewport.boundingBox(), continuation.boundingBox()]);
+    if (!bounds || !button) throw new Error("The source viewport and continuation button must be visible.");
+    const right = bounds.x + bounds.width - button.x - button.width, bottom = bounds.y + bounds.height - button.y - button.height;
+    expect(right).toBeGreaterThan(0);
+    expect(right).toBeLessThanOrEqual(32);
+    expect(bottom).toBeGreaterThan(0);
+    expect(bottom).toBeLessThanOrEqual(32);
+
+    await zoom.selectOption("200");
+    await ready(page);
+    const zoomedPaper = await paper.boundingBox();
+    if (!zoomedPaper) throw new Error("The zoomed PDF must be visible.");
+    expect(zoomedPaper.height).toBeGreaterThan(bounds.height);
+    await viewport.press("ArrowRight");
+    await expect.poll(async () => (await paper.boundingBox())?.x).not.toBe(zoomedPaper.x);
+    await expect(continuation).toBeInViewport({ ratio: 1 });
+    expect(await continuation.boundingBox()).toEqual(button);
+
+    await continuation.click();
+    await expect(canvas).toHaveAccessibleName("Rendered source page 3");
+    await expect(overlay).toHaveAttribute("data-json-source-path", `${root}/styles/0`);
     await expect(regions).toHaveCount(2);
+    await expect.poll(async () => {
+        const [highlight, visible] = await Promise.all([regions.first().boundingBox(), viewport.boundingBox()]);
+        return Boolean(highlight && visible && highlight.y >= visible.y &&
+            highlight.y + highlight.height <= visible.y + visible.height);
+    }).toBe(true);
+    await expect(zoom).toHaveValue("200");
     await expect(locate("styles/0")).toHaveAttribute("aria-current", "location");
     await expect(continuation).toHaveCount(0);
     await expect(page.getByText("Highlights are also on page 1.", { exact: true })).toBeVisible();
-    await page.getByRole("button", { name: "Previous page", exact: true }).click();
+    const previous = page.getByRole("button", { name: "Previous page", exact: true });
+    await previous.click();
+    await expect(canvas).toHaveAccessibleName("Rendered source page 2");
+    await expect(continuation).toHaveCount(0);
+    await expect(page.getByText("No highlights on page 2.", { exact: false })).toBeVisible();
+    await previous.click();
     await expect(continuation).toBeVisible();
-    await locate("styles/0").press("Escape");
+    await locate("styles/0").press("Space");
+    await expect(overlay).toHaveCount(0);
+    await expect(continuation).toHaveCount(0);
+    await expect(canvas).toHaveAccessibleName("Rendered source page 1");
+    await locate("styles/0").click();
+    await continuation.press("Enter");
+    await expect(canvas).toHaveAccessibleName("Rendered source page 3");
+    await expect(viewport).toBeFocused();
+    await viewport.press("Escape");
     await expect(overlay).toHaveCount(0);
     await expect(continuation).toHaveCount(0);
     await expect(locate("styles/0")).not.toHaveAttribute("aria-current", "location");
+});
+
+test("Result locates collapsed section and style arrays with separate padded frames on the current page", async ({ page }) => {
+    const markdown = "Alpha Beta\nOutside\nSecond\nLater";
+    const span = (text: string) => ({ offset: markdown.indexOf(text), length: text.length });
+    const first = span("Alpha Beta"), second = span("Second"), later = span("Later");
+    const word = (content: string, pageNumber: number, x: number, y: number) => ({
+        content, span: span(content), source: `D(${pageNumber},${x},${y},0.8,0.2)`,
+    });
+    const raw = { ...document(markdown), pages: [
+        { pageNumber: 1, width: 8.5, height: 11, words: [
+            word("Alpha", 1, 1, 1), word("Beta", 1, 1.85, 1), word("Outside", 1, 3, 4), word("Second", 1, 5, 7),
+        ] },
+        { pageNumber: 2, width: 8.5, height: 11, words: [word("Later", 2, 1, 2)] },
+    ], sections: [
+        { spans: [first, second, later], elements: ["/sections/1", "/sections/2"] },
+        { span: first },
+        { spans: [second, later] },
+    ], styles: [{ spans: [first, later] }, { spans: [second] }, { spans: [{ offset: markdown.length, length: 9 }] }] };
+    await upload(page, { apiVersion: "2027-01-01", contents: [raw] });
+    const root = "/contents/0";
+    await expand(page, ["/contents", root]);
+    const locate = (collection: string) => page.getByRole("button", { name: `Locate all spans at ${root}/${collection}`, exact: true });
+    const overlay = page.getByTestId("json-source-overlay");
+    const detail = overlay.locator("polygon[data-region-index]");
+    const frames = overlay.locator("polygon[data-json-span-group]");
+    const canvas = page.getByTestId("source-canvas");
+    const indices = () => frames.evaluateAll(elements => elements.map(element => element.getAttribute("data-json-span-group")));
+
+    await expect(page.locator(`[data-json-path="${root}/sections"]`)).toHaveAttribute("aria-expanded", "false");
+    await locate("sections").click();
+    await expect(overlay).toHaveAttribute("data-json-source-path", `${root}/sections`);
+    await expect(detail).toHaveCount(2);
+    await expect.poll(indices).toEqual(["0", "1", "2"]);
+    const bounds = (items: Locator) => items.evaluateAll(elements => elements.map(element => {
+        if (!(element instanceof SVGPolygonElement)) throw new Error("Expected source polygons.");
+        const { x, y, width, height } = element.getBBox();
+        return { x, y, width, height };
+    }));
+    const [words, groups] = await Promise.all([bounds(detail), bounds(frames)]);
+    const [a, b] = words, [parent, child, other] = groups;
+    if (!a || !b || !parent || !child || !other) throw new Error("Expected two detailed highlights and three section frames.");
+    const projectedWidth = Number(await overlay.getAttribute("width"));
+    expect(a.x / projectedWidth).toBeCloseTo(1 / 8.5, 3);
+    expect(b.x / projectedWidth).toBeCloseTo(5 / 8.5, 3);
+    for (const [actual, region] of [[child, a], [other, b]] as const) {
+        expect(actual.x).toBeCloseTo(region.x - 4, 3);
+        expect(actual.y).toBeCloseTo(region.y - 4, 3);
+        expect(actual.width).toBeCloseTo(region.width + 8, 3);
+        expect(actual.height).toBeCloseTo(region.height + 8, 3);
+    }
+    expect(parent.x).toBeCloseTo(child.x, 3);
+    expect(parent.y + parent.height).toBeCloseTo(other.y + other.height, 3);
+    await expect(frames.first()).toHaveAttribute("fill", "none");
+    await expect(frames.first()).toHaveAttribute("stroke-dasharray", "2 3");
+
+    await page.getByRole("button", { name: "Continues on page 2", exact: true }).click();
+    await expect(canvas).toHaveAccessibleName("Rendered source page 2");
+    await expect(locate("sections")).toHaveAttribute("aria-current", "location");
+    await expect(detail).toHaveCount(1);
+    await expect.poll(indices).toEqual(["0", "2"]);
+    await page.getByRole("button", { name: "Previous page", exact: true }).click();
+    await expect(canvas).toHaveAccessibleName("Rendered source page 1");
+    await locate("styles").click();
+    await expect(overlay).toHaveAttribute("data-json-source-path", `${root}/styles`);
+    await expect(detail).toHaveCount(2);
+    await expect.poll(indices).toEqual(["0", "1"]);
+    await expect(page.getByText("Some spans could not be located.", { exact: false })).toBeVisible();
+    await expand(page, [`${root}/sections`]);
+    await page.getByRole("button", { name: `Locate span at ${root}/sections/1`, exact: true }).click();
+    await expect(overlay).toHaveAttribute("data-json-source-path", `${root}/sections/1`);
+    await expect(detail).toHaveCount(1);
+    await expect(frames).toHaveCount(0);
 });
 
 test("Result previews each raw source box and keyboard focus does not change pages", async ({ page }) => {
@@ -282,6 +490,16 @@ test("Result brings a same-page source into view temporarily and keeps the new l
     await expect(overlay).toHaveAttribute("data-json-source-path", sourcePath("Below"));
     await expect(polygon).toHaveCSS("stroke-dasharray", "none");
     await expect.poll(regionMargin).toBeGreaterThanOrEqual(0);
+
+    await viewport.evaluate(element => element.scrollTo(60, 120));
+    const beforeClear = await scrollPosition();
+    await locate("Below").hover();
+    await expect.poll(regionMargin).toBeLessThan(0);
+    await expect(locate("Below")).toHaveAttribute("title", "Clear location");
+    await locate("Below").click();
+    await expect(overlay).toHaveCount(0);
+    await expect(locate("Below")).not.toHaveAttribute("aria-current", "location");
+    await expect.poll(scrollPosition).toEqual(beforeClear);
 });
 
 test("Result source hover waits before previewing another page and restores the pinned view unless clicked", async ({ page }) => {

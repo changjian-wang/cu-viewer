@@ -280,6 +280,42 @@ test("Markdown sanitizes active content while retaining headings, lists, tables 
     expect(pageErrors).toEqual([]);
 });
 
+test("Markdown fits captioned tables to a narrow pane and keeps wider tables scrollable", async ({ page }) => {
+    await page.setViewportSize({ width: 1150, height: 850 });
+    await ready(page);
+    const title = "Ranking by business use and annual benefits, with the estimates explained over several lines. ".repeat(3).trim();
+    const ordinary = `<table><caption>${title}</caption><tr><th>Rank</th><th>Business use</th><th>Annual benefits</th></tr>` +
+        "<tr><td>1</td><td>Infrastructure management and long-term investment in community planning</td><td>$369</td></tr></table>";
+    const columns = Array.from({ length: 10 }, (_, index) => `<td>Value ${index + 1}</td>`).join("");
+    const wide = `<table><caption>Many columns</caption><tr>${columns}</tr></table>`;
+    await uploadResult(page, syntheticResult(`${ordinary}\n\n${wide}`), "markdown-table-widths.json");
+    const pane = page.getByRole("region", { name: "Extraction results", exact: true });
+    await pane.getByRole("tab", { name: "Markdown", exact: true }).click();
+    const table = pane.getByRole("table", { name: title, exact: true });
+    await expect(table).toBeVisible();
+    const layout = await table.evaluate(element => {
+        if (!(element instanceof HTMLTableElement) || !element.caption || !element.parentElement || !element.rows[0]?.cells[0]) {
+            throw new Error("Expected an ordinary table with its native caption and a header.");
+        }
+        return {
+            viewport: element.parentElement.clientWidth, overflow: element.parentElement.scrollWidth - element.parentElement.clientWidth,
+            width: element.getBoundingClientRect().width, rank: element.rows[0].cells[0].getBoundingClientRect().width,
+            captionHeight: element.caption.getBoundingClientRect().height, lineHeight: Number.parseFloat(getComputedStyle(element.caption).lineHeight),
+        };
+    });
+    expect(layout.viewport).toBeLessThan(450);
+    expect(layout.width).toBeCloseTo(layout.viewport, 0);
+    expect(layout.overflow).toBe(0);
+    expect(layout.rank).toBeLessThan(layout.viewport / 3);
+    expect(layout.captionHeight).toBeGreaterThan(layout.lineHeight);
+
+    const wideTable = pane.getByRole("table", { name: "Many columns", exact: true });
+    const lastCell = wideTable.getByRole("cell", { name: "Value 10", exact: true });
+    await lastCell.scrollIntoViewIfNeeded();
+    await expect(lastCell).toBeInViewport({ ratio: 1 });
+    await expect.poll(() => wideTable.evaluate(element => element.parentElement?.scrollLeft)).toBeGreaterThan(0);
+});
+
 test("missing and malformed results remain explicit while large content stays accessible", async ({ page }, testInfo) => {
     const pane = page.getByRole("region", { name: "Extraction results" });
     await uploadResult(page, syntheticResult(), "no-markdown.json");

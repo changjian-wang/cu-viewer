@@ -1,15 +1,18 @@
-import { availableRegionPages, sourceWordEnvelopes } from "../source/sourceOverlays";
+import { availableRegionPages, sourceBoundingPolygon, sourceWordEnvelopes } from "../source/sourceOverlays";
 import { createSpanSlicer, readJsonSpan } from "./jsonSpans";
 import { isJsonContainer } from "./jsonTree";
 import { parseSource } from "./parseCuResult";
 import type { TextRange } from "./textSearch";
-import type { CuContent, CuParseIssue, CuRegion, CuTextSpan } from "./types";
+import type { CuContent, CuParseIssue, CuPoint, CuRegion, CuTextSpan } from "./types";
+
+type JsonSpanGroup = CuRegion & { entryIndex: number };
 
 export interface JsonSourceTarget {
     mode: "source" | "descendants" | "span";
     path: string;
     content: CuContent;
     regions: readonly CuRegion[];
+    spanGroups?: readonly JsonSpanGroup[];
     notice?: string;
 }
 
@@ -97,10 +100,14 @@ export function locateDescendantSources(index: JsonDescendantSourceIndex, node: 
     return { mode: "descendants", path, content, regions: [...regions], ...(notice ? { notice } : {}) };
 }
 
-export function isSpanLocateEntry(node: object, relativePath: string, version: unknown): boolean {
-    return !Array.isArray(node) && (Object.hasOwn(node, "span") || Object.hasOwn(node, "spans")) &&
-        (/^\/sections\/(?:0|[1-9]\d*)$/.test(relativePath) ||
-            (version === "2027-01-01" && /^\/styles\/(?:0|[1-9]\d*)$/.test(relativePath)));
+function hasSpans(node: unknown): boolean {
+    return isJsonContainer(node) && !Array.isArray(node) && (Object.hasOwn(node, "span") || Object.hasOwn(node, "spans"));
+}
+
+export function isSpanLocateTarget(node: object, relativePath: string, version: unknown): boolean {
+    const match = /^\/(sections|styles)(?:\/(0|[1-9]\d*))?$/.exec(relativePath);
+    if (!match || (match[1] === "styles" && version !== "2027-01-01")) return false;
+    return match[2] === undefined ? Array.isArray(node) && node.some(hasSpans) : hasSpans(node);
 }
 
 function overlappingRange(ranges: readonly TextRange[], span: CuTextSpan | undefined): TextRange | undefined {
@@ -115,13 +122,23 @@ function overlappingRange(ranges: readonly TextRange[], span: CuTextSpan | undef
     return range && range.start < span.offset + span.length ? range : undefined;
 }
 
-export function locateSpanSources(node: object, content: CuContent, path: string, encoding: unknown): JsonSourceTarget {
+function mergeSpanRanges(ranges: readonly TextRange[]): TextRange[] {
+    const merged: TextRange[] = [];
+    for (const range of [...ranges].sort((a, b) => a.start - b.start)) {
+        const previous = merged.at(-1);
+        if (previous && range.start <= previous.end) previous.end = Math.max(previous.end, range.end);
+        else merged.push({ ...range });
+    }
+    return merged;
+}
+
+function spanRanges(node: unknown, slice: ReturnType<typeof createSpanSlicer> | undefined) {
+    if (!isJsonContainer(node) || Array.isArray(node)) return { ranges: [], invalid: true };
     const spans: unknown = Reflect.get(node, "spans");
     const list: readonly unknown[] = Array.isArray(spans) ? spans : [];
     const candidates = [...list];
     if (Object.hasOwn(node, "span")) candidates.push(Reflect.get(node, "span"));
     let invalid = Object.hasOwn(node, "spans") && !Array.isArray(spans);
-    const slice = content.markdown === undefined ? undefined : createSpanSlicer(content.markdown, encoding);
     const ranges = candidates.flatMap(candidate => {
         const span = readJsonSpan(candidate);
         if (!span?.length) { invalid = true; return []; }
@@ -133,13 +150,45 @@ export function locateSpanSources(node: object, content: CuContent, path: string
             return [];
         }
         return [{ start: span.offset, end: span.offset + span.length }];
-    }).sort((a, b) => a.start - b.start);
-    const merged: TextRange[] = [];
-    for (const range of ranges) {
-        const previous = merged.at(-1);
-        if (previous && range.start <= previous.end) previous.end = Math.max(previous.end, range.end);
-        else merged.push(range);
-    }
+    });
+    return { ranges: mergeSpanRanges(ranges), invalid };
+}
+
+function spanGroupRegions(content: CuContent, entries: readonly (readonly TextRange[])[]): JsonSpanGroup[] {
+    const words = content.pages.flatMap(page => (page.words ?? []).flatMap(word => word.region && word.span?.length ? [{
+        start: word.span.offset, end: word.span.offset + word.span.length, region: word.region,
+    }] : [])).sort((a, b) => a.start - b.start);
+    // Prefix maxima also find overlapping words whose ends are not sorted.
+    const ends: number[] = [];
+    for (const word of words) ends.push(Math.max(ends.at(-1) ?? 0, word.end));
+    return entries.flatMap((ranges, entryIndex) => {
+        const pages = new Map<number, CuPoint[]>();
+        for (const range of ranges) {
+            let start = 0, end = words.length;
+            while (start < end) {
+                const middle = Math.floor((start + end) / 2);
+                if (ends[middle]! <= range.start) start = middle + 1;
+                else end = middle;
+            }
+            for (let index = start; index < words.length; index++) {
+                const word = words[index]!;
+                if (word.start >= range.end) break;
+                if (word.end <= range.start) continue;
+                const points = pages.get(word.region.pageNumber);
+                if (points) points.push(...word.region.polygon);
+                else pages.set(word.region.pageNumber, [...word.region.polygon]);
+            }
+        }
+        return [...pages].map(([pageNumber, points]) => ({ entryIndex, pageNumber, polygon: sourceBoundingPolygon(points) }));
+    });
+}
+
+export function locateSpanSources(node: object, content: CuContent, path: string, encoding: unknown): JsonSourceTarget {
+    const slice = content.markdown === undefined ? undefined : createSpanSlicer(content.markdown, encoding);
+    const array = Array.isArray(node);
+    const members: readonly unknown[] = array ? node : [node];
+    const entries = members.map(member => spanRanges(member, slice));
+    const merged = array ? mergeSpanRanges(entries.flatMap(entry => entry.ranges)) : entries[0]!.ranges;
     const regions = merged.length ? content.pages.flatMap(page => {
         const matches: (CuRegion | undefined)[] = [];
         let previous: TextRange | undefined;
@@ -151,10 +200,13 @@ export function locateSpanSources(node: object, content: CuContent, path: string
         }
         return sourceWordEnvelopes(matches);
     }) : [];
+    const spanGroups = array && regions.length ? spanGroupRegions(content, entries.map(entry => entry.ranges)) : undefined;
+    const incomplete = entries.some(entry => entry.invalid) ||
+        (spanGroups && new Set(spanGroups.map(group => group.entryIndex)).size < entries.length);
     const notice = !merged.length ? "No valid spans were returned for this entry." :
         !regions.length ? "No matching words with source regions were found." :
-            invalid ? "Some spans could not be located." : undefined;
-    return { mode: "span", path, content, regions, ...(notice ? { notice } : {}) };
+            incomplete ? "Some spans could not be located." : undefined;
+    return { mode: "span", path, content, regions, ...(spanGroups ? { spanGroups } : {}), ...(notice ? { notice } : {}) };
 }
 
 export function jsonLocationNotice(target: JsonSourceTarget | null, page: number, isAvailable: (page: number) => boolean): string {

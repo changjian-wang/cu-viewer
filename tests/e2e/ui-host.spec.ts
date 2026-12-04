@@ -35,29 +35,35 @@ async function openCli(page: Page, result: unknown, labels: unknown, initialOrde
     return writes;
 }
 
-test("CLI displays ZIP results and does not request the unsupported source", async ({ page }) => {
+test("CLI displays Markdown in place of an unsupported source without requesting the file", async ({ page }) => {
     const result = { status: "Succeeded", result: { apiVersion: "2027-01-01", contents: [
-        { kind: "document", path: "input1" },
-        { kind: "document", path: "input1/notes.txt", markdown: "# Extracted notes" },
+        { kind: "document", markdown: "# Extracted notes" },
     ] } };
     const sourceRequests: string[] = [];
     page.on("request", request => {
         if (new URL(request.url()).pathname.includes("/frontend/app/source/")) sourceRequests.push(request.url());
     });
     await page.route("**/frontend/app/session.json", route => route.fulfill({
-        json: { source: null, name: "files.zip", result },
+        json: { source: null, name: "notes.docx", result },
     }));
     await page.goto(cli);
     const source = page.getByRole("region", { name: "Source document", exact: true });
     const pane = page.getByRole("region", { name: "Extraction results", exact: true });
-    await expect(source.getByRole("heading", { name: "Source preview unavailable", exact: true })).toBeVisible();
-    await expect(source).toHaveAttribute("aria-busy", "false");
-    await expect(source.getByRole("button", { name: "Next page", exact: true })).toBeDisabled();
-    await selectContent(pane, 1);
-    await pane.getByRole("tab", { name: "Markdown", exact: true }).click();
-    await expect(pane.getByRole("heading", { name: "Extracted notes", exact: true })).toBeVisible();
+    const notice = source.getByRole("status").filter({ hasText: /^Source preview unavailable$/ });
+    const markdown = source.getByRole("heading", { name: "Extracted notes", exact: true });
+    await expect(notice).toBeVisible();
+    await expect(markdown).toBeVisible();
+    const [sourceBox, noticeBox, markdownBox] = await Promise.all([source.boundingBox(), notice.boundingBox(), markdown.boundingBox()]);
+    if (!sourceBox || !noticeBox || !markdownBox) throw new Error("The result-only source layout is not visible.");
+    expect(noticeBox.y).toBe(sourceBox.y);
+    expect(noticeBox.height).toBeLessThanOrEqual(40);
+    expect(markdownBox.y).toBeGreaterThanOrEqual(noticeBox.y + noticeBox.height);
+    await expect(source.getByRole("group", { name: "Source document toolbar", exact: true })).toHaveCount(0);
+    await expect(pane.getByRole("tab", { name: "Markdown", exact: true })).toHaveCount(0);
+    await expect(pane.getByRole("tab", { name: "Info", exact: true })).toHaveAttribute("aria-selected", "true");
     await pane.getByRole("tab", { name: "Result", exact: true }).click();
     await expect(pane.getByRole("tree", { name: "Original Analyze result JSON", exact: true })).toBeVisible();
+    await expect(markdown).toBeVisible();
     await expect(page.getByRole("alert")).toHaveCount(0);
     expect(sourceRequests).toEqual([]);
 });
@@ -68,8 +74,8 @@ test("CLI ZIP member preview follows the exact path and does not locate another 
         pages: [{ pageNumber: 1, width: 8.5, height: 11 }],
         paragraphs: [{ content: markdown, source: "D(1,1,1,1,0.2)" }],
     });
-    const first = "input1/a/report.pdf", second = "input1/b/report.pdf";
-    const nested = "input1/nested.zip/report.pdf";
+    const first = "input1/a/report.pdf", second = "input1/nested.zip/report.pdf";
+    const deeper = "input1/nested.zip/deeper.zip/report.pdf";
     const routes: [string, Buffer][] = [
         ["./archive-source/1/report.pdf", standardFontPdf()], ["./archive-source/3/report.pdf", reviewPdf()],
     ];
@@ -78,7 +84,7 @@ test("CLI ZIP member preview follows the exact path and does not locate another 
         source: null, name: "files.zip", contentSources: { [first]: routes[0]![0], [second]: routes[1]![0] },
         result: { status: "Succeeded", result: { apiVersion: "2027-01-01", contents: [
             { kind: "document", path: "input1" }, pdf(first, "First report"),
-            pdf(nested, "Nested result only"), pdf(second, "Second report"),
+            pdf(deeper, "Nested result only"), pdf(second, "Second report"),
         ] } },
     } }));
     for (const [url, body] of routes) {
@@ -92,8 +98,11 @@ test("CLI ZIP member preview follows the exact path and does not locate another 
     const pane = page.getByRole("region", { name: "Extraction results", exact: true });
     const source = page.getByRole("region", { name: "Source document", exact: true });
     const canvas = page.getByTestId("source-canvas");
-    const unavailable = source.getByRole("heading", { name: "Source preview unavailable", exact: true });
+    const unavailable = source.getByRole("status").filter({ hasText: /^Source preview unavailable$/ });
+    const sourceToolbar = source.getByRole("group", { name: "Source document toolbar", exact: true });
+    const markdownTab = pane.getByRole("tab", { name: "Markdown", exact: true });
     await expect(unavailable).toBeVisible();
+    await expect(source.getByRole("heading", { name: "No Markdown returned", exact: true })).toBeVisible();
     expect(fetched).toEqual([]);
     await selectContent(pane, 1);
     await expect(canvas).toHaveAccessibleName("Rendered source page 1");
@@ -110,19 +119,30 @@ test("CLI ZIP member preview follows the exact path and does not locate another 
     await expect(otherSource.getByRole("status")).toContainText("Select this contents entry");
     await expect(page.getByTestId("json-source-overlay")).toHaveCount(0);
 
+    await markdownTab.click();
+    await expect(pane.getByText("First report", { exact: true })).toBeVisible();
     await picker.click();
-    const nestedItem = pane.getByRole("treeitem", { name: `2: ${nested}`, exact: true });
-    await expect(nestedItem.getByText("Result only", { exact: true })).toBeVisible();
+    const deeperItem = pane.getByRole("treeitem", { name: `2: ${deeper}`, exact: true });
+    await expect(deeperItem.getByText("Result only", { exact: true })).toBeVisible();
+    const nestedItem = pane.getByRole("treeitem", { name: `3: ${second}`, exact: true });
+    await expect(nestedItem).toBeVisible();
+    await expect(nestedItem.getByText("Result only", { exact: true })).toHaveCount(0);
     await selectContent(pane, 2);
     await expect(unavailable).toBeVisible();
     await expect(canvas).not.toBeVisible();
-    await pane.getByRole("tab", { name: "Markdown", exact: true }).click();
-    await expect(pane.getByText("Nested result only", { exact: true })).toBeVisible();
+    await expect(source.getByText("Nested result only", { exact: true })).toBeVisible();
+    await expect(sourceToolbar).toHaveCount(0);
+    await expect(markdownTab).toHaveCount(0);
+    await expect(pane.getByRole("tab", { name: "Paragraphs", exact: true })).toHaveAttribute("aria-selected", "true");
     expect(fetched).toHaveLength(1);
 
     await selectContent(pane, 3);
+    await expect(unavailable).toHaveCount(0);
+    await expect(sourceToolbar).toBeVisible();
     await expect(source.getByLabel("Source information")).toContainText("2 pages");
     await expect(canvas).toHaveAccessibleName("Rendered source page 1");
+    await markdownTab.click();
+    await expect(pane.getByText("Second report", { exact: true })).toBeVisible();
     await source.getByRole("button", { name: "Next page", exact: true }).click();
     await expect(canvas).toHaveAccessibleName("Rendered source page 2");
     await selectContent(pane, 1);

@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { CuApiVersion, CuContent, CuField, CuParseIssue } from "../model/types";
+import type { CuContent, CuField, CuParseIssue } from "../model/types";
 import { fieldLabel, fieldRegions, flattenFields } from "../interaction/interaction";
 import { applyObjectExpansion, defaultReviewSettings, copyValue } from "../interaction/reviewFields";
 import { unavailableSourcePageMessage } from "../source/source";
@@ -7,9 +7,10 @@ import type { ValueWorkflow } from "../interaction/useValueWorkflow";
 import { tableLocationMessage } from "../interaction/tableFields";
 import type { TableFieldLocation } from "../interaction/tableFields";
 import type { useReviewPreferences } from "../interaction/useReviewPreferences";
-import { availableResultTabs, isFieldView } from "../model/resultViews";
-import type { ResultView } from "../model/resultViews";
+import { isFieldView } from "../model/resultViews";
+import type { ResultTab, ResultView } from "../model/resultViews";
 import type { LoadedSource } from "../source/source";
+import { LazyMarkdownPane } from "./LazyMarkdownPane";
 import { ResultTabs } from "./ResultTabs";
 import { FieldsPane, initialFieldsReview } from "./FieldsPane";
 import type { FieldsReviewState } from "./FieldsPane";
@@ -22,7 +23,6 @@ import type { JsonPaneState } from "./JsonPane";
 import type { JsonSourceNavigation } from "./PagedJsonTree";
 import { ContentsPicker } from "./ContentsPicker";
 
-const MarkdownPane = lazy(() => import("./MarkdownPane").then(module => ({ default: module.MarkdownPane })));
 const JsonPane = lazy(() => import("./JsonPane").then(module => ({ default: module.JsonPane })));
 const ParagraphsPane = lazy(() => import("./ParagraphsPane").then(module => ({ default: module.ParagraphsPane })));
 const FiguresPane = lazy(() => import("./FiguresPane").then(module => ({ default: module.FiguresPane })));
@@ -31,6 +31,7 @@ const InfoPane = lazy(() => import("./InfoPane").then(module => ({ default: modu
 
 interface ResultsPaneProps {
     result: unknown;
+    tabs: readonly ResultTab[];
     jsonContext?: object;
     jsonSourceNavigation?: JsonSourceNavigation | undefined;
     hasLabels?: boolean;
@@ -45,7 +46,6 @@ interface ResultsPaneProps {
     onViewChange: (view: ResultView) => void;
     previewId: string | undefined;
     source?: LoadedSource | null | undefined;
-    apiVersion?: CuApiVersion | undefined;
     content: CuContent | undefined;
     issues: CuParseIssue[];
     error: string | null;
@@ -96,10 +96,11 @@ export function ResultsPane(props: ResultsPaneProps) {
     }
     const [localSettings, setLocalSettings] = useState({ ...defaultReviewSettings });
     const [markdownChoice, setMarkdownChoice] = useState({ context: props.workflow.context, page: 0 });
+    const { tabs, view } = props;
     const markdownContext = useMemo(() => ({}), [props.result, props.content, props.source]);
-    const markdownClient = useMarkdownDocument(props.content?.markdown, markdownContext);
+    const markdownClient = useMarkdownDocument(tabs.some(tab => tab.id === "markdown") ? props.content?.markdown : undefined,
+        markdownContext);
     const markdownPage = markdownChoice.context === props.workflow.context ? markdownChoice.page : 0;
-    const { view } = props;
     useEffect(() => {
         // Parse in parallel with loading the lazy Markdown UI.
         if (view === "markdown") markdownClient?.ensure(markdownPage);
@@ -149,8 +150,6 @@ export function ResultsPane(props: ResultsPaneProps) {
         setReview({ ...review, expanded: snapshot.expanded, focused: snapshot.focused });
     }
     const tabBaseId = useId();
-    const tabs = useMemo(() => availableResultTabs(props.content, props.result, props.apiVersion, props.hasLabels && props.contentIndex === 0),
-        [props.content, props.result, props.apiVersion, props.hasLabels, props.contentIndex]);
     const hasFieldsTab = tabs.some(tab => tab.id === "fields");
     const tableMessage = !hasFieldsTab && props.tableLocation ? tableLocationMessage(props.tableLocation) : null;
     const activeTab = tabs.find(tab => tab.id === view);
@@ -301,12 +300,10 @@ export function ResultsPane(props: ResultsPaneProps) {
                 tableSelection={props.sourceTableSelection ?? false} tableScope={props.tableScope ?? null}
                 onShowAllFields={props.onShowAllFields}
                 preferenceError={Boolean(props.preferences?.storageError)} />}
-            {view === "markdown" && <Suspense fallback={<div className="cu-state" role="status">Loading Markdown view…</div>}>
-                <MarkdownPane markdown={props.content?.markdown} content={props.content} source={props.source ?? null}
-                    {...(markdownClient ? { client: markdownClient } : {})}
-                    pageIndex={markdownPage}
-                    onPageChange={page => setMarkdownChoice({ context: props.workflow.context, page })} />
-            </Suspense>}
+            {view === "markdown" && <LazyMarkdownPane markdown={props.content?.markdown} content={props.content} source={props.source ?? null}
+                {...(markdownClient ? { client: markdownClient } : {})}
+                pageIndex={markdownPage}
+                onPageChange={page => setMarkdownChoice({ context: props.workflow.context, page })} />}
             {view === "result" && <Suspense fallback={<div className="cu-state" role="status">Loading Result view…</div>}>
                 <JsonPane value={props.result} viewState={jsonState} sourceNavigation={props.jsonSourceNavigation}
                     fieldPath={jsonFieldReveal?.context === props.workflow.context && jsonFieldReveal.field === props.selected ?

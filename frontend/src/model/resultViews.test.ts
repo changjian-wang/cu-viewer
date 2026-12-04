@@ -102,4 +102,14 @@ describe("Studio result tab availability", () => {
         expect(availableResultTabs(model.contents[0], raw, model.apiVersion).map(tab => tab.id))
             .toEqual(["markdown", "info", "result"]);
     });
+
+    it("keeps other tabs when Markdown moves to the source pane", () => {
+        const raw = { apiVersion: "2027-01-01", contents: [{ kind: "document",
+            markdown: "# Extracted notes", fields: { Title: { type: "string", valueString: "Notes" } },
+            paragraphs: [{ content: "Notes" }],
+        }] };
+        const model = parseCuResult(raw);
+        expect(availableResultTabs(model.contents[0], raw, model.apiVersion, false, true).map(tab => tab.id))
+            .toEqual(["fields", "paragraphs", "info", "result"]);
+    });
 });

@@ -58,7 +58,7 @@ describe("background Markdown document model", () => {
     });
 
     it("keeps a cross-page HTML table structured, with shared headers and spanning cells", async () => {
-        const markdown = `${"first ".repeat(4500)}\n\n<table><tr><th>A</th><th>B</th></tr>\n` +
+        const markdown = `${"first ".repeat(4500)}\n\n<table><caption>Shared metrics</caption><tr><th>A</th><th>B</th></tr>\n` +
             '<tr><td rowspan="2">Merged</td><td>First row</td></tr>\n<!-- PageBreak -->\n' +
             `<tr><td>Last row</td></tr></table>\n\n${"second ".repeat(4000)}`;
         const document = await parseMarkdownDocument(markdown);
@@ -70,6 +70,11 @@ describe("background Markdown document model", () => {
         expect(first.columns).toEqual(last.columns);
         expect(last.headers).toBe(1);
         expect(last.continued).toBe(true);
+        if (!first.captionFlow) throw new Error("The first page of the table lost its caption.");
+        const caption = document.getFlow(first.captionFlow);
+        expect(text(document.getBlocks(caption.blocks.map(block => block.id)).flatMap(block => [...block.nodes])))
+            .toBe("Shared metrics");
+        expect(last.captionFlow).toBeNull();
         const window = document.getRows(last.id, { rowStart: 0, rowEnd: last.rows, columnStart: 0, columnEnd: last.columns.length });
         expect(window.cells.map(cell => text([cell.node]))).toContain("Merged");
         expect(window.cells.map(cell => text([cell.node]))).toContain("Last row");

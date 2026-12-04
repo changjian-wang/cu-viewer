@@ -169,6 +169,73 @@ test("UI5 ordinary wheel scrolls, real pan does not clear a pin, and blank click
     await expect(page.getByRole("button", { name: "InvoiceId", exact: true })).toHaveAttribute("aria-pressed", "false");
 });
 
+test("dragging either native PDF scrollbar preserves a pinned Result figures group", async ({ page }) => {
+    await page.goto("/");
+    await ready(page);
+    await page.getByLabel("Choose saved Analyze JSON", { exact: true }).setInputFiles({
+        name: "figures.json", mimeType: "application/json",
+        buffer: Buffer.from(JSON.stringify({ apiVersion: "2027-01-01", contents: [{
+            kind: "document", unit: "inch", pages: [{ pageNumber: 1, width: 8.5, height: 11 }],
+            figures: [{ id: "1.1", source: "D(1,1,1,2,2)", caption: { content: "Figure 1", source: "D(1,1,3.2,2,0.2)" } }],
+        }] })),
+    });
+    await page.getByRole("tab", { name: "Result", exact: true }).click();
+    for (const path of ["/contents", "/contents/0"]) {
+        await page.locator(`[data-json-path="${path}"] > .cu-json-toggle`).click();
+    }
+    await page.getByRole("combobox", { name: "Zoom", exact: true }).selectOption("200");
+    await ready(page);
+    const path = "/contents/0/figures";
+    const locate = page.getByRole("button", { name: `Locate descendant sources at ${path}`, exact: true });
+    const viewport = page.getByRole("group", { name: "Source viewport", exact: true });
+    const overlay = viewport.getByTestId("json-source-overlay");
+    await locate.click();
+    await expect(overlay.locator("polygon")).toHaveCount(2);
+    await expect(locate).toHaveAttribute("aria-current", "location");
+
+    for (const horizontal of [true, false]) {
+        const thumb = await viewport.evaluate((element, horizontal) => {
+            if (!(element instanceof HTMLElement)) throw new Error("The PDF viewport is unavailable.");
+            element.scrollTo(0, 0);
+            const { x, y } = element.getBoundingClientRect();
+            const width = element.clientWidth, height = element.clientHeight;
+            const length = horizontal ? width : height;
+            const extent = horizontal ? element.scrollWidth : element.scrollHeight;
+            const thickness = horizontal ? element.offsetHeight - height : element.offsetWidth - width;
+            if (thickness <= 0 || extent <= length) throw new Error("Expected an overflowing PDF with a native scrollbar.");
+            const thumbLength = length ** 2 / extent;
+            return {
+                x: x + (horizontal ? thumbLength / 2 : width + thickness / 2),
+                y: y + (horizontal ? height + thickness / 2 : thumbLength / 2),
+                drag: (length - thumbLength) / 2,
+            };
+        }, horizontal);
+        await page.mouse.move(thumb.x, thumb.y);
+        await page.mouse.down();
+        await page.mouse.move(thumb.x + (horizontal ? thumb.drag : 0), thumb.y + (horizontal ? 0 : thumb.drag), { steps: 8 });
+        await page.mouse.up();
+        await expect(locate).toHaveAttribute("aria-current", "location");
+        await expect(overlay).toHaveAttribute("data-json-source-path", path);
+        await expect.poll(() => viewport.evaluate((element, horizontal) =>
+            horizontal ? element.scrollLeft : element.scrollTop, horizontal)).toBeGreaterThan(0);
+    }
+
+    const scrollPosition = () => viewport.evaluate(element => [element.scrollLeft, element.scrollTop]);
+    const position = await scrollPosition();
+    await expect(locate).toHaveAttribute("title", "Clear location");
+    await locate.click();
+    await expect(locate).not.toHaveAttribute("aria-current", "location");
+    await expect(overlay).toHaveCount(0);
+    await expect.poll(scrollPosition).toEqual(position);
+    await expect(page.getByTestId("source-canvas")).toHaveAccessibleName("Rendered source page 1");
+    await expect(page.getByRole("combobox", { name: "Zoom", exact: true })).toHaveValue("200");
+    await locate.press("Enter");
+    await expect(overlay.locator("polygon")).toHaveCount(2);
+    await locate.press("Escape");
+    await expect(locate).not.toHaveAttribute("aria-current", "location");
+    await expect(overlay).toHaveCount(0);
+});
+
 test("UI5 wheel limits and Command-wheel use the same source-only zoom path", async ({ page }) => {
     await loadReviewFixture(page);
     const viewport = await page.getByRole("group", { name: "Source viewport", exact: true }).boundingBox();

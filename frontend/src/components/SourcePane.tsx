@@ -12,12 +12,14 @@ import { FIELD_REVIEW_COLORS, isLowConfidence } from "../interaction/reviewField
 import type { FieldComparison } from "../model/fieldComparison";
 import type { ResultView } from "../model/resultViews";
 import type { SourceOutline } from "../source/sourceOverlays";
-import { availableRegionPages, isValueSourceField, monetarySourcePairs, outsetSourceFrame, SOURCE_POPOVER_GAP, sourceObjectPreviewFrame, sourcePopoverPoints, sourceSelectionFrames } from "../source/sourceOverlays";
+import { availableRegionPages, getResultRevealOffset, isValueSourceField, monetarySourcePairs, outsetSourceFrame, SOURCE_POPOVER_GAP, sourceObjectPreviewFrame, sourcePopoverPoints, sourceSelectionFrames } from "../source/sourceOverlays";
 import { SourcePopover } from "./SourcePopover";
 import { useSourceRendering } from "../source/useSourceRendering";
 import { SourceToolbar } from "./SourceToolbar";
 import { SourceDocumentControls } from "./SourceDocumentControls";
 import { ViewerIcon } from "./ViewerIcon";
+
+const spanGroupPadding = 4;
 
 interface SourcePaneProps {
     comparison?: FieldComparison | undefined;
@@ -27,7 +29,6 @@ interface SourcePaneProps {
     source: LoadedSource | null;
     loading: boolean;
     error: string | null;
-    previewUnavailable: string | null;
     content: CuContent | undefined;
     labelContent?: CuContent | undefined;
     pageNumber: number;
@@ -41,6 +42,7 @@ interface SourcePaneProps {
     jsonSource?: JsonSourceTarget | null | undefined;
     jsonSourceToReveal?: JsonSourceTarget | undefined;
     jsonPreviewPage?: number | undefined;
+    onSpanContinue: (target: JsonSourceTarget, pageNumber: number) => void;
     outlines: readonly SourceOutline[];
     previewId: string;
     onDismissPreview: () => void;
@@ -154,7 +156,7 @@ export function SourcePane(props: SourcePaneProps) {
         (pinnedGroup && props.active.id.startsWith(`${props.pinned.id}/`))));
     const captureControlFocus = (requested?: HTMLElement): void => {
         const target = requested ?? container.current?.ownerDocument.activeElement;
-        if (target instanceof HTMLElement && container.current?.parentElement?.contains(target) &&
+        if (target instanceof HTMLElement &&
             (toolbar.current?.contains(target) || documentControls.current?.contains(target))) pendingFocus.current = target;
     };
     useLayoutEffect(() => {
@@ -234,6 +236,10 @@ export function SourcePane(props: SourcePaneProps) {
             const pinned = props.pinned ? project(fieldContent(props.pinned), props.pinnedRegions) : [];
             const preview = props.preview && props.active ? project(fieldContent(props.active), props.regions) : [];
             const json = props.jsonSource ? project(props.jsonSource.content, props.jsonSource.regions) : [];
+            const spanGroups = props.jsonSource?.spanGroups;
+            const jsonGroups = props.jsonSource && spanGroups ? project(props.jsonSource.content, spanGroups).map(item => ({
+                entryIndex: spanGroups[item.regionIndex]!.entryIndex, polygon: outsetSourceFrame(item.polygon, spanGroupPadding),
+            })) : [];
             const jsonReveal = !props.jsonSourceToReveal ? [] : props.jsonSourceToReveal === props.jsonSource ? json :
                 project(props.jsonSourceToReveal.content, props.jsonSourceToReveal.regions);
             const framesFor = (field: CuField | null, regions: typeof pinned) => {
@@ -304,13 +310,13 @@ export function SourcePane(props: SourcePaneProps) {
                 preview.filter(item => item.regionIndex === props.regionIndex);
             const objectFrame = objectPreview ? sourceObjectPreviewFrame(preview) : undefined;
             return {
-                pinned, preview, json, jsonReveal, frames: decorate(framesFor(props.pinned, pinned), props.pinned),
+                pinned, preview, json, jsonGroups, jsonReveal, frames: decorate(framesFor(props.pinned, pinned), props.pinned),
                 previewFrames: decorate(objectFrame ? [objectFrame] : framesFor(props.active, previewRegions), props.active),
                 card: showCard ? objectFrame?.polygon ??
                     sourcePopoverPoints(props.preview ? preview : pinned, props.regionIndex, props.active?.origin === "label") : undefined,
                 error: null,
             };
-        } catch (error) { return { pinned: [], preview: [], json: [], jsonReveal: [], frames: [], previewFrames: [],
+        } catch (error) { return { pinned: [], preview: [], json: [], jsonGroups: [], jsonReveal: [], frames: [], previewFrames: [],
             card: undefined, error: error instanceof Error ? error.message : String(error) }; }
     }, [background, monetaryPairs, projectionSize, rotation, props.content, props.labelContent, props.view, props.pinned, props.pinnedRegions,
         props.preview, props.active, props.regions, props.regionIndex, pageNumber, props.comparison, props.settings.threshold,
@@ -345,11 +351,13 @@ export function SourcePane(props: SourcePaneProps) {
         props.preview ? selectedPolygons.preview : selectedPolygons.pinned;
     const jsonSourceLocated = props.jsonSource && props.jsonSource.path === props.jsonSourceToReveal?.path;
     const jsonHoverActive = props.jsonPreviewPage !== undefined;
-    const spanContinuationPage = useMemo(() => {
+    const spanContinuation = useMemo(() => {
         const target = props.jsonSourceToReveal, source = props.source;
-        if (target?.mode !== "span" || source?.kind !== "pdf") return undefined;
-        return availableRegionPages(target.regions, number => hasSourcePage(source.pages, number))
-            .find(number => number > props.pageNumber);
+        if (target?.mode !== "span" || source?.kind !== "pdf") return null;
+        const pages = availableRegionPages(target.regions, number => hasSourcePage(source.pages, number));
+        const index = pages.indexOf(props.pageNumber);
+        const nextPage = index < 0 ? undefined : pages[index + 1];
+        return nextPage === undefined ? null : { target, pageNumber: nextPage };
     }, [props.jsonSourceToReveal, props.source, props.pageNumber]);
     useLayoutEffect(() => {
         const viewport = container.current;
@@ -411,35 +419,43 @@ export function SourcePane(props: SourcePaneProps) {
             current : { ...next, fieldId });
     }, [props.active?.id]);
     useLayoutEffect(() => {
-        const request = props.revealRequest, viewport = container.current, paper = renderedPage.current;
-        if (!revealReady || request === null || request === handledReveal.current || !viewport || !paper ||
+        const request = props.revealRequest, viewport = container.current;
+        if (!revealReady || request === null || request === handledReveal.current || !viewport ||
             !activePolygons.length || (revealCard && !cardPolygon)) return;
         if (!props.jsonSourceToReveal && props.preview && props.active?.id !== props.pinned?.id) return;
         if (revealCard && popupSize?.fieldId !== props.active?.id) return;
+        const origin = paperPosition();
+        if (!origin) return;
         try {
-            const points = revealCard && cardPolygon ? cardPolygon : activePolygons.flatMap(item => item.polygon);
-            let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity;
-            for (const point of points) {
-                left = Math.min(left, point.x); right = Math.max(right, point.x);
-                top = Math.min(top, point.y); bottom = Math.max(bottom, point.y);
+            const { x, y } = origin;
+            const viewportSize = { width: viewport.clientWidth, height: viewport.clientHeight };
+            let offset: CuPoint;
+            if (props.jsonSourceToReveal) {
+                offset = getResultRevealOffset(activePolygons.map(item =>
+                    item.polygon.map(point => ({ x: x + point.x, y: y + point.y }))), viewportSize);
+            } else {
+                const points = revealCard && cardPolygon ? cardPolygon : activePolygons.flatMap(item => item.polygon);
+                let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity;
+                for (const point of points) {
+                    left = Math.min(left, point.x); right = Math.max(right, point.x);
+                    top = Math.min(top, point.y); bottom = Math.max(bottom, point.y);
+                }
+                const height = revealCard ? popupSize?.height ?? 0 : 0;
+                const space = height ? height + SOURCE_POPOVER_GAP + 8 : 8;
+                const nextReserve = Math.max(0, bottom + space - display.height - 30);
+                if (Math.abs(nextReserve - reserve) > 0.01) {
+                    setManualZoom(zoom); setFit(null); setReserve(nextReserve); return;
+                }
+                const startY = bottom - top + space + 8 > viewportSize.height && height ? bottom : top - 8;
+                offset = getRevealOffset([{ x: x + left - 8, y: y + startY },
+                    { x: x + right + 8, y: y + bottom + space }], viewportSize);
             }
-            const height = revealCard ? popupSize?.height ?? 0 : 0;
-            const space = height ? height + SOURCE_POPOVER_GAP + 8 : 8;
-            const nextReserve = Math.max(0, bottom + space - display.height - 30);
-            if (Math.abs(nextReserve - reserve) > 0.01) {
-                setManualZoom(zoom); setFit(null); setReserve(nextReserve); return;
-            }
-            const bounds = viewport.getBoundingClientRect(), frame = paper.getBoundingClientRect();
-            const x = frame.x - bounds.x - viewport.clientLeft, y = frame.y - bounds.y - viewport.clientTop;
-            const startY = bottom - top + space + 8 > viewport.clientHeight && height ? bottom : top - 8;
-            const offset = getRevealOffset([{ x: x + left - 8, y: y + startY },
-                { x: x + right + 8, y: y + bottom + space }], { width: viewport.clientWidth, height: viewport.clientHeight });
             if (Math.abs(offset.x) > 0.01 || Math.abs(offset.y) > 0.01) shiftPaper(offset);
             handledReveal.current = request;
             setNavigationError(null);
         } catch (error) { handledReveal.current = request; setNavigationError(error instanceof Error ? error.message : String(error)); }
     }, [props.revealRequest, props.preview, props.active, props.pinned, props.jsonSourceToReveal, revealReady, activePolygons,
-        cardPolygon, revealCard, popupSize, display.height, zoom, reserve, shiftPaper]);
+        cardPolygon, revealCard, popupSize, display.height, zoom, reserve, paperPosition, shiftPaper]);
     const zoomRef = useRef(zoom);
     zoomRef.current = zoom;
     const applyZoom = (value: number, client?: CuPoint): void => {
@@ -539,9 +555,7 @@ export function SourcePane(props: SourcePaneProps) {
     };
     const fitDocument = (value: "page" | "width"): void => { resetView(); setFit(value); };
     const rotateDocument = (): void => { resetView(); setRotation(value => (value + 90) % 360); };
-    return <section className="cu-source-pane" aria-label="Source document"
-        aria-busy={!ready && !error && !props.previewUnavailable} style={sourceStyle}>
-        <span id={`${sourceId}-pan-help`} className="cu-visually-hidden">Ctrl or Command with scroll zooms at the pointer. Ordinary scroll moves the viewport. Drag or use arrow keys to pan; click a source region to select it.</span>
+    const viewport = (
         <div className="cu-document-container" ref={container} role="group" aria-label="Source viewport"
             aria-describedby={`${sourceId}-summary ${sourceId}-pan-help`} aria-disabled={!ready} tabIndex={ready ? 0 : -1}
             aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight"
@@ -563,6 +577,8 @@ export function SourcePane(props: SourcePaneProps) {
             onPointerDown={event => {
                 if (!ready || event.button !== 0 || (event.target instanceof Element && event.target.closest(".cu-source-popover"))) return;
                 zoomAnchor.current = null;
+                // Native scrollbar presses target the viewport, not the document stage.
+                if (event.target === event.currentTarget) return;
                 const current = paperPosition();
                 if (!current) return;
                 event.preventDefault(); event.currentTarget.focus({ preventScroll: true });
@@ -707,11 +723,10 @@ export function SourcePane(props: SourcePaneProps) {
                             fill={jsonSourceLocated ? "var(--cu-selected-bg)" : "var(--cu-hover-bg)"}
                             strokeWidth={jsonSourceLocated ? 2 : 1.5} strokeDasharray={jsonSourceLocated ? undefined : "3 2"}
                             stroke={jsonSourceLocated ? "var(--cu-selected-stroke)" : "var(--cu-hover-stroke)"} />)}
+                        {selectedPolygons.jsonGroups.map(item => <polygon key={`group:${item.entryIndex}`} data-json-span-group={item.entryIndex}
+                            points={item.polygon.map(point => `${point.x},${point.y}`).join(" ")} fill="none"
+                            stroke="var(--cu-selected-stroke)" strokeWidth={1.5} strokeDasharray="2 3" />)}
                     </svg>}
-                    {layersReady && jsonSourceLocated && !jsonHoverActive && selectedPolygons.json.length > 0 &&
-                        spanContinuationPage !== undefined && <span className="cu-span-continuation" data-testid="source-span-continuation">
-                        <ViewerIcon name="down" /><span>Continues on page {spanContinuationPage}</span>
-                    </span>}
                 </div>
             </div>
             {layersReady && showCard && props.active && cardPolygon && <SourcePopover id={props.previewId} field={props.active}
@@ -723,9 +738,24 @@ export function SourcePane(props: SourcePaneProps) {
                 settings={props.settings} points={cardPolygon} pan={pan ?? layout.paper} viewport={container} paper={renderedPage}
                 onMeasure={measureCard} />}
             {(!hasPreview || error) && <div className={`cu-source-state cu-state${error ? " cu-error" : ""}`} role={error ? "alert" : "status"}>
-                <h2>{error ? "Source could not be displayed" : props.previewUnavailable ? "Source preview unavailable" : "Loading source..."}</h2>
-                <p>{error ?? props.previewUnavailable ?? "Valid field data stays available."}</p>
+                <h2>{error ? "Source could not be displayed" : "Loading source..."}</h2>
+                <p>{error ?? "Valid field data stays available."}</p>
             </div>}
+        </div>
+    );
+    return <section className="cu-source-pane" aria-label="Source document"
+        aria-busy={!ready && !error} style={sourceStyle}>
+        <span id={`${sourceId}-pan-help`} className="cu-visually-hidden">Ctrl or Command with scroll zooms at the pointer. Ordinary scroll moves the viewport. Drag or use arrow keys to pan; click a source region to select it.</span>
+        <div className="cu-source-viewport">
+            {viewport}
+            {hasPreview && displayedPageNumber === props.pageNumber && jsonSourceLocated && !jsonHoverActive &&
+                spanContinuation && <button type="button" className="cu-span-continuation" data-testid="source-span-continuation"
+                onClick={() => {
+                    container.current?.focus({ preventScroll: true });
+                    props.onSpanContinue(spanContinuation.target, spanContinuation.pageNumber);
+                }}>
+                <ViewerIcon name="down" /><span>Continues on page {spanContinuation.pageNumber}</span>
+            </button>}
         </div>
         <SourceToolbar source={props.source} summaryId={`${sourceId}-summary`} toolbarRef={toolbar}
             labelMode={Boolean(props.referenceMode)} fieldReview={fieldReview}

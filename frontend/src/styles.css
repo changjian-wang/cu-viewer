@@ -17,9 +17,11 @@
 .cu-document-container:focus-visible, .cu-result-panel:focus-visible { outline: 2px solid #0078d4; outline-offset: -2px; }
 .cu-source-pane, .cu-fields-pane { background: white; border: 0; overflow: hidden; min-height: 0; min-width: 0; }
 .cu-source-pane { position: relative; display: flex; flex-direction: column; container: cu-source / inline-size; }
+.cu-source-unavailable { flex: none; margin: 0; padding: 9px 16px; border-bottom: 1px solid var(--cu-border); background: #f6f8fa; color: #526276; font-size: 12px; font-weight: 600; white-space: nowrap; }
 .cu-source-heading { display: flex; justify-content: space-between; align-items: center; min-height: 46px; padding: 10px 16px; border-bottom: 1px solid #e4e9f0; gap: 12px; }
 .cu-source-heading strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cu-source-heading span { color: #617087; font-size: 12px; white-space: nowrap; }
+.cu-source-viewport { position: relative; display: flex; flex: 1; flex-direction: column; min-height: 0; }
 .cu-document-container { flex: 1; overflow: auto; position: relative; background: #eef2f6; cursor: grab; scrollbar-color: #c0cad6 transparent; overscroll-behavior: contain; }
 .cu-document-container:active { cursor: grabbing; }
 .cu-document-stage { position: relative; }
@@ -53,7 +55,8 @@
 .cu-flyover-confidence dd { display: flex; align-items: center; gap: 3px; white-space: nowrap; font-size: 11px; font-weight: 500; }
 .cu-flyover-confidence .cu-icon { width: 12px; height: 12px; stroke-width: 1.4; }
 .cu-source-regions, .cu-json-source-overlay { mix-blend-mode: multiply; }
-.cu-span-continuation { position: absolute; inset-block-start: calc(100% + 5px); inset-inline-end: 0; display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 2px 7px; border: 1px solid #d5c6eb; border-radius: 12px; background: #f7f2ff; color: var(--cu-selected-stroke); font-size: 11px; font-weight: 600; line-height: 16px; pointer-events: none; }
+.cu-viewer .cu-span-continuation { position: absolute; inset-block-end: 20px; inset-inline-end: 20px; display: inline-flex; align-items: center; gap: 4px; min-height: 28px; max-width: calc(100% - 40px); padding: 4px 10px; border: 1px solid #d5c6eb; border-radius: 14px; background: #f7f2ff; color: var(--cu-selected-stroke); font-size: 12px; font-weight: 600; line-height: 16px; }
+.cu-viewer .cu-span-continuation:hover { background: var(--cu-selected-bg); }
 .cu-span-continuation > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cu-span-continuation .cu-icon { flex: none; width: 14px; height: 14px; }
 .cu-source-regions polygon { pointer-events: all; cursor: pointer; }
@@ -170,7 +173,8 @@
 .cu-markdown ul, .cu-markdown ol { padding-left: 24px; }
 .cu-markdown blockquote { margin: 12px 0; padding: 2px 14px; border-left: 3px solid #a9c7e8; color: #4b5c70; }
 .cu-markdown-table-scroll { width: 100%; margin: 14px 0; overflow-x: auto; }
-.cu-markdown table { width: max-content; min-width: 100%; border-collapse: collapse; font-size: 12px; }
+.cu-markdown table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.cu-markdown caption { text-align: left; }
 .cu-markdown th, .cu-markdown td { min-width: 80px; border: 1px solid #d9e1eb; padding: 7px 9px; text-align: left; vertical-align: top; }
 .cu-markdown th { background: #f3f6fa; color: #243145; font-weight: 600; }
 .cu-markdown pre { max-width: 100%; overflow: auto; border: 1px solid #d9e1eb; border-radius: 4px; padding: 12px; background: #f6f8fa; }

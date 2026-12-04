@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createPageGeometry, GeometryError, getRevealOffset, projectRegion } from "./geometry";
+import { getResultRevealOffset } from "./sourceOverlays";
 import type { CuRegion } from "../model/types";
 
 describe("conditional source viewport reveal", () => {
@@ -7,6 +8,30 @@ describe("conditional source viewport reveal", () => {
     it("does not move a region already fully visible, including exact viewport edges", () => {
         expect(getRevealOffset([{ x: 10, y: 20 }, { x: 390, y: 280 }], viewport)).toEqual({ x: 0, y: 0 });
         expect(getRevealOffset([{ x: 0, y: 0 }, { x: 400, y: 300 }], viewport)).toEqual({ x: 0, y: 0 });
+    });
+
+    describe("Result source region reveal", () => {
+        const viewport = { width: 400, height: 300 };
+        const box = (left: number, top: number, right: number, bottom: number) => [
+            { x: left, y: top }, { x: right, y: top }, { x: right, y: bottom }, { x: left, y: bottom },
+        ];
+
+        it("reveals all matching regions when they fit and leaves fully visible edges in place", () => {
+            expect(getResultRevealOffset([box(0, 250, 40, 260), box(50, 320, 80, 340)], viewport))
+                .toEqual({ x: 0, y: -48 });
+            expect(getResultRevealOffset([box(0, 0, 40, 20), box(380, 280, 400, 300)], viewport))
+                .toEqual({ x: 0, y: 0 });
+        });
+
+        it("reveals the closest actual region when the viewport is in an oversized group's empty gap", () => {
+            expect(getResultRevealOffset([box(10, -200, 40, -180), box(50, 330, 80, 360)], viewport))
+                .toEqual({ x: 0, y: -68 });
+        });
+
+        it("does not scroll a visible match away to find other parts of an oversized group", () => {
+            expect(getResultRevealOffset([box(10, 130, 40, 140), box(50, 520, 80, 540)], viewport))
+                .toEqual({ x: 0, y: 0 });
+        });
     });
 
     it("moves only as much as required on each offscreen axis", () => {

@@ -23,10 +23,11 @@ export function availableResultTabs(
     result: unknown,
     apiVersion?: CuApiVersion,
     hasLabels = false,
+    markdownInSource = false,
 ) {
     const available: Record<ResultView, boolean> = {
         fields: hasLabels || (content?.fields.length ?? 0) > 0,
-        markdown: Boolean(content?.markdown?.trim()),
+        markdown: !markdownInSource && Boolean(content?.markdown?.trim()),
         paragraphs: (content?.paragraphs?.length ?? 0) > 0,
         figures: (content?.figures?.length ?? 0) > 0,
         signatures: apiVersion === "2026-06-01-preview" && (content?.signatures?.length ?? 0) > 0,

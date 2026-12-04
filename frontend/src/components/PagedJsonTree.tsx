@@ -7,7 +7,7 @@ import { textBoundary } from "../markdown/model";
 import { isJsonContainer, jsonChildPath, JSON_ENTRIES_PER_PAGE, locateJsonNode } from "../model/jsonTree";
 import type { JsonNodeViewState, JsonSearchMatch, JsonTreeViewState } from "../model/jsonTree";
 import { jsonSpanPreview } from "../model/jsonSpans";
-import { indexJsonDescendantSources, isSpanLocateEntry, locateDescendantSources, locateSpanSources, resolveJsonSource } from "../model/jsonSources";
+import { indexJsonDescendantSources, isSpanLocateTarget, locateDescendantSources, locateSpanSources, resolveJsonSource } from "../model/jsonSources";
 import type { JsonDescendantSourceIndex, JsonSourceTarget } from "../model/jsonSources";
 import type { CuContent } from "../model/types";
 import { unavailableSourcePageMessage } from "../source/source";
@@ -16,6 +16,7 @@ import type { JsonStringSelection } from "./JsonStringDialog";
 import { ViewerIcon } from "./ViewerIcon";
 
 const STRING_SUMMARY_CHARACTERS = 240;
+const CLEAR_LOCATION = "Clear location";
 
 interface SpanPreviewOwner { current: { id: string; close: () => void } | null }
 const SpanPreviewContext = createContext<SpanPreviewOwner | null>(null);
@@ -33,6 +34,7 @@ export interface JsonSourceNavigation {
     onPreview: (path: string, target: JsonSourceTarget | null, hoverPage?: number) => void;
     onLeave: (path: string) => void;
     onLocate: (target: JsonSourceTarget, pageNumber?: number) => void;
+    onClearLocation: () => void;
 }
 
 interface JsonLocationScope {
@@ -65,7 +67,7 @@ function JsonSourceRow({ value, path, level, label, children }: {
     const pages = [...new Set(target?.regions.map(region => region.pageNumber))];
     const availablePages = navigation.sourceReady ? pages.filter(navigation.isPageAvailable) : [];
     const destination = availablePages.includes(navigation.pageNumber) ? navigation.pageNumber : availablePages[0];
-    const show = (pointer = false) => navigation.onPreview(path, target, pointer ? destination : undefined);
+    const show = (pointer = false) => navigation.onPreview(path, target, pointer && !located ? destination : undefined);
     const warnings = active ? outsideMember ? ["Select this contents entry to locate its ZIP source."] :
         [...source.warnings, ...(navigation.sourceReady ?
         pages.filter(page => !navigation.isPageAvailable(page)).map(unavailableSourcePageMessage) :
@@ -94,10 +96,12 @@ function JsonSourceRow({ value, path, level, label, children }: {
                 if (selection && !selection.isCollapsed && selection.containsNode(event.currentTarget, true)) return;
                 trigger.current?.focus({ preventScroll: true });
             }
-            navigation.onLocate(target, destination);
+            if (located && button) navigation.onClearLocation();
+            else navigation.onLocate(target, destination);
         } : undefined}>
         {target && destination !== undefined ? <button ref={trigger} type="button" className="cu-json-source-trigger"
-            aria-label="Locate source" aria-current={located ? "location" : undefined} title={`Locate source on page ${destination}`}>
+            aria-label="Locate source" aria-current={located ? "location" : undefined}
+            title={located ? CLEAR_LOCATION : `Locate source on page ${destination}`}>
             <ViewerIcon name={located ? "checkCircle" : "locate"} />{label}
         </button> : label}
         {children}
@@ -109,16 +113,17 @@ function JsonGroupLocator({ value, path }: { value: object; path: string }) {
     const navigation = useContext(JsonSourceContext);
     const scope = navigation?.scope;
     if (!scope || !navigation || (path !== scope.path && !path.startsWith(`${scope.path}/`))) return null;
-    const span = isSpanLocateEntry(value, path.slice(scope.path.length), scope.version);
+    const span = isSpanLocateTarget(value, path.slice(scope.path.length), scope.version);
     const index = scope.index;
     if (!span && !index?.ranges.has(value)) return null;
     const mode = span ? "span" : "descendants";
     const located = navigation.selection?.path === path && navigation.selection.mode === mode && navigation.selection.regions.length > 0;
-    const label = span ? "Locate span" : "Locate descendant sources";
+    const label = span ? Array.isArray(value) ? "Locate all spans" : "Locate span" : "Locate descendant sources";
     return <button type="button" className="cu-json-source-trigger cu-json-group-trigger"
-        aria-label={`${label} at ${path}`} aria-current={located ? "location" : undefined} title={label}
+        aria-label={`${label} at ${path}`} aria-current={located ? "location" : undefined} title={located ? CLEAR_LOCATION : label}
         onClick={() => {
-            if (span) navigation.onLocate(locateSpanSources(value, scope.content, path, scope.encoding));
+            if (located) navigation.onClearLocation();
+            else if (span) navigation.onLocate(locateSpanSources(value, scope.content, path, scope.encoding));
             else if (index) navigation.onLocate(locateDescendantSources(index, value, scope.content, path));
         }}><ViewerIcon name={located ? "checkCircle" : "locate"} /></button>;
 }

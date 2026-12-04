@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { indexJsonDescendantSources, jsonLocationNotice, locateDescendantSources, locateSpanSources } from "./jsonSources";
+import { indexJsonDescendantSources, isSpanLocateTarget, jsonLocationNotice, locateDescendantSources, locateSpanSources } from "./jsonSources";
 import { parseCuResult } from "./parseCuResult";
 
 const pages = [1, 2].map(pageNumber => ({ pageNumber, width: 100, height: 100 }));
@@ -53,5 +53,27 @@ describe("Result JSON group location", () => {
         expect(jsonLocationNotice(style, 1, () => true)).toContain("Highlight continues on page 2.");
         expect(jsonLocationNotice(style, 2, () => true)).not.toContain("continues");
         expect(style.notice).toBe("Some spans could not be located.");
+
+        const group = locateSpanSources([
+            { spans: [main, { offset: start("NEXT"), length: 4 }] },
+            { span: { offset: start("CONTOSO") + 1, length: 1 } },
+            { span: { offset: start("FAR"), length: 3 } },
+            { span: { offset: start("NEXT"), length: 10_000 } },
+        ], content, "/contents/0/sections", encoding);
+        expect(group.regions.map(region => [region.pageNumber, region.polygon[0].x, region.polygon[2].x]))
+            .toEqual([[1, 10, 21], [2, 10, 15], [2, 70, 75]]);
+        expect(group.spanGroups?.map(region => [region.entryIndex, region.pageNumber, region.polygon[0].x, region.polygon[2].x]))
+            .toEqual([[0, 1, 10, 21], [0, 2, 10, 15], [1, 1, 10, 15], [2, 2, 70, 75]]);
+        expect(group.notice).toBe("Some spans could not be located.");
+    });
+
+    it("offers a whole-array locator only for scoped nonempty span collections on supported versions", () => {
+        const entry = { span: { offset: 0, length: 1 } };
+        expect(isSpanLocateTarget([entry], "/sections", "2025-11-01")).toBe(true);
+        expect(isSpanLocateTarget([entry], "/styles", "2027-01-01")).toBe(true);
+        expect(isSpanLocateTarget([entry], "/styles", "2026-06-01-preview")).toBe(false);
+        expect(isSpanLocateTarget([], "/styles", "2027-01-01")).toBe(false);
+        expect(isSpanLocateTarget([entry], "/other/sections", "2027-01-01")).toBe(false);
+        expect(isSpanLocateTarget(entry, "/sections/0", "2027-01-01")).toBe(true);
     });
 });
