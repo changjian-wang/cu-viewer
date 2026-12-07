@@ -21,12 +21,16 @@ function request(value: unknown): value is MarkdownRequest {
     if (!integer(value.request)) return false;
     if (value.type === "blocks") return Array.isArray(value.ids) && value.ids.every((id: unknown) => typeof id === "string");
     if (value.type === "flow" || value.type === "table") return typeof value.id === "string";
+    if (value.type === "search") return typeof value.query === "string" && integer(value.ordinal);
+    if (value.type === "searchWindow") return typeof value.query === "string" && Array.isArray(value.ids) && value.ids.every(integer);
+    if (value.type === "cancel") return true;
     return value.type === "rows" && typeof value.id === "string" && range(value.range);
 }
 
 export class MarkdownWorkerHost {
     private documentId = 0;
     private document: ParsedMarkdownDocument | null = null;
+    private readonly searches = new Map<number, AbortController>();
 
     constructor(private readonly post: (response: MarkdownResponse) => void) {}
 
@@ -34,6 +38,7 @@ export class MarkdownWorkerHost {
         try {
             if (!request(data)) throw new Error("The Markdown worker received an invalid request.");
             if (data.type === "parse") {
+                for (const search of this.searches.values()) search.abort();
                 this.documentId = data.document;
                 const parsed = await parseMarkdownDocument(data.markdown);
                 if (this.documentId !== data.document) return;
@@ -46,6 +51,28 @@ export class MarkdownWorkerHost {
             if (data.document !== this.documentId) return;
             if (!this.document) throw new Error("The Markdown document has not been parsed.");
             switch (data.type) {
+                case "cancel":
+                    this.searches.get(data.request)?.abort();
+                    break;
+                case "search": {
+                    const controller = new AbortController();
+                    this.searches.set(data.request, controller);
+                    try {
+                        const result = await this.document.getSearchCorpus().search(data.query, data.ordinal, controller.signal);
+                        if (!controller.signal.aborted && this.documentId === data.document) {
+                            this.post({ type: "search", document: data.document, request: data.request, result });
+                        }
+                    } catch (error) {
+                        if (!controller.signal.aborted) throw error;
+                    } finally {
+                        this.searches.delete(data.request);
+                    }
+                    break;
+                }
+                case "searchWindow":
+                    this.post({ type: "searchWindow", document: this.documentId, request: data.request,
+                        matches: this.document.getSearchCorpus().visible(data.query, data.ids) });
+                    break;
                 case "blocks":
                     this.post({ type: "blocks", document: this.documentId, request: data.request, blocks: this.document.getBlocks(data.ids) });
                     break;

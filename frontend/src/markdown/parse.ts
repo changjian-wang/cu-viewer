@@ -5,12 +5,16 @@ import remarkGfm from "remark-gfm";
 import remarkRehype from "remark-rehype";
 import rehypeRaw from "rehype-raw";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
+import { annotateSoftBreaks, remarkSoftBreaks, softBreakHandlers } from "./softBreaks";
+import { attachSourcePositions, remarkSourcePositions, sourcePositionHandlers } from "./sourcePositions";
+import type { MarkdownPositionHints } from "./sourcePositions";
+import { MarkdownSearchCorpus } from "./search";
 import {
-    MARKDOWN_FRAGMENT_CHARACTERS, MARKDOWN_FRAGMENT_NODES, MARKDOWN_STATIC_CHARACTERS, MARKDOWN_STATIC_NODES, textBoundary,
+    MARKDOWN_FRAGMENT_CHARACTERS, MARKDOWN_FRAGMENT_NODES, MARKDOWN_STATIC_CHARACTERS, MARKDOWN_STATIC_NODES, sliceTextRuns, textBoundary,
 } from "./model";
 import type {
     MarkdownBlock, MarkdownBlockIndex, MarkdownCell, MarkdownDocumentIndex, MarkdownFlowIndex, MarkdownNode,
-    MarkdownTableIndex, MarkdownTableRange, MarkdownTableWindow,
+    MarkdownSearchTarget, MarkdownTableIndex, MarkdownTableRange, MarkdownTableWindow,
 } from "./model";
 
 const markdownSchema = {
@@ -158,10 +162,21 @@ function fragments(node: MarkdownNode): Fragment[] {
     }
     if (node.type === "text") {
         const result: Fragment[] = [];
+        const breaks = node.data?.cuSoftBreaks;
+        let next = 0;
         for (let start = 0; start < node.value.length;) {
-            const end = textBoundary(node.value, Math.min(node.value.length, start + MARKDOWN_FRAGMENT_CHARACTERS));
+            let end = textBoundary(node.value, Math.min(node.value.length, start + MARKDOWN_FRAGMENT_CHARACTERS));
+            const cuSoftBreaks: NonNullable<typeof breaks> = [];
+            for (let range = breaks?.[next]; range && range[0] < end; range = breaks?.[++next]) {
+                const [offset, length] = range;
+                if (offset + length > end) { end = offset; break; }
+                cuSoftBreaks.push([offset - start, length]);
+            }
             const value = node.value.slice(start, end);
-            result.push({ node: { ...node, value }, characters: value.length, nodes: 1, before: start > 0, after: end < node.value.length });
+            const data = node.data && { ...node.data, ...(breaks && { cuSoftBreaks }),
+                ...(node.data.cuSourceRuns && { cuSourceRuns: sliceTextRuns(node.data.cuSourceRuns, start, end) }) };
+            result.push({ node: { ...node, value, ...(data && { data }) },
+                characters: value.length, nodes: 1, before: start > 0, after: end < node.value.length });
             start = end;
         }
         return result;
@@ -187,6 +202,8 @@ function fragments(node: MarkdownNode): Fragment[] {
     if (current.contents.length) parts.push(current);
     return parts.map((part, index) => {
         const copy = elementCopy(node, part.contents);
+        if (parts.length > 1) copy.data = { ...copy.data,
+            cuSearchContinuedBefore: index > 0, cuSearchContinuedAfter: index < parts.length - 1 };
         if (index > 0) delete copy.properties.id;
         if (copy.tagName === "ol") {
             const first = children(copy).find(child => child.type === "element" && child.tagName === "li");
@@ -216,6 +233,7 @@ export class ParsedMarkdownDocument {
     private readonly blocks = new Map<string, MarkdownBlock>();
     private readonly flows = new Map<string, MarkdownFlowIndex>();
     private readonly tables = new Map<string, TablePage>();
+    private searchCorpus: MarkdownSearchCorpus | undefined;
 
     constructor(private readonly breaks: readonly number[], root: Root, markdown: string) {
         const pages: MarkdownNode[][] = Array.from({ length: breaks.length + 1 }, () => []);
@@ -418,6 +436,58 @@ export class ParsedMarkdownDocument {
         });
     }
 
+    getSearchCorpus(): MarkdownSearchCorpus {
+        if (this.searchCorpus) return this.searchCorpus;
+        const corpus = new MarkdownSearchCorpus();
+        const walk = (node: Element, location: Omit<MarkdownSearchTarget, "text" | "offset">): boolean => {
+            const id = node.data?.cuMarkdownTable;
+            if (!id) return false;
+            const table = this.tables.get(id);
+            if (!table) throw new Error("A searchable Markdown table is unavailable.");
+            const { model, bodyRows, index } = table;
+            if (index.captionFlow) {
+                const flow = this.getFlow(index.captionFlow);
+                for (const [block, item] of flow.blocks.entries()) {
+                    if (!item.continuedBefore) corpus.boundary();
+                    corpus.add(this.getBlocks([item.id])[0]!.nodes,
+                        { ...location, tables: [...location.tables, { id, part: "caption", row: null, column: 0 }],
+                            cell: { id: flow.id, block } }, walk);
+                }
+                corpus.boundary();
+            }
+            const headers = new Set(model.headerRows);
+            const renderCell = (cell: MarkdownCell, row: number | null): void => {
+                const target: typeof location = { ...location,
+                    tables: [...location.tables, { id, part: row === null ? "header" : "body", row, column: cell.column }] };
+                const flowId = cell.node.data?.cuMarkdownFlow;
+                if (flowId) {
+                    const flow = this.getFlow(flowId);
+                    for (const [block, item] of flow.blocks.entries()) {
+                        if (!item.continuedBefore) corpus.boundary();
+                        corpus.add(this.getBlocks([item.id])[0]!.nodes, { ...target, cell: { id: flow.id, block } }, walk);
+                    }
+                } else corpus.add([cell.node], target, walk);
+                corpus.boundary();
+            };
+            for (const cell of model.cells) if (headers.has(cell.row)) renderCell(cell, null);
+            for (const cell of model.cells) {
+                if (headers.has(cell.row)) continue;
+                const row = lowerBound(bodyRows, cell.row), first = bodyRows[row];
+                if (first !== undefined && first < cell.row + cell.rowSpan) renderCell(cell, row);
+            }
+            return true;
+        };
+        for (const [page, flow] of this.index.pages.entries()) {
+            corpus.boundary();
+            for (const [block, item] of flow.blocks.entries()) {
+                if (!item.continuedBefore) corpus.boundary();
+                corpus.add(this.getBlocks([item.id])[0]!.nodes, { page, block, tables: [] }, walk);
+            }
+        }
+        this.searchCorpus = corpus;
+        return corpus;
+    }
+
     getTable(id: string): MarkdownTableIndex {
         const table = this.tables.get(id);
         if (!table) throw new Error("The requested Markdown table does not exist.");
@@ -449,11 +519,19 @@ export class ParsedMarkdownDocument {
 }
 
 export async function parseMarkdownDocument(markdown: string): Promise<ParsedMarkdownDocument> {
-    const processor = unified().use(remarkParse).use(remarkGfm)
-        .use(remarkRehype, { allowDangerousHtml: true }).use(rehypeRaw, { tagfilter: true });
+    const softBreakOffsets = new Set<number>();
+    const positions: MarkdownPositionHints = { prefixes: new Map(), fences: new Map(), code: new Map(), html: [], hardEnds: new Set() };
+    const processor = unified().use(remarkParse).use(remarkSoftBreaks, softBreakOffsets).use(remarkGfm)
+        .use(remarkSourcePositions, positions)
+        .use(remarkRehype, { allowDangerousHtml: true, handlers: { ...softBreakHandlers, ...sourcePositionHandlers } })
+        .use(rehypeRaw, { tagfilter: true });
     const raw = await processor.run(processor.parse(markdown));
     const breaks = pageBreaks(raw, markdown);
+    annotateSoftBreaks(raw, softBreakOffsets);
     const sanitized = await unified().use(rehypeSanitize, markdownSchema).run(raw);
     applyPresentationPolicy(sanitized);
-    return new ParsedMarkdownDocument(breaks, sanitized, markdown);
+    attachSourcePositions(sanitized, markdown, positions);
+    const document = new ParsedMarkdownDocument(breaks, sanitized, markdown);
+    document.getSearchCorpus();
+    return document;
 }

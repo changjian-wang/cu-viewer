@@ -67,6 +67,28 @@ describe("Result JSON group location", () => {
         expect(group.notice).toBe("Some spans could not be located.");
     });
 
+    it.each(["", "/result"])("keeps style word matches and warnings without enclosing frames (%s)", prefix => {
+        const markdown = "Title Missing\nLater";
+        const word = (text: string) => ({ content: text, span: { offset: markdown.indexOf(text), length: text.length } });
+        const title = word("Title"), missing = word("Missing"), later = word("Later");
+        const content = parseCuResult({ apiVersion: "2027-01-01", contents: [{
+            kind: "document", unit: "pixel", markdown,
+            pages: [
+                { ...pages[0], words: [{ ...title, source: "D(1,10,10,5,4)" }, missing] },
+                { ...pages[1], words: [{ ...later, source: "D(2,20,20,5,4)" }] },
+            ],
+        }] }).contents[0]!;
+        const path = `${prefix}/contents/0/styles`;
+        const entry = { spans: [title.span, later.span] };
+        const single = locateSpanSources(entry, content, `${path}/0`, "codePoint");
+        const group = locateSpanSources([entry, { span: missing.span }], content, path, "codePoint");
+        expect(group.regions).toEqual(single.regions);
+        expect(group.regions.map(region => region.pageNumber)).toEqual([1, 2]);
+        expect(single.spanGroups).toBeUndefined();
+        expect(group.spanGroups).toBeUndefined();
+        expect(group.notice).toBe("Some spans could not be located.");
+    });
+
     it("offers a whole-array locator only for scoped nonempty span collections on supported versions", () => {
         const entry = { span: { offset: 0, length: 1 } };
         expect(isSpanLocateTarget([entry], "/sections", "2025-11-01")).toBe(true);

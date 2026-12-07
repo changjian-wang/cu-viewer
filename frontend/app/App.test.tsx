@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ContentUnderstandingResultViewerProps } from "../src";
+import type { ResultViewer } from "../src/ContentUnderstandingResultViewer";
 import { App } from "./App";
 
 vi.mock("../src/ContentUnderstandingResultViewer", () => ({
-    ResultViewer: (props: ContentUnderstandingResultViewerProps) => <section aria-label="Viewer">
+    ResultViewer: (props: Parameters<typeof ResultViewer>[0]) => <section aria-label="Viewer">
         <output data-testid="order">{JSON.stringify(props.fieldOrder) ?? "browser"}</output>
         <output data-testid="labels">{JSON.stringify(props.labels) ?? "none"}</output>
         <output data-testid="result">{JSON.stringify(props.result) ?? "none"}</output>
@@ -14,6 +14,8 @@ vi.mock("../src/ContentUnderstandingResultViewer", () => ({
         <button disabled={!props.onFieldOrderChange}
             onClick={() => props.onFieldOrderChange?.({ $root: ["/A", "/B"] })}>A first</button>
         <button disabled={!props.onFieldOrderChange} onClick={() => props.onFieldOrderChange?.({})}>Reset</button>
+        <button disabled={!props.markdownLineBreaks?.onChange} aria-pressed={props.markdownLineBreaks?.enabled}
+            onClick={() => props.markdownLineBreaks?.onChange?.(!props.markdownLineBreaks.enabled)}>Line breaks</button>
     </section>,
 }));
 
@@ -35,6 +37,26 @@ beforeEach(() => {
     window.history.replaceState({}, "", "/viewer-session/");
     fetcher = vi.fn<typeof fetch>();
     vi.stubGlobal("fetch", fetcher);
+});
+
+describe("CLI Markdown preference bridge", () => {
+    it("restores the host value and changes the preview only after an explicit successful write", async () => {
+        fetcher.mockResolvedValueOnce(json({ ...session, showLineBreaksUrl: "./show-line-breaks" }))
+            .mockResolvedValueOnce(json({})).mockResolvedValueOnce(json(true))
+            .mockResolvedValueOnce(new Response(null, { status: 500 }))
+            .mockResolvedValueOnce(new Response(null, { status: 204 }));
+        render(<App />);
+        const toggle = await screen.findByRole("button", { name: "Line breaks" });
+        expect(toggle.getAttribute("aria-pressed")).toBe("true");
+        expect(fetcher).toHaveBeenCalledTimes(3);
+        fireEvent.click(toggle);
+        expect((await screen.findByRole("alert")).textContent).toContain("was not saved");
+        expect(toggle.getAttribute("aria-pressed")).toBe("true");
+        fireEvent.click(toggle);
+        await waitFor(() => expect(toggle.getAttribute("aria-pressed")).toBe("false"));
+        expect(fetcher.mock.calls[4]?.[1]).toMatchObject({ method: "PUT", body: "false" });
+        expect(screen.queryByRole("alert")).toBeNull();
+    });
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 

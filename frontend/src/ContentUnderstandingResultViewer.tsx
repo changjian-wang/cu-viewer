@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useReducer, us
 import type { CSSProperties } from "react";
 import type { ContentUnderstandingResultViewerProps } from "./index";
 import { LazyMarkdownPane } from "./components/LazyMarkdownPane";
+import type { MarkdownLineBreaks } from "./components/MarkdownPane";
 import { ResultsPane } from "./components/ResultsPane";
 import { SourcePane } from "./components/SourcePane";
 import { ResizeHandle } from "./components/ResizeHandle";
@@ -11,6 +12,9 @@ import { CuResultParseError, parseCuResult } from "./model/parseCuResult";
 import { parseLabels } from "./model/parseLabels";
 import { compareFields } from "./model/fieldComparison";
 import type { JsonSourceTarget } from "./model/jsonSources";
+import { indexMarkdownWords } from "./model/markdownSources";
+import type { MarkdownSourceNavigation, MarkdownSourceTarget } from "./model/markdownSources";
+import type { TextRange } from "./model/textSearch";
 import { inspectJson, validateLargeJson } from "./model/resultLimits";
 import type { JsonValidation } from "./model/resultLimits";
 import type { LoadedSource } from "./source/source";
@@ -44,6 +48,7 @@ export function ResultViewer(props: Omit<ContentUnderstandingResultViewerProps, 
     source: ContentUnderstandingResultViewerProps["source"] | null;
     contentSources?: ReadonlyMap<string, string>;
     reconcileSavedOrder?: boolean;
+    markdownLineBreaks?: MarkdownLineBreaks;
 }) {
     const [sourceState, setSourceState] = useState<{
         input: ContentUnderstandingResultViewerProps["source"]; source: LoadedSource | null; error: string | null;
@@ -123,6 +128,25 @@ export function ResultViewer(props: Omit<ContentUnderstandingResultViewerProps, 
     const jsonContext = useMemo(() => ({}), [props.source, props.result, props.labels]);
     const [jsonSourceState, setJsonSource] = useState<JsonSourceInteraction | null>(null);
     const jsonSource = view === "result" && jsonSourceState?.context === jsonContext ? jsonSourceState : null;
+    const findMarkdownWords = useMemo(() => view === "markdown" && analysisContent && source ?
+        indexMarkdownWords(analysisContent, parsed.model?.stringEncoding, page => hasSourcePage(source.pages, page)) : undefined,
+    [view, analysisContent, source, parsed.model?.stringEncoding]);
+    const [markdownPreviewState, setMarkdownPreview] = useState<MarkdownSourceTarget | null>(null);
+    const [markdownPinnedState, setMarkdownPinned] = useState<{ target: MarkdownSourceTarget; request: number | null } | null>(null);
+    const [markdownSearchState, setMarkdownSearch] = useState<{ target: MarkdownSourceTarget; request: number | null } | null>(null);
+    const markdownPreview = view === "markdown" && markdownPreviewState?.content === analysisContent ? markdownPreviewState : null;
+    const markdownPinned = view === "markdown" && markdownPinnedState?.target.content === analysisContent ? markdownPinnedState : null;
+    const markdownSearch = view === "markdown" && markdownSearchState?.target.content === analysisContent ? markdownSearchState : null;
+    const [markdownVisibility, setMarkdownVisibility] = useState<{
+        target: MarkdownSourceTarget; page: number; offscreen: boolean;
+    } | null>(null);
+    const reportMarkdownVisibility = useCallback((target: MarkdownSourceTarget, page: number, offscreen: boolean | null) => {
+        setMarkdownVisibility(current => offscreen === null ? null :
+            current?.target === target && current.page === page && current.offscreen === offscreen ? current : { target, page, offscreen });
+    }, []);
+    const clearMarkdown = (): void => {
+        setMarkdownPreview(null); setMarkdownPinned(null); setMarkdownVisibility(null);
+    };
     const jsonPreview = jsonSource?.preview;
     const jsonPreviewPage = jsonPreview?.page?.ready ? jsonPreview.page.number : undefined;
     useEffect(() => {
@@ -184,6 +208,8 @@ export function ResultViewer(props: Omit<ContentUnderstandingResultViewerProps, 
         setRenderReady(false);
         setReveal(null);
         setJsonSource(null);
+        clearMarkdown();
+        setMarkdownSearch(null);
         dispatch({ type: "clear" });
         dispatch({ type: "page", pageNumber: 1 });
         const input = sourceInput;
@@ -210,6 +236,8 @@ export function ResultViewer(props: Omit<ContentUnderstandingResultViewerProps, 
         dispatch({ type: "clear" });
         setReveal(null);
         setJsonSource(null);
+        clearMarkdown();
+        setMarkdownSearch(null);
     }, [props.result, props.labels]);
     const onRenderReady = useCallback((ready: boolean) => setRenderReady(ready), []);
     const isPageAvailable = (pageNumber: number | undefined): boolean => hasSourcePage(source?.pages, pageNumber);
@@ -242,6 +270,8 @@ export function ResultViewer(props: Omit<ContentUnderstandingResultViewerProps, 
         setContentChoice({ result: props.result, index });
         setReveal(null);
         setJsonSource(null);
+        clearMarkdown();
+        setMarkdownSearch(null);
         dispatch({ type: "clear" });
         workflow.clear();
         const firstPage = sourceFor(next) === sourceInput && next.pages.find(page => isPageAvailable(page.pageNumber));
@@ -278,7 +308,7 @@ export function ResultViewer(props: Omit<ContentUnderstandingResultViewerProps, 
         selectField(field, index, "source-table", revealSource);
     };
     const clearSelection = (): void => {
-        workflow.clear(); setReveal(null); setJsonSource(null); setTableLocation(null); dispatch({ type: "clear" });
+        workflow.clear(); setReveal(null); setJsonSource(null); clearMarkdown(); setTableLocation(null); dispatch({ type: "clear" });
     };
     const locateJsonSource = (target: JsonSourceTarget, pageNumber?: number): void => {
         let destination = pageNumber;
@@ -292,6 +322,36 @@ export function ResultViewer(props: Omit<ContentUnderstandingResultViewerProps, 
         setReveal(null);
         if (destination !== undefined) dispatch({ type: "page", pageNumber: destination });
     };
+    const pinMarkdown = (target: MarkdownSourceTarget, request: number | null = null): void => {
+        setMarkdownPreview(null);
+        setMarkdownSearch(current => current && current.request !== null ? { ...current, request: null } : current);
+        setMarkdownPinned({ target, request });
+        setReveal(null);
+    };
+    const locateMarkdown = (target: MarkdownSourceTarget, pageNumber?: number): void => {
+        const pages = availableRegionPages(target.regions, isPageAvailable);
+        const destination = pageNumber ?? (pages.includes(state.pageNumber) ? state.pageNumber : pages[0]);
+        if (destination === undefined || !pages.includes(destination)) return;
+        pinMarkdown(target, ++revealSequence.current);
+        if (destination !== state.pageNumber) dispatch({ type: "page", pageNumber: destination });
+    };
+    const followMarkdownSearch = (ranges: readonly TextRange[] | null): void => {
+        setMarkdownPinned(current => current && current.request !== null ? { ...current, request: null } : current);
+        const target = ranges?.length ? findMarkdownWords?.(ranges) : null;
+        const pages = target ? availableRegionPages(target.regions, isPageAvailable) : [];
+        const destination = pages.includes(state.pageNumber) ? state.pageNumber : pages[0];
+        if (!target || destination === undefined) { setMarkdownSearch(null); return; }
+        setMarkdownSearch({ target, request: ++revealSequence.current });
+        if (destination !== state.pageNumber) dispatch({ type: "page", pageNumber: destination });
+    };
+    const markdownSearchRevealed = markdownSearch?.request != null &&
+        (markdownPinned?.request == null || markdownSearch.request > markdownPinned.request);
+    const markdownNavigation: MarkdownSourceNavigation | undefined = findMarkdownWords ? {
+        pageNumber: state.pageNumber, preview: markdownPreview, pinned: markdownPinned?.target ?? null, find: findMarkdownWords,
+        offscreen: markdownVisibility?.target === markdownPreview && markdownVisibility.page === state.pageNumber ?
+            markdownVisibility.offscreen : null,
+        onPreview: setMarkdownPreview, onPin: pinMarkdown, onLocate: locateMarkdown, onClear: clearMarkdown,
+    } : undefined;
     const previewField = (field: CuField, regionIndex?: number, origin: "pointer" | "focus" = "pointer"): void => {
         previewOrigin.current = origin;
         if (!workflow.menuOpen.current) dispatch({ type: "hover", field, pageAvailable: false,
@@ -355,7 +415,8 @@ export function ResultViewer(props: Omit<ContentUnderstandingResultViewerProps, 
             <p className="cu-source-unavailable" role="status">
                 Source preview unavailable.{analysisContent?.markdown?.trim() ? " Showing Markdown." : ""}
             </p>
-            <LazyMarkdownPane key={analysisContent?.id} markdown={analysisContent?.markdown} content={analysisContent} />
+            <LazyMarkdownPane key={analysisContent?.id} markdown={analysisContent?.markdown} content={analysisContent}
+                lineBreaks={props.markdownLineBreaks} />
         </section> : <SourcePane
             key={source?.name ?? "loading"}
             source={source} loading={!matchingSource} error={matchingSource?.error ?? null}
@@ -363,19 +424,23 @@ export function ResultViewer(props: Omit<ContentUnderstandingResultViewerProps, 
             pageNumber={state.pageNumber} active={active} preview={Boolean(hovered)}
             pointerPreview={previewOrigin.current === "pointer"}
             pinned={pinned} pinnedRegions={fieldRegions(pinned)}
-            hasSelection={Boolean(selected || jsonSource?.selection)}
+            hasSelection={Boolean(selected || jsonSource?.selection || markdownPinned)}
             view={view} outlines={outlines} previewId={previewId}
             jsonSource={jsonSource?.preview ? jsonSource.preview.target : jsonSource?.selection?.target}
             jsonSourceToReveal={jsonSource?.selection?.target}
             jsonPreviewPage={jsonPreviewPage}
             onSpanContinue={locateJsonSource}
+            markdownPreview={markdownPreview} markdownPinned={markdownPinned?.target}
+            markdownSearch={markdownSearch?.target} revealMarkdownSearch={markdownSearchRevealed}
+            onMarkdownVisibility={reportMarkdownVisibility} onMarkdownContinue={locateMarkdown}
             fieldReview={fieldReview}
             unlabeledPdfFields={unlabeledPdfFields}
             comparison={view === "fields" ? comparison : undefined} referenceMode={view === "fields" && referenceMode}
             onDismissPreview={dismissPreview}
             regions={activeRegions} regionIndex={activeRegionIndex}
             summaryFieldIds={tableLocation?.focused ? tableFieldIds(tableLocation.match) : undefined}
-            revealRequest={jsonSource?.selection?.request ??
+            revealRequest={view === "markdown" ? markdownSearchRevealed ? markdownSearch.request : markdownPinned?.request ?? null :
+                jsonSource?.selection?.request ??
                 (reveal?.origin === "source-table" && !reveal.revealSource ? null : revealRequest)}
             onHover={(field, index, keyboard) => previewField(field, index, keyboard ? "focus" : "pointer")}
             onLeave={leavePreview} onSelect={(field, index) => selectField(field, index, "source")} onClear={clearSelection}
@@ -385,6 +450,8 @@ export function ResultViewer(props: Omit<ContentUnderstandingResultViewerProps, 
                 setReveal(null);
                 setJsonSource(current => current?.selection && current.selection.target.mode !== "source" ?
                     { ...current, preview: null } : null);
+                setMarkdownPinned(current => current?.request === null || !current ? current : { ...current, request: null });
+                setMarkdownSearch(current => !current || current.request === null ? current : { ...current, request: null });
                 dispatch({ type: "page", pageNumber });
             }} onRenderReady={onRenderReady}
         />}
@@ -394,6 +461,9 @@ export function ResultViewer(props: Omit<ContentUnderstandingResultViewerProps, 
             onChange={next => preferences.changeSettings({ ...preferences.settings, paneRatio: next / (width - 8) })} />
         <ResultsPane
             result={props.result}
+            markdownLineBreaks={props.markdownLineBreaks}
+            markdownSourceNavigation={markdownNavigation}
+            onMarkdownSearchSource={followMarkdownSearch}
             tabs={tabs}
             jsonContext={jsonContext}
             jsonSourceNavigation={view === "result" ? {
@@ -408,7 +478,7 @@ export function ResultViewer(props: Omit<ContentUnderstandingResultViewerProps, 
             fieldContent={fieldContent} comparison={comparison} referenceMode={referenceMode} fieldReview={fieldReview}
             warning={boundLabels && parsed.error ? `Comparison unavailable: ${parsed.error}. Showing reference labels without comparison.` :
                 hasLabels && contentIndex > 0 ? "Labels are associated with the first result content. This content is not compared." : null}
-            view={view} onViewChange={next => { setView(next); setJsonSource(null); dismissPreview(); }}
+            view={view} onViewChange={next => { setView(next); setJsonSource(null); clearMarkdown(); setMarkdownSearch(null); dismissPreview(); }}
             workflow={workflow} preferences={preferences} selectionRequest={revealRequest}
             sourceSelection={reveal?.origin === "source"} sourceTableSelection={reveal?.origin === "source-table"}
             tableLocation={tableLocation} tableScope={tableLocation?.focused ? tableLocation : null}

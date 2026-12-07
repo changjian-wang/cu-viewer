@@ -121,6 +121,7 @@ export interface CuParseIssue {
 export interface CuResultModel {
     apiVersion: CuApiVersion;
     analyzerId?: string;
+    stringEncoding?: unknown;
     original: unknown;
     contents: CuContent[];
     issues: CuParseIssue[];

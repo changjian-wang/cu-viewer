@@ -10,6 +10,7 @@ interface ViewerSession {
     labels: unknown;
     fieldOrder: ViewerFieldOrder | undefined;
     fieldOrderUrl: string | undefined;
+    lineBreaks: { enabled: boolean; url?: string } | undefined;
     warnings: readonly string[];
 }
 
@@ -46,6 +47,8 @@ export function App() {
     const [error, setError] = useState<string>();
     const [orderError, setOrderError] = useState<string>();
     const [orderStatus, setOrderStatus] = useState("");
+    const [lineBreaksError, setLineBreaksError] = useState<string>();
+    const savingLineBreaks = useRef(false);
     const lifetime = useRef<AbortController | null>(null);
     const confirmedOrder = useRef<ViewerFieldOrder>({});
     const queuedSave = useRef(Promise.resolve());
@@ -106,9 +109,29 @@ export function App() {
                     setOrderError(`Field reordering is disabled: ${failure instanceof Error ? failure.message : String(failure)} Reload to retry.`);
                 }
             }
+            let lineBreaks: ViewerSession["lineBreaks"];
+            if ("showLineBreaksUrl" in data) {
+                lineBreaks = { enabled: false };
+                try {
+                    if (typeof data.showLineBreaksUrl !== "string" || !data.showLineBreaksUrl) {
+                        throw new Error("The CLI returned an invalid Markdown preference URL.");
+                    }
+                    const url = sessionURL(data.showLineBreaksUrl);
+                    const response = await fetch(url, {
+                        signal: controller.signal, credentials: "same-origin", cache: "no-store",
+                    });
+                    if (!response.ok) throw new Error(`azd settings could not be read (${response.status}).`);
+                    const enabled: unknown = await response.json();
+                    if (typeof enabled !== "boolean") throw new Error("The CLI returned an invalid Markdown preference.");
+                    lineBreaks = { enabled, url: url.href };
+                } catch (failure) {
+                    if (controller.signal.aborted) return;
+                    setLineBreaksError(`Show line breaks is unavailable: ${failure instanceof Error ? failure.message : String(failure)} Reload to retry.`);
+                }
+            }
             if (controller.signal.aborted) return;
             confirmedOrder.current = fieldOrder ?? {};
-            setSession({ source, contentSources, result, labels, fieldOrder, fieldOrderUrl, warnings });
+            setSession({ source, contentSources, result, labels, fieldOrder, fieldOrderUrl, lineBreaks, warnings });
         })().catch((failure: unknown) => {
             if (!controller.signal.aborted) setError(failure instanceof Error ? failure.message : String(failure));
         });
@@ -147,13 +170,36 @@ export function App() {
         });
     };
 
+    const changeLineBreaks = (enabled: boolean): void => {
+        const controller = lifetime.current;
+        const url = session?.lineBreaks?.url;
+        if (!controller || !url) throw new Error("The viewer has no writable Markdown preference store.");
+        if (savingLineBreaks.current) return;
+        savingLineBreaks.current = true;
+        setLineBreaksError(undefined);
+        void (async () => {
+            const response = await fetch(url, {
+                method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(enabled),
+                signal: controller.signal, credentials: "same-origin", cache: "no-store",
+            });
+            if (!response.ok) throw new Error(`Show line breaks was not saved to azd settings (${response.status}).`);
+            if (!controller.signal.aborted) setSession(current => current ? { ...current, lineBreaks: { enabled, url } } : current);
+        })().catch((failure: unknown) => {
+            if (!controller.signal.aborted) setLineBreaksError(failure instanceof Error ? failure.message : String(failure));
+        }).finally(() => { savingLineBreaks.current = false; });
+    };
+
     return <main className="cli-host"><div className="cli-workspace">
         {error ? <p role="alert">{error}</p> : session ? <>
             {session.warnings.map((warning, index) => <p role="alert" key={index}>{warning}</p>)}
             {orderError && <p role="alert">{orderError}</p>}
+            {lineBreaksError && <p role="alert">{lineBreaksError}</p>}
             <span className="cu-visually-hidden" role="status">{orderStatus}</span>
             <ResultViewer source={session.source} result={session.result} labels={session.labels} reconcileSavedOrder
                 {...(session.contentSources ? { contentSources: session.contentSources } : {})}
+                {...(session.lineBreaks ? { markdownLineBreaks: {
+                    enabled: session.lineBreaks.enabled, ...(session.lineBreaks.url ? { onChange: changeLineBreaks } : {}),
+                } } : {})}
                 {...(session.fieldOrder === undefined ? {} : { fieldOrder: session.fieldOrder })}
                 {...(session.fieldOrderUrl ? { onFieldOrderChange: changeOrder } : {})} />
         </> : <p role="status">Loading source and saved data...</p>}

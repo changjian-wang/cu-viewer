@@ -11,6 +11,9 @@ import { isFieldView } from "../model/resultViews";
 import type { ResultTab, ResultView } from "../model/resultViews";
 import type { LoadedSource } from "../source/source";
 import { LazyMarkdownPane } from "./LazyMarkdownPane";
+import type { MarkdownLineBreaks } from "./MarkdownPane";
+import type { MarkdownSourceNavigation } from "../model/markdownSources";
+import type { TextRange } from "../model/textSearch";
 import { ResultTabs } from "./ResultTabs";
 import { FieldsPane, initialFieldsReview } from "./FieldsPane";
 import type { FieldsReviewState } from "./FieldsPane";
@@ -63,6 +66,9 @@ interface ResultsPaneProps {
     onClear: () => void;
     workflow: ValueWorkflow;
     preferences?: ReturnType<typeof useReviewPreferences>;
+    markdownLineBreaks?: MarkdownLineBreaks | undefined;
+    markdownSourceNavigation?: MarkdownSourceNavigation | undefined;
+    onMarkdownSearchSource?: ((ranges: readonly TextRange[] | null) => void) | undefined;
     selectionRequest?: number | null;
     sourceSelection?: boolean;
     sourceTableSelection?: boolean;
@@ -302,6 +308,9 @@ export function ResultsPane(props: ResultsPaneProps) {
                 preferenceError={Boolean(props.preferences?.storageError)} />}
             {view === "markdown" && <LazyMarkdownPane markdown={props.content?.markdown} content={props.content} source={props.source ?? null}
                 {...(markdownClient ? { client: markdownClient } : {})}
+                lineBreaks={props.markdownLineBreaks}
+                sourceNavigation={props.markdownSourceNavigation}
+                onSearchSource={props.onMarkdownSearchSource}
                 pageIndex={markdownPage}
                 onPageChange={page => setMarkdownChoice({ context: props.workflow.context, page })} />}
             {view === "result" && <Suspense fallback={<div className="cu-state" role="status">Loading Result view…</div>}>

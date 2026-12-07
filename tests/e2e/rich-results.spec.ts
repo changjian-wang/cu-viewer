@@ -1,5 +1,6 @@
+import { resolve } from "node:path";
 import { expect, test } from "@playwright/test";
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { MAX_JSON_CHARACTERS, MAX_JSON_VALUES } from "../../frontend/src/components/JsonPane";
 import { MARKDOWN_STATIC_CHARACTERS } from "../../frontend/src/components/MarkdownPane";
 import { contrast, expandField, ready, rotateSource, selectContent } from "./viewerAssertions";
@@ -461,6 +462,608 @@ test("Result long strings preserve colored JSON escapes across fragments and res
     await expect(page.getByTestId("source-overlay")).toBeVisible();
 });
 
+test("Markdown soft breaks preserve phrase search and both clipboard formats", async ({ page, context }) => {
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await uploadResult(page, syntheticResult("**Hello\nWorld**<br>Hard end\n\nLiteral \\n text"), "soft-breaks.json");
+    const pane = page.getByRole("region", { name: "Extraction results" });
+    await pane.getByRole("tab", { name: "Markdown", exact: true }).click();
+    const paragraph = pane.locator(".cu-markdown p").first();
+    const marker = paragraph.locator(".cu-markdown-soft-break-mark");
+    await expect(marker).toHaveAttribute("aria-hidden", "true");
+    await expect(paragraph.locator("br")).toHaveCount(1);
+    const settings = pane.getByRole("button", { name: "Markdown settings", exact: true });
+
+    for (const enabled of [false, true]) {
+        await settings.click();
+        const toggle = pane.getByRole("switch", { name: "Show line breaks", exact: true });
+        if (enabled) await toggle.check();
+        else await expect(toggle).not.toBeChecked();
+        await toggle.press("Escape");
+        await paragraph.click({ position: { x: 2, y: 2 } });
+        const measurements = await paragraph.evaluate(element => {
+            const softly = element.querySelector(".cu-markdown-soft-break");
+            const hard = element.querySelector("br");
+            const before = softly?.previousSibling, after = softly?.nextSibling, ending = hard?.nextSibling;
+            const glyph = softly?.querySelector(".cu-markdown-soft-break-mark");
+            if (!before || !after || !ending || !glyph) throw new Error("Markdown text nodes are missing.");
+            const line = (node: Node): number => {
+                const range = document.createRange();
+                range.selectNodeContents(node);
+                return range.getBoundingClientRect().top;
+            };
+            const selection = window.getSelection();
+            const find: unknown = Reflect.get(window, "find");
+            if (!selection || typeof find !== "function") throw new Error("Browser selection and find are required.");
+            selection.removeAllRanges();
+            const found = find.call(window, "Hello World") === true;
+            const match = found ? selection.getRangeAt(0).toString() : null;
+            selection.selectAllChildren(element);
+            return { first: line(before), second: line(after), third: line(ending), match,
+                glyph: getComputedStyle(glyph, "::before").content, userSelect: getComputedStyle(glyph).userSelect };
+        });
+        const { first, second, third } = measurements;
+        if (enabled) expect(second).toBeGreaterThan(first);
+        else expect(second).toBe(first);
+        expect(third).toBeGreaterThan(second);
+        expect(measurements.glyph).toBe(enabled ? '"\u21b5"' : "none");
+        expect(measurements.userSelect).toBe("none");
+        expect(measurements.match).toBe("Hello\nWorld");
+        await page.keyboard.press("Control+c");
+        await expect.poll(() => page.evaluate(async () => {
+            const [item] = await navigator.clipboard.read();
+            if (!item?.types.includes("text/html")) return null;
+            const html = await (await item.getType("text/html")).text();
+            const pasted = new DOMParser().parseFromString(html, "text/html");
+            return {
+                text: await navigator.clipboard.readText(),
+                strong: pasted.querySelector("strong")?.innerHTML,
+                breaks: pasted.querySelectorAll("br").length,
+                marker: html.includes("\u21b5") || html.includes("cu-markdown-soft-break"),
+            };
+        })).toEqual({ text: "Hello\nWorld\nHard end", strong: "Hello<br>World", breaks: 2, marker: false });
+        await paragraph.locator("strong").evaluate(element => window.getSelection()?.selectAllChildren(element));
+        await page.keyboard.press("Control+c");
+        await expect.poll(() => page.evaluate(async () => {
+            const [item] = await navigator.clipboard.read();
+            if (!item?.types.includes("text/html")) return null;
+            const html = await (await item.getType("text/html")).text();
+            const pasted = new DOMParser().parseFromString(html, "text/html");
+            return { text: await navigator.clipboard.readText(), strong: pasted.querySelector("strong")?.innerHTML };
+        })).toEqual({ text: "Hello\nWorld", strong: "Hello<br>World" });
+        await page.evaluate(() => window.getSelection()?.removeAllRanges());
+    }
+});
+
+async function hoverMarkdown(locator: Locator, text: string, fromEnd = false): Promise<void> {
+    await locator.scrollIntoViewIfNeeded();
+    const point = await locator.evaluate((element, { text, fromEnd }) => {
+        const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+            const offset = node.textContent?.indexOf(text) ?? -1;
+            if (offset < 0) continue;
+            const range = document.createRange();
+            const start = offset + (fromEnd ? text.length - 1 : 0);
+            range.setStart(node, start);
+            range.setEnd(node, start + 1);
+            const rect = range.getBoundingClientRect();
+            return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+        }
+        throw new Error(`The text ${text} is not rendered.`);
+    }, { text, fromEnd });
+    await locator.page().mouse.move(point.x, point.y);
+}
+
+test("Markdown hover matches paragraphs or logical lines by original offset without moving the source", async ({ page }) => {
+    const repeated = "A long logical line intentionally wraps in a narrow Markdown pane to make visual wrapping different from a source line.";
+    const markdown = `**same** ${repeated}\nsame <br>hard [visible](https://example.invalid/hidden)\n\nMissing`;
+    const second = markdown.lastIndexOf("same");
+    await uploadResult(page, syntheticResult(undefined, { contents: [{ kind: "document", unit: "inch", markdown,
+        pages: [{ pageNumber: 1, width: 8.5, height: 11, words: [
+            { content: "same", span: { offset: 2, length: 4 }, source: "D(1,1,1,0.5,0.15)" },
+            { content: "same", span: { offset: second, length: 4 }, source: "D(1,2,1.2,0.5,0.15)" },
+            { content: "hard", span: { offset: markdown.indexOf("hard"), length: 4 }, source: "D(1,3,1.4,0.5,0.15)" },
+            { content: "hidden", span: { offset: markdown.indexOf("hidden"), length: 6 }, source: "D(1,4,1.4,0.5,0.15)" },
+            { content: "Missing", span: { offset: markdown.indexOf("Missing"), length: 7 } },
+        ] }],
+    }] }), "hover-markdown.json");
+    const pane = page.getByRole("region", { name: "Extraction results" });
+    await pane.getByRole("tab", { name: "Markdown", exact: true }).click();
+    const paragraph = pane.locator(".cu-markdown p").first();
+    const overlay = page.getByTestId("markdown-source-overlay");
+    const words = overlay.locator("polygon");
+    const renderText = () => page.evaluate(() =>
+        [...(CSS.highlights.get("cu-markdown-hover") ?? [])].map(range => range instanceof Range ? range.toString() : "").join(""));
+    const camera = async () => ({
+        page: await page.getByRole("textbox", { name: "Page number" }).inputValue(),
+        zoom: await page.getByRole("combobox", { name: "Zoom" }).inputValue(),
+        paper: await page.getByTestId("rendered-page").boundingBox(),
+        scroll: await page.getByRole("group", { name: "Source viewport", exact: true })
+            .evaluate(element => [element.scrollLeft, element.scrollTop]),
+    });
+    const initial = await camera();
+    await hoverMarkdown(paragraph, "same");
+    await expect(words).toHaveCount(3);
+    await expect.poll(renderText).toContain("hard");
+    expect(await camera()).toEqual(initial);
+
+    await pane.getByRole("button", { name: "Markdown settings" }).click();
+    const toggle = pane.getByRole("switch", { name: "Show line breaks" });
+    await toggle.check();
+    await toggle.press("Escape");
+    await hoverMarkdown(paragraph, "source line.", true);
+    await expect(words).toHaveCount(1);
+    const firstRegion = await words.first().getAttribute("points");
+    await expect.poll(renderText).toBe(`same ${repeated}`);
+    await hoverMarkdown(paragraph, "hard");
+    await expect.poll(renderText).toBe("hard visible");
+    await expect(words).toHaveCount(1);
+    await hoverMarkdown(paragraph.locator("[data-cu-markdown-text]").filter({ hasText: /^same $/ }), "same");
+    await expect.poll(renderText).toMatch(/^same\s*$/);
+    expect(await words.first().getAttribute("points")).not.toBe(firstRegion);
+    expect(await camera()).toEqual(initial);
+    await hoverMarkdown(pane.locator(".cu-markdown p").last(), "Missing");
+    await expect(overlay).toHaveCount(0);
+    await expect(pane.locator(".cu-markdown-locator")).toHaveCount(0);
+    await pane.getByRole("tab", { name: "Markdown", exact: true }).hover();
+    await expect.poll(renderText).toBe("");
+});
+
+test("Markdown locator stays inside the hovered table cell without covering text, and clears from the toolbar", async ({ page }) => {
+    await page.getByLabel("Choose source file").setInputFiles(resolve("tests", "fixtures", "business-documents", "operations-review.pdf"));
+    await ready(page);
+    const markdown = "Visible on page one\n\n<table><tr><th>Week ending</th><th>Summary</th></tr>" +
+        "<tr><td>06 Nov</td><td>Revised pick lists</td></tr><tr><td>13 Nov</td><td>Dimensional checks</td></tr></table>" +
+        "\n\n" + "Extra text so the table can be scrolled.\n\n".repeat(50);
+    const word = (content: string, source: string) => ({ content, source,
+        span: { offset: markdown.indexOf(content), length: content.length } });
+    await uploadResult(page, syntheticResult(undefined, { contents: [{ kind: "document", unit: "inch", markdown,
+        pages: [{ pageNumber: 1, width: 8.5, height: 11, words: [
+            word("Visible on page one", "D(1,1,1,2,0.15)"),
+        ] }, { pageNumber: 2, width: 8.5, height: 11, words: [
+            word("Week ending", "D(2,1,1,1,0.15)"),
+            word("06 Nov", "D(2,1,2,0.6,0.15)"),
+            word("Revised pick lists", "D(2,3,2,1.2,0.15)"),
+            word("13 Nov", "D(2,1,3,0.6,0.15)"),
+            word("Dimensional checks", "D(2,3,3,1.4,0.15)"),
+        ] }],
+    }] }), "table-locator.json");
+    const pane = page.getByRole("region", { name: "Extraction results" });
+    await pane.getByRole("tab", { name: "Markdown", exact: true }).click();
+    const button = pane.getByRole("button", { name: "Locate in source and pin highlight", exact: true });
+    const row = pane.getByRole("row", { name: "06 Nov Revised pick lists" });
+    const left = row.getByRole("cell", { name: "06 Nov" });
+    const right = row.getByRole("cell", { name: "Revised pick lists" });
+    const toolbar = pane.getByRole("group", { name: "Markdown toolbar", exact: true });
+    const sourcePage = page.getByRole("textbox", { name: "Page number", exact: true });
+    const source = page.getByRole("group", { name: "Source viewport", exact: true });
+    const zoom = page.getByRole("combobox", { name: "Zoom", exact: true });
+    const camera = async () => ({
+        page: await sourcePage.inputValue(), zoom: await zoom.inputValue(),
+        scroll: await source.evaluate(element => [element.scrollTop, element.scrollLeft]),
+        paper: await page.getByTestId("rendered-page").boundingBox(),
+    });
+    const hoverText = () => page.evaluate(() =>
+        [...(CSS.highlights.get("cu-markdown-hover") ?? [])].map(range => range instanceof Range ? range.toString() : "").join(""));
+    const bounds = async (locator: Locator) => {
+        const box = await locator.boundingBox();
+        if (!box) throw new Error("The Markdown row or locator is not laid out.");
+        return box;
+    };
+    const center = (box: Awaited<ReturnType<typeof bounds>>) => box.y + box.height / 2;
+    const text = (cell: Locator) => cell.locator("[data-cu-markdown-text]");
+    const paragraph = pane.getByText("Visible on page one", { exact: true });
+    const paragraphAction = async (control: Locator) => {
+        const { x, y, width, height } = await bounds(control), textBox = await bounds(paragraph);
+        return { x: x - textBox.x, y: center({ x, y, width, height }) - center(textBox), width, height };
+    };
+    const assertNextToText = async (cell: Locator) => {
+        const control = await bounds(button), area = await bounds(cell), words = await bounds(text(cell));
+        expect(control.x).toBeGreaterThanOrEqual(words.x + words.width);
+        expect(control.x + control.width).toBeLessThanOrEqual(area.x + area.width);
+        expect(control.y).toBeGreaterThanOrEqual(area.y);
+        expect(control.y + control.height).toBeLessThanOrEqual(area.y + area.height);
+        expect(Math.abs(center(control) - center(words))).toBeLessThanOrEqual(1);
+        return control;
+    };
+
+    await hoverMarkdown(paragraph, "Visible");
+    await expect(page.getByTestId("markdown-source-overlay").locator('polygon[data-markdown-source="preview"]')).toHaveCount(1);
+    await expect(button).toHaveAttribute("title", "Locate in source and pin highlight · Already in view");
+    const firstAction = await paragraphAction(button);
+    const icon = await button.locator("svg").innerHTML();
+    await expect(toolbar.getByRole("button", { name: "Clear location" })).toHaveCount(0);
+
+    const rowStart = await bounds(row), initialText = await bounds(text(left));
+    const firstCell = await bounds(left);
+    await page.mouse.move(firstCell.x + 3, center(initialText));
+    await expect(button).toHaveAttribute("title", "Locate in source and pin highlight · Page 2");
+    expect(await button.locator("svg").innerHTML()).toBe(icon);
+    await expect.poll(hoverText).toBe("06 Nov");
+    const initial = await assertNextToText(left);
+    expect(await bounds(row)).toEqual(rowStart);
+    expect(await bounds(text(left))).toEqual(initialText);
+    await hoverMarkdown(right, "Revised pick lists");
+    await expect.poll(hoverText).toBe("Revised pick lists");
+    const nearby = await assertNextToText(right);
+    expect(nearby.x).toBeGreaterThan(initial.x + initial.width);
+    const label = await bounds(text(right));
+    await page.mouse.move((label.x + label.width + nearby.x) / 2, center(nearby), { steps: 6 });
+    await page.clock.runFor(250);
+    await expect(button).toBeVisible();
+    await expect.poll(hoverText).toBe("Revised pick lists");
+    await expect(sourcePage).toHaveValue("1");
+
+    await text(right).evaluate(element => {
+        const node = element.firstChild;
+        if (!node) throw new Error("The cell text node is missing.");
+        const range = element.ownerDocument.createRange();
+        range.setStart(node, 0); range.setEnd(node, 7);
+        const selection = element.ownerDocument.getSelection();
+        selection?.removeAllRanges();
+        selection?.addRange(range);
+    });
+    await expect.poll(hoverText).toBe("Revised");
+    await page.mouse.move(nearby.x + nearby.width / 2, center(nearby), { steps: 5 });
+    await button.click();
+    await ready(page);
+    await expect(sourcePage).toHaveValue("2");
+    await expect(page.getByTestId("markdown-source-overlay").locator('polygon[data-markdown-source="pinned"]')).toHaveCount(1);
+    await expect.poll(() => page.evaluate(() =>
+        [...(CSS.highlights.get("cu-markdown-pinned") ?? [])].map(range => range instanceof Range ? range.toString() : "").join("")))
+        .toBe("Revised");
+    await expect.poll(() => page.evaluate(() => window.getSelection()?.toString())).toBe("Revised");
+
+    const clear = toolbar.getByRole("button", { name: "Clear location", exact: true });
+    await expect(clear).toBeFocused();
+    await expect(button).toHaveCount(0);
+    const clearBounds = await bounds(clear);
+    await page.evaluate(() => window.getSelection()?.removeAllRanges());
+    await hoverMarkdown(pane.getByRole("cell", { name: "Dimensional checks" }), "Dimensional checks");
+    await expect.poll(hoverText).toBe("Dimensional checks");
+    await pane.getByRole("region", { name: "Markdown content" }).evaluate(element => { element.scrollTop = 28; });
+    expect(await bounds(clear)).toEqual(clearBounds);
+    await clear.click();
+    await expect(sourcePage).toHaveValue("2");
+    await expect(clear).toHaveCount(0);
+    await expect(button).toHaveCount(0);
+
+    await pane.getByRole("region", { name: "Markdown content" }).evaluate(element => { element.scrollTop = 0; });
+    await hoverMarkdown(paragraph, "Visible");
+    await expect(button).toHaveAttribute("title", "Locate in source and pin highlight · Page 1");
+    expect(await paragraphAction(button)).toEqual(firstAction);
+    expect(await button.locator("svg").innerHTML()).toBe(icon);
+    await page.getByRole("button", { name: "Previous page", exact: true }).click();
+    await ready(page);
+    await hoverMarkdown(paragraph, "Visible");
+    await expect(button).toHaveAttribute("title", "Locate in source and pin highlight · Already in view");
+    const initialCamera = await camera();
+    await button.click();
+    await expect(clear).toBeFocused();
+    expect(await camera()).toEqual(initialCamera);
+
+    await page.getByRole("button", { name: "Next page", exact: true }).click();
+    await ready(page);
+    await hoverMarkdown(right, "Revised pick lists");
+    await expect(button).toHaveAttribute("title", "Locate in source and pin highlight · Already in view");
+    const secondCamera = await camera();
+    await button.click();
+    await expect.poll(() => page.evaluate(() =>
+        [...(CSS.highlights.get("cu-markdown-pinned") ?? [])].map(range => range instanceof Range ? range.toString() : "").join("")))
+        .toBe("Revised pick lists");
+    await expect(page.getByTestId("markdown-source-overlay").locator('polygon[data-markdown-source="pinned"]')).toHaveCount(1);
+    expect(await camera()).toEqual(secondCamera);
+});
+
+test("Markdown selection locates offscreen words, pins exact text, and continues on other pages", async ({ page, context }) => {
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await page.getByLabel("Choose source file").setInputFiles(resolve("tests", "fixtures", "business-documents", "operations-review.pdf"));
+    await ready(page);
+    const markdown = "**First** word\n[Second](https://example.invalid) line\n\nOther";
+    const word = (content: string, source: string) => ({ content, source,
+        span: { offset: markdown.indexOf(content), length: content.length } });
+    await uploadResult(page, syntheticResult(undefined, { contents: [{ kind: "document", unit: "inch", markdown,
+        pages: [{ pageNumber: 1, width: 8.5, height: 11, words: [
+            word("First", "D(1,1,9,0.6,0.15)"), word("word", "D(1,1.7,9,0.5,0.15)"), word("Other", "D(1,1,1,0.5,0.15)"),
+        ] }, { pageNumber: 2, width: 8.5, height: 11, words: [
+            word("Second", "D(2,1,8,0.7,0.15)"), word("line", "D(2,1.9,8,0.5,0.15)"),
+        ] }],
+    }] }), "select-markdown.json");
+    const pane = page.getByRole("region", { name: "Extraction results" });
+    await pane.getByRole("tab", { name: "Markdown", exact: true }).click();
+    const zoom = page.getByRole("combobox", { name: "Zoom" });
+    await zoom.selectOption("200");
+    await ready(page);
+    const paper = page.getByTestId("rendered-page");
+    const source = page.getByRole("group", { name: "Source viewport", exact: true });
+    const position = () => source.evaluate(element => [element.scrollTop, element.scrollLeft]);
+    const start = { paper: await paper.boundingBox(), scroll: await position() };
+    const article = pane.locator("article.cu-markdown");
+    const firstParagraph = article.locator("p").first();
+    const locator = pane.getByRole("button", { name: "Locate in source and pin highlight", exact: true });
+    const words = (state: "preview" | "pinned") => page.getByTestId("markdown-source-overlay").locator(`polygon[data-markdown-source="${state}"]`);
+    await hoverMarkdown(firstParagraph, "First");
+    await expect(locator).toHaveAttribute("title", "Locate in source and pin highlight · Page 1");
+    const firstLine = await firstParagraph.getByText("First", { exact: true }).boundingBox(), action = await locator.boundingBox();
+    if (!firstLine || !action) throw new Error("The Markdown line and locator are not laid out.");
+    expect(firstLine.x - (action.x + action.width)).toBeGreaterThanOrEqual(0);
+    expect(firstLine.x - (action.x + action.width)).toBeLessThanOrEqual(6);
+    await locator.hover();
+    await expect(words("preview")).toHaveCount(2);
+    await expect(locator).toBeVisible();
+    await firstParagraph.evaluate(element => {
+        const start = element.querySelector("strong [data-cu-markdown-text]")?.firstChild;
+        const end = element.querySelector("a [data-cu-markdown-text]")?.firstChild;
+        if (!start || !end) throw new Error("The selection endpoints are not rendered.");
+        const range = document.createRange();
+        range.setStart(start, 2);
+        range.setEnd(end, 2);
+        window.getSelection()?.removeAllRanges();
+        window.getSelection()?.addRange(range);
+    });
+    await hoverMarkdown(article.locator("p").last(), "Other");
+    await expect.poll(() => page.evaluate(() => window.getSelection()?.toString())).toBe("rst word Se");
+    await expect(words("preview")).toHaveCount(2);
+    await page.keyboard.press("Control+c");
+    await expect.poll(() => page.evaluate(async () => {
+        const [item] = await navigator.clipboard.read();
+        if (!item?.types.includes("text/html")) return null;
+        const html = await (await item.getType("text/html")).text();
+        return { text: await navigator.clipboard.readText(), strong: /<strong>rst<\/strong>/.test(html),
+            internalMarkup: html.includes("data-cu-markdown-text") || html.includes("\u21b5") };
+    })).toEqual({ text: "rst word\nSe", strong: true, internalMarkup: false });
+    expect(await paper.boundingBox()).toEqual(start.paper);
+    expect(await position()).toEqual(start.scroll);
+    const pageNumber = page.getByRole("textbox", { name: "Page number" });
+    await expect(pageNumber).toHaveValue("1");
+    const markdownViewport = pane.getByRole("region", { name: "Markdown content", exact: true });
+    await markdownViewport.focus();
+    await page.keyboard.press("Tab");
+    await expect(pane.getByRole("link", { name: "Second" })).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(locator).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(pane.getByRole("group", { name: "Markdown toolbar", exact: true })
+        .getByRole("button", { name: "Clear location" })).toBeFocused();
+    await expect(words("pinned")).toHaveCount(2);
+    await expect.poll(() => position()).not.toEqual(start.scroll);
+    await expect(pageNumber).toHaveValue("1");
+    await expect(zoom).toHaveValue("200");
+    await expect.poll(() => page.evaluate(() =>
+        [...(CSS.highlights.get("cu-markdown-pinned") ?? [])].map(range => range instanceof Range ? range.toString() : "").join("")))
+        .toBe("rst word\nSe");
+    const nextPage = page.getByRole("button", { name: "Continues on page 2", exact: true });
+    await nextPage.click();
+    await ready(page);
+    await expect(pageNumber).toHaveValue("2");
+    await expect(words("pinned")).toHaveCount(1);
+    await expect(zoom).toHaveValue("200");
+
+    await page.getByRole("button", { name: "Previous page", exact: true }).click();
+    await ready(page);
+    await expect(words("pinned")).toHaveCount(2);
+    await page.getByRole("button", { name: "Next page", exact: true }).click();
+    await ready(page);
+    await expect(words("pinned")).toHaveCount(1);
+    const beforeClear = await position();
+    await pane.getByRole("button", { name: "Clear location", exact: true }).click();
+    await expect(page.getByTestId("markdown-source-overlay")).toHaveCount(0);
+    await expect(pageNumber).toHaveValue("2");
+    expect(await position()).toEqual(beforeClear);
+    await expect.poll(() => page.evaluate(() => CSS.highlights.has("cu-markdown-pinned"))).toBe(false);
+
+    await page.evaluate(() => window.getSelection()?.removeAllRanges());
+    await hoverMarkdown(article.locator("p").last(), "Other");
+    await expect(page.getByTestId("markdown-source-overlay")).toHaveCount(0);
+    await expect(pageNumber).toHaveValue("2");
+    await locator.click();
+    await ready(page);
+    await expect(pageNumber).toHaveValue("1");
+    await expect(words("pinned")).toHaveCount(1);
+});
+
+test("Markdown search navigates rendered occurrences, follows the source only on match change, and preserves focus", async ({ page, context }) => {
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await page.getByLabel("Choose source file").setInputFiles(resolve("tests", "fixtures", "business-documents", "operations-review.pdf"));
+    await ready(page);
+    const markdown = "**Alpha**\r\n[Beta](https://example.invalid/hidden)\r\n\r\nALPHA   beta\r\n\r\nAlpha Beta\r\n\r\n" +
+        Array.from({ length: 85 }, (_, index) => `Filler paragraph ${index}.\n\n`).join("") + "Alpha Beta";
+    const word = (text: string, offset: number, source: string) => ({ content: text, source, span: { offset, length: text.length } });
+    const second = markdown.indexOf("ALPHA"), fourth = markdown.lastIndexOf("Alpha");
+    await uploadResult(page, syntheticResult(undefined, { contents: [{ kind: "document", unit: "inch", markdown,
+        pages: [{ pageNumber: 1, width: 8.5, height: 11, words: [
+            word("Alpha", markdown.indexOf("Alpha"), "D(1,1,8,0.6,0.15)"),
+            word("Beta", markdown.indexOf("Beta"), "D(1,1.7,8,0.5,0.15)"),
+            word("Alpha", fourth, "D(1,1,9,0.6,0.15)"),
+        ] }, { pageNumber: 2, width: 8.5, height: 11, words: [
+            word("ALPHA", second, "D(2,1,8,0.7,0.15)"),
+            word("beta", markdown.indexOf("beta", second), "D(2,1.9,8,0.5,0.15)"),
+            word("Beta", markdown.lastIndexOf("Beta"), "D(2,2.5,9,0.5,0.15)"),
+        ] }],
+    }] }), "search-markdown.json");
+    const pane = page.getByRole("region", { name: "Extraction results" });
+    await pane.getByRole("tab", { name: "Markdown", exact: true }).click();
+    const pageNumber = page.getByRole("textbox", { name: "Page number" });
+    const zoom = page.getByRole("combobox", { name: "Zoom" });
+    await zoom.selectOption("200");
+    await ready(page);
+    const source = page.getByRole("group", { name: "Source viewport", exact: true });
+    const scroll = () => source.evaluate(element => [element.scrollTop, element.scrollLeft]);
+    const originalScroll = await scroll();
+    const search = pane.getByRole("searchbox", { name: "Search Markdown" });
+    const status = pane.getByRole("status", { name: "Markdown search results" });
+    const previous = pane.getByRole("button", { name: "Previous match", exact: true });
+    const next = pane.getByRole("button", { name: "Next match", exact: true });
+    const matchNumber = pane.getByRole("textbox", { name: "Match number", exact: true });
+    const words = page.getByTestId("markdown-source-overlay").locator('polygon[data-markdown-source="search"]');
+    const painted = (kind: "active" | "passive") => page.evaluate(name =>
+        [...(CSS.highlights.get(name) ?? [])].map(range => range instanceof Range ? range.toString() : ""),
+        kind === "active" ? "cu-markdown-search-active" : "cu-markdown-search");
+    await expect(status).toHaveText("0 / 0");
+    await expect(next).toBeDisabled();
+    await search.fill("aLpHa bEtA");
+    await expect(status).toHaveText("1 / 4");
+    await expect(search).toBeFocused();
+    await expect.poll(() => painted("active")).toEqual(["Alpha", "\r\n", "Beta"]);
+    await expect.poll(() => painted("passive")).toEqual(["ALPHA   beta", "Alpha Beta", "Alpha Beta"]);
+    await expect(words).toHaveCount(2);
+    await expect(pageNumber).toHaveValue("1");
+    await expect.poll(scroll).not.toEqual(originalScroll);
+    await expect(zoom).toHaveValue("200");
+
+    await page.getByRole("button", { name: "Next page", exact: true }).click();
+    await ready(page);
+    await expect(pageNumber).toHaveValue("2");
+    await expect(words).toHaveCount(0);
+    const manual = await scroll();
+    await pane.getByRole("button", { name: "Markdown settings" }).click();
+    const toggle = pane.getByRole("switch", { name: "Show line breaks" });
+    await toggle.check();
+    await toggle.press("Escape");
+    await expect(status).toHaveText("1 / 4");
+    await expect(pageNumber).toHaveValue("2");
+    expect(await scroll()).toEqual(manual);
+
+    await search.press("Enter");
+    await expect(status).toHaveText("2 / 4");
+    await expect(search).toBeFocused();
+    await expect(pageNumber).toHaveValue("2");
+    await expect(words).toHaveCount(2);
+    await expect.poll(() => painted("active")).toEqual(["ALPHA   beta"]);
+    await matchNumber.fill("5");
+    await matchNumber.press("Enter");
+    await expect(matchNumber).toHaveAttribute("aria-invalid", "true");
+    await expect(status).toHaveText("2 / 4");
+    await matchNumber.fill("3");
+    await matchNumber.press("Enter");
+    await expect(status).toHaveText("3 / 4");
+    await expect(words).toHaveCount(0);
+    await expect(pageNumber).toHaveValue("2");
+    await next.click();
+    await expect(status).toHaveText("4 / 4");
+    await expect(words).toHaveCount(1);
+    await expect(pageNumber).toHaveValue("2");
+    const visible = pane.locator(".cu-markdown p").last();
+    await expect(visible).toBeInViewport();
+    await search.press("Enter");
+    await expect(status).toHaveText("1 / 4");
+    await ready(page);
+    await expect(pageNumber).toHaveValue("1");
+    await expect(zoom).toHaveValue("200");
+    await expect(words).toHaveCount(2);
+
+    const article = pane.locator("article.cu-markdown");
+    await article.locator("p").first().evaluate(element => window.getSelection()?.selectAllChildren(element));
+    await page.keyboard.press("Control+c");
+    await expect.poll(() => page.evaluate(async () => {
+        const [item] = await navigator.clipboard.read();
+        if (!item?.types.includes("text/html")) return null;
+        const html = await (await item.getType("text/html")).text();
+        return { text: (await navigator.clipboard.readText()).replaceAll("\r\n", "\n"),
+            clean: !/data-cu-markdown|<mark|↵/.test(html), strong: html.includes("<strong>Alpha</strong>") };
+    })).toEqual({ text: "Alpha\nBeta", clean: true, strong: true });
+    await page.evaluate(() => window.getSelection()?.removeAllRanges());
+    await search.press("Shift+Enter");
+    await expect(status).toHaveText("4 / 4");
+    await expect(words).toHaveCount(1);
+    await expect(pageNumber).toHaveValue("1");
+    await previous.click();
+    await expect(status).toHaveText("3 / 4");
+    await search.fill("hidden");
+    await expect(status).toHaveText("0 / 0");
+    await expect(previous).toBeDisabled();
+    await expect(next).toBeDisabled();
+    await search.fill("↵");
+    await expect(status).toHaveText("0 / 0");
+    await search.press("Escape");
+    await expect(search).toHaveValue("");
+    await expect.poll(() => painted("active")).toEqual([]);
+    await expect.poll(() => painted("passive")).toEqual([]);
+    await expect(words).toHaveCount(0);
+});
+
+test("Markdown search opens only disclosures hiding the active match", async ({ page }) => {
+    const markdown = "Earlier paragraph.\n\n".repeat(65) + [
+        "<details><summary>Outer section</summary><details><summary>Inner section</summary><p>Needle inside</p></details></details>",
+        "<details><summary>Needle in heading</summary><p>Already findable by heading.</p></details>",
+        "<details><summary>Final section</summary><p>Needle at the end</p></details>",
+        "<details><summary>Unrelated section</summary><p>Independent content.</p></details>",
+    ].join("\n\n");
+    await uploadResult(page, syntheticResult(markdown), "search-folded-markdown.json");
+    const pane = page.getByRole("region", { name: "Extraction results" });
+    await pane.getByRole("tab", { name: "Markdown", exact: true }).click();
+    const search = pane.getByRole("searchbox", { name: "Search Markdown" });
+    const status = pane.getByRole("status", { name: "Markdown search results" });
+    const disclosures = pane.locator("article.cu-markdown > details");
+    await expect(disclosures).toHaveCount(4);
+    const outer = disclosures.nth(0), inner = outer.locator("details");
+    const heading = disclosures.nth(1), final = disclosures.nth(2), unrelated = disclosures.nth(3);
+    await expect(outer).toHaveJSProperty("open", false);
+    await expect(inner).toHaveJSProperty("open", false);
+
+    await search.fill("Needle");
+    await expect(status).toHaveText("1 / 3");
+    await expect(outer).toHaveJSProperty("open", true);
+    await expect(inner).toHaveJSProperty("open", true);
+    await expect(inner.getByText("Needle inside")).toBeInViewport({ ratio: 1 });
+    await expect(final).toHaveJSProperty("open", false);
+    await expect(search).toBeFocused();
+
+    await search.press("Enter");
+    await expect(status).toHaveText("2 / 3");
+    await expect(heading.getByText("Needle in heading")).toBeInViewport({ ratio: 1 });
+    await expect(heading).toHaveJSProperty("open", false);
+    await expect(final).toHaveJSProperty("open", false);
+    await expect(search).toBeFocused();
+
+    const position = pane.getByRole("textbox", { name: "Match number", exact: true });
+    await position.fill("3");
+    await position.press("Enter");
+    await expect(status).toHaveText("3 / 3");
+    await expect(final).toHaveJSProperty("open", true);
+    await expect(final.getByText("Needle at the end")).toBeInViewport({ ratio: 1 });
+    await expect(unrelated).toHaveJSProperty("open", false);
+    await expect(pane.getByRole("alert")).toHaveCount(0);
+});
+
+test("Markdown search reaches paginated virtual blocks and deep rows, columns and long cells", async ({ page }) => {
+    const columns = 44, rows = 108;
+    const markdown = `# Initial\n\n${"draft ".repeat(8_400)}\n\n<!-- PageBreak -->\n\n` +
+        `${"more draft text ".repeat(3_600)}CrossFragmentTarget\n\n<table>${Array.from({ length: rows }, (_, row) =>
+            `<tr>${Array.from({ length: columns }, (_, column) =>
+                `<td>${row === rows - 1 && column === columns - 1 ? `${"Long cell ".repeat(600)}DeepCellTarget` : "Entry"}</td>`).join("")}</tr>`,
+        ).join("")}</table>`;
+    await uploadResult(page, syntheticResult(markdown), "search-virtual-markdown.json");
+    const pane = page.getByRole("region", { name: "Extraction results" });
+    await pane.getByRole("tab", { name: "Markdown", exact: true }).click();
+    const search = pane.getByRole("searchbox", { name: "Search Markdown" });
+    const status = pane.getByRole("status", { name: "Markdown search results" });
+    await search.fill("CrossFragmentTarget");
+    await expect(status).toHaveText("1 / 1");
+    await expect(pane.getByRole("textbox", { name: "Markdown page number" })).toHaveValue("2");
+    const activeRects = () => page.evaluate(() => {
+        const highlight = CSS.highlights.get("cu-markdown-search-active");
+        return [...(highlight ?? [])].flatMap(range => {
+            if (!(range instanceof Range)) return [];
+            const hit = range.getBoundingClientRect();
+            const text = range.startContainer.parentElement;
+            let visible = hit.width > 0 && hit.height > 0 && hit.left >= 0 && hit.top >= 0 &&
+                hit.right <= innerWidth && hit.bottom <= innerHeight;
+            for (let element = text?.parentElement; element && element !== document.body; element = element.parentElement) {
+                if (!element.matches(".cu-rich-result-scroll, .cu-markdown-table-scroll, .cu-markdown-cell-scroll")) continue;
+                const clip = element.getBoundingClientRect();
+                visible &&= hit.top >= clip.top && hit.bottom <= clip.bottom && hit.left >= clip.left && hit.right <= clip.right;
+            }
+            return [{ text: range.toString(), visible }];
+        });
+    });
+    await expect.poll(activeRects, { timeout: 15_000 }).toEqual([{ text: "CrossFragmentTarget", visible: true }]);
+    await search.fill("DeepCellTarget");
+    await expect(status).toHaveText("1 / 1");
+    await expect.poll(activeRects, { timeout: 15_000 }).toEqual([{ text: "DeepCellTarget", visible: true }]);
+    await expect(search).toBeFocused();
+    await expect(pane.locator("tbody tr[data-markdown-row]")).not.toHaveCount(rows);
+});
+
 test("large CU Markdown reaches its last page and preserves that page across result tabs", async ({ page }) => {
     const pane = page.getByRole("region", { name: "Extraction results" });
     const markdown = Array.from({ length: 41 }, (_, index) =>
@@ -475,7 +1078,7 @@ test("large CU Markdown reaches its last page and preserves that page across res
     await expect(pane.locator(".cu-markdown table")).toHaveCount(1);
     const pagination = pane.getByRole("group", { name: "Markdown pagination", exact: true });
     await expect(pane.locator(".cu-results-footer")).toHaveCount(0);
-    await expect(pagination.getByRole("button")).toHaveCount(2);
+    await expect(pagination.locator(".cu-page-controls").getByRole("button")).toHaveCount(2);
     const input = pagination.getByRole("textbox", { name: "Markdown page number", exact: true });
     for (const viewport of [{ width: 1030, height: 760 }, { width: 1440, height: 1000 }]) {
         await page.setViewportSize(viewport);
@@ -484,10 +1087,32 @@ test("large CU Markdown reaches its last page and preserves that page across res
         const source = await page.getByRole("group", { name: "Source document toolbar", exact: true }).boundingBox();
         const paneBounds = await pane.boundingBox();
         const controls = await pagination.locator(".cu-page-controls").boundingBox();
-        if (!bar || !source || !paneBounds || !controls) throw new Error("The document toolbars are not laid out.");
+        const query = pagination.getByRole("searchbox", { name: "Search Markdown" });
+        const navigation = pagination.getByRole("group", { name: "Markdown match navigation" });
+        const search = await query.boundingBox();
+        const match = await navigation.boundingBox();
+        const settings = await pagination.getByRole("button", { name: "Markdown settings" }).boundingBox();
+        if (!bar || !source || !paneBounds || !controls || !search || !match || !settings) {
+            throw new Error("The document toolbars are not laid out.");
+        }
         expect(bar.height).toBe(44);
         expect(Math.abs(bar.y + bar.height - source.y - source.height)).toBeLessThanOrEqual(1);
-        expect(Math.abs(controls.x + controls.width / 2 - paneBounds.x - paneBounds.width / 2)).toBeLessThanOrEqual(1);
+        expect(search.width).toBeGreaterThanOrEqual(80);
+        expect(search.x + search.width).toBeLessThanOrEqual(controls.x);
+        expect(controls.x + controls.width).toBeLessThanOrEqual(match.x);
+        expect(match.x + match.width).toBeLessThanOrEqual(settings.x);
+        expect(settings.x + settings.width).toBeLessThanOrEqual(paneBounds.x + paneBounds.width);
+        await query.fill("Saved document text.");
+        await expect(navigation.getByRole("status")).toHaveText("1 / 3,280");
+        const populatedSearch = await query.boundingBox();
+        const populatedPages = await pagination.locator(".cu-page-controls").boundingBox();
+        const manyMatches = await navigation.boundingBox();
+        if (!populatedSearch || !populatedPages || !manyMatches) throw new Error("The populated Markdown toolbar is not laid out.");
+        expect(populatedSearch.width).toBeGreaterThanOrEqual(80);
+        expect(populatedSearch.x + populatedSearch.width).toBeLessThanOrEqual(populatedPages.x);
+        expect(populatedPages.x + populatedPages.width).toBeLessThanOrEqual(manyMatches.x);
+        expect(manyMatches.x + manyMatches.width).toBeLessThanOrEqual(settings.x);
+        await query.press("Escape");
         for (const control of [page.getByRole("textbox", { name: "Page number", exact: true }), input]) {
             await pane.getByRole("tab", { name: "Markdown", exact: true }).focus();
             await page.locator(".prototype-banner").hover();

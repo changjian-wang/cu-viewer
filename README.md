@@ -216,6 +216,9 @@ Go CU 宿主把用户实际自定义的顺序保存到 `azd config` 使用的用
 
 ### 查阅、来源与偏好
 
+- Markdown 底栏的 **Markdown settings → Show line breaks** 默认关闭，软换行继续显示为空格。开启后只在段落、列表项和引用里的软换行显示淡色 `↵` 并另起一行；硬换行、段落边界、代码、原始 HTML 和表格不变。复制预览时，纯文本和富文本均保留软换行，不带新增标记；富文本保留加粗、链接等格式。原始 Markdown、Result JSON、搜索及跨度定位不变。azd 宿主把设置作为用户偏好保存，跨分析器、会话和扩展重装复用；独立嵌入和未提供该能力的旧宿主使用浏览器偏好。
+- 在 Markdown 上悬停时，关闭 **Show line breaks** 按段落联动原文，开启时按逻辑行联动；窗口自动折行不另分一行。选区优先于悬停，选中部分词或跨行、跨来源页时，高亮所有与选区相交的 OCR 词。悬停和选择不移动原文。有有效原文坐标时，文字旁或当前单元格的留白会提供相同的准星按钮 **Locate in source and pin highlight**，提示会注明原文已在视野内或显示目标页码。点击后固定两侧高亮并替换上一次固定：原文已可见时不移动；否则优先留在有匹配的当前源页，必要时滚动或跳到首个匹配页。缩放不变。按钮不挡选字，也可用 Tab 聚焦并激活。手动翻页保留固定高亮；**Continues on page N** 可定位后续页，Markdown 底栏的 **Clear location** 或 Escape 清除且不返回。匹配用当前 content 的原始 Markdown 偏移和 `stringEncoding`，缺少词范围或几何时不显示按钮。
+- **Search Markdown** 搜索当前内容所有 Markdown 页的渲染文字（含折叠内容），不区分大小写，不匹配格式标记或 `↵`。输入后定位第一处；搜索框内 Enter／Shift+Enter 循环到下一处／上一处，也可以输入匹配序号后按 Enter。只展开挡住当前匹配的折叠区，匹配已可见的折叠标题时不展开。软换行按空格匹配，不受 **Show line breaks** 影响。当前匹配有原文坐标时，左侧保持缩放并优先在当前页定位；手动翻页后，直到换到另一处搜索匹配才再次自动跟随。无坐标时只在 Markdown 内定位。清空搜索移除两侧搜索高亮，不清除已固定的定位。
 - Fields 默认显示 Field／Value 两列；右侧 Settings 中的 `Show Confidence` 使用左侧标签、右侧紧凑滑动开关，复用 Legend 的轨道和焦点样式，保留 35×28px 点击区域。文字、同一 label 行内空白和开关均可原生切换第三列，点击时不关闭面板，键盘 Space、外部点击及 Escape 行为保留。沿用原有 `columns` 浏览器偏好，已保存的三列设置继续有效。置信度阈值为 `0.70`，三个高亮开关默认启用；未知置信度与有效的 `0` 区分，组级 Confidence 仍留空。
 - 右侧 Fields 移除顶部统计／搜索／筛选区域，只保留结果标签和表格。44px 底栏与 Source 对齐：左侧为搜索，placeholder `Search field names or values...` 明确字段名／值搜索范围，悬停保留完整提示；“上一字段 — 当前序号／总数 — 下一字段”（例如 `1 / 73 fields`）整组相对整个底栏居中，不随左右控件宽度偏移，数字只读；Settings 齿轮和对照模式的匹配／错误计数靠右。最窄支持宽度为 440px，各项不重叠。浏览器管理字段配置时，Settings 的 `Use Customized Field Order` 位于 `Reset Field Order` 正上方；有 Confidence 的视图中排在 `Show Confidence` 下方。不再显示 Low confidence 筛选及阈值／浏览器偏好说明。
 - Settings 的 Reset Field Order、Collapse all object fields、Expand all object values 均使用全宽左对齐操作行，启用时悬停／键盘焦点使用与值菜单一致的浅蓝高亮；禁用操作不显示可点击高亮，原禁用原因及回调保持。
@@ -325,7 +328,7 @@ Tab 栏按可用宽度展示，放不下的标签收进右侧 `...` 下拉菜单
 
 - 同一份原始结果往返 Tab 或切换 content 后，保留 JSON 展开节点、集合页码和阅读位置；更换源文件、结果或标签输入时重置。这些状态只留在当前 Viewer 内存中，不写入浏览器偏好或 azd 配置。
 - 当前 `contents` 条目内，有后代 `source` 的节点可用定位图标一次高亮本页所有有效区域，不受 JSON 折叠或分页影响。`sections` 和 `2027-01-01` 的 `styles` 条目可按 span 定位：用同一条目的单词偏移匹配，只合并同页同一行上紧邻的命中词。有后续命中时，深紫底、白字带箭头的 `Continues on page N` 按钮固定在左侧 PDF 预览区右下角，不随缩放或拖动移动。点击跳到下一处有高亮的页并保留定位；手动翻页也保留定位。右侧 Result 的文字提示不变，切换条目或离开 Result 时清除定位。单条 `source` 仍支持悬停预览和点击坐标定位。
-- `sections` 和 `styles` 数组行也可整组定位（`Locate all spans`），无需先展开。当前页的词／行高亮只绘制一次，每个命中的章节（含子章节）或样式项各有一个略大于实际区域的独立虚线外框。单项定位不加外框；空数组不显示整组按钮。章节、样式和后代 `source` 组的定位优先保留已有命中的当前页，否则跳到首个可预览的命中页；没有可预览命中时只提示。
+- `sections` 和 `styles` 数组行也可整组定位（`Locate all spans`），无需先展开。当前页的词／行高亮只绘制一次。`sections` 整组定位保留每个命中章节（含子章节）的独立虚线外框；`styles` 整组和单项定位只显示词／行高亮，不画外围虚线框。章节单项仍不加外框；空数组不显示整组按钮。章节、样式和后代 `source` 组的定位优先保留已有命中的当前页，否则跳到首个可预览的命中页；没有可预览命中时只提示。
 - Result 定位只在需要时移动左侧 PDF 视口，让视野外的高亮可见，不改变缩放或右侧 JSON 的阅读位置。整组无法一次显示时，保留已经完整可见的命中，否则把最近的命中带入视野。
 - 再次点击已选中的 Result 定位按钮（提示为 `Clear location`）会清除定位、PDF 高亮和续接按钮，不改变页码、缩放或滚动位置。Esc 或点击原文空白处仍可清除；拖动左侧原生滚动条只移动视口，不清除定位。
 - 悬停单数 `span`、`spans` 数组或其中的单个条目，显示类似 Fields、带尖角的自定义浮层，替代浏览器原生 tooltip。识别不限制父节点，适用于 OCR 单词的 `span` 以及 `styles` 下的 `spans`；只显示该 content 的 `markdown` 截取值，不附加 offset、length 或编码说明。多段之间只换行、不额外插入空行，保留片段本身的换行。展开按钮聚焦时显示同一预览；浮层优先放在 Span 文字右侧，不遮挡 `offset` 和 `length`，右侧放不下时改放展开条目下方或标题上方。Escape 或滚动可关闭；浮层避开视口边缘，不被 JSON 滚动区裁切。索引尊重 `stringEncoding` 的 `codePoint`／`utf16`／`utf8` 单位，缺省为 `codePoint`，遵循 [AnalysisResult 契约](https://learn.microsoft.com/en-us/javascript/api/@azure/ai-content-understanding/analysisresult?view=azure-node-latest)。不按 JSON 转义后的显示文本截取，也不借用其他 content。无原文、非法范围或切开 Unicode 字符时明确提示；长／多条预览明确标注缩略，不改原值。

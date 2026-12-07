@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Element } from "hast";
 import { parseMarkdownDocument } from "./parse";
 import type { MarkdownNode, MarkdownPageIndex } from "./model";
-import { markdownReference } from "./model";
+import { MARKDOWN_FRAGMENT_CHARACTERS, MARKDOWN_STATIC_CHARACTERS, markdownReference, markdownSourceRanges } from "./model";
 
 function elements(nodes: readonly MarkdownNode[]): Element[] {
     return nodes.flatMap(node => node.type === "element"
@@ -19,7 +19,124 @@ function pageNodes(document: Awaited<ReturnType<typeof parseMarkdownDocument>>, 
     return document.getBlocks(page.blocks.map(block => block.id)).flatMap(block => [...block.nodes]);
 }
 
+function softBreakText(nodes: readonly MarkdownNode[]): string[] {
+    return nodes.flatMap(node => node.type === "element" ?
+        softBreakText(node.children.filter((child): child is MarkdownNode => child.type === "element" || child.type === "text")) :
+        node.data?.cuSoftBreaks?.map(([start, length]) =>
+            `${node.value.slice(0, start)}[${node.value.slice(start, start + length)}]${node.value.slice(start + length)}`) ?? []);
+}
+
+function textLeaves(nodes: readonly MarkdownNode[]): Extract<MarkdownNode, { type: "text" }>[] {
+    return nodes.flatMap(node => node.type === "text" ? [node] :
+        textLeaves(node.children.filter((child): child is MarkdownNode => child.type === "element" || child.type === "text")));
+}
+
 describe("background Markdown document model", () => {
+    it("searches rendered text across formatting and CRLF, and preserves exact source occurrence offsets", async () => {
+        const markdown = "**Alpha**\r\n[Beta](https://example.invalid/hidden)\r\n\r\nALPHA   beta\r\n\r\n" +
+            "alpha<br>beta\r\n\r\n`Literal ** stars`\r\n\r\n&amp; x";
+        const corpus = (await parseMarkdownDocument(markdown)).getSearchCorpus();
+        const signal = new AbortController().signal;
+        const first = await corpus.search("alpha beta", 0, signal), second = await corpus.search("alpha beta", 1, signal);
+        expect(first.count).toBe(2);
+        expect(first.match?.ranges.filter(range => markdown.slice(range.start, range.end).trim())
+            .map(range => markdown.slice(range.start, range.end))).toEqual(["Alpha", "Beta"]);
+        expect(second.match?.ranges.map(range => markdown.slice(range.start, range.end))).toEqual(["ALPHA   beta"]);
+        if (!first.match || !second.match) throw new Error("Expected two Markdown occurrences.");
+        const window = corpus.visible("alpha beta", [first.match.target.text, second.match.target.text]);
+        expect(window.map(hit => [hit.length, hit.matchStart])).toEqual([
+            [5, first.match.start], [12, second.match.start],
+        ]);
+        expect(await corpus.search("hidden", 0, signal)).toEqual({ count: 0, match: null });
+        expect(await corpus.search("↵", 0, signal)).toEqual({ count: 0, match: null });
+        expect(await corpus.search("**", 0, signal)).toMatchObject({ count: 1 });
+        expect((await corpus.search("& x", 0, signal)).match?.ranges.map(range => markdown.slice(range.start, range.end)))
+            .toEqual(["&amp; x"]);
+    });
+
+    it("searches past an unloaded fragment and repeated table headers only once across Markdown pages", async () => {
+        const first = `${"x".repeat(MARKDOWN_FRAGMENT_CHARACTERS - 2)}needle${"x".repeat(53_000)}`;
+        const markdown = `${first}\n\n<table><tr><th>Distinct header</th></tr><tr><td>Initial cell</td></tr>\n` +
+            "<!-- PageBreak -->\n<tr><td>Later cell</td></tr></table>";
+        const document = await parseMarkdownDocument(markdown);
+        expect(document.index.pages).toHaveLength(2);
+        const corpus = document.getSearchCorpus(), signal = new AbortController().signal;
+        const across = await corpus.search("needle", 0, signal);
+        expect(across.match?.ranges).toEqual([{ start: MARKDOWN_FRAGMENT_CHARACTERS - 2, end: MARKDOWN_FRAGMENT_CHARACTERS + 4 }]);
+        expect(await corpus.search("Distinct header", 0, signal)).toMatchObject({ count: 1 });
+        expect((await corpus.search("Later cell", 0, signal)).match?.target).toMatchObject({
+            page: 1, tables: [{ part: "body", row: 0, column: 0 }],
+        });
+    });
+
+    it("marks actual paragraph, list and quote soft breaks, not character references or other line endings", async () => {
+        const markdown = [
+            "Hello &#10; there\nWorld",
+            "- **List start\n  List end**",
+            "> Quote start *emphasis*\n> Quote end",
+            "Backslash\\\nHard\n\nTwo spaces  \nHard\n\nHTML<br>Hard",
+            "Literal \\n escape",
+            "Heading\ncontinued\n=========",
+            "```text\nfenced\ncode\n```",
+            "    indented\n    code",
+            "`inline\ncode` and <code>raw\ncode</code>",
+            "<div>\nraw\nHTML\n</div>",
+            "<table><tr><td>table\ncontent</td></tr></table>",
+            "| header |\n| --- |\n| row |",
+        ].join("\n\n");
+        const document = await parseMarkdownDocument(markdown);
+        const nodes = pageNodes(document, document.index.pages[0]);
+        expect(softBreakText(nodes)).toEqual([
+            "Hello\nthere[\n]World",
+            "List start[\n]List end",
+            "[\n]Quote end",
+        ]);
+        expect(text(nodes)).toContain("Literal \\n escape");
+        expect(elements(nodes).filter(node => node.tagName === "br")).toHaveLength(3);
+    });
+
+    it("does not split a CRLF soft break at an oversized text fragment boundary", async () => {
+        const original = `${"x".repeat(MARKDOWN_FRAGMENT_CHARACTERS - 1)}\r\n${"y".repeat(MARKDOWN_STATIC_CHARACTERS)}`;
+        const document = await parseMarkdownDocument(original);
+        const page = document.index.pages[0];
+        expect(page?.virtual).toBe(true);
+        const nodes = pageNodes(document, page);
+        expect(text(nodes)).toBe(original);
+        expect(softBreakText(nodes)).toEqual([`[\r\n]${"y".repeat(MARKDOWN_FRAGMENT_CHARACTERS - 2)}`]);
+        const leaf = textLeaves(nodes).find(node => node.value.includes("\r\n"));
+        expect(leaf?.data?.cuSourceBlock?.breaks).toEqual([{ start: MARKDOWN_FRAGMENT_CHARACTERS - 1, end: MARKDOWN_FRAGMENT_CHARACTERS + 1 }]);
+        const last = textLeaves(nodes).at(-1);
+        expect(markdownSourceRanges(last?.data?.cuSourceRuns ?? [], (last?.value.length ?? 1) - 1, last?.value.length ?? 0))
+            .toEqual([{ start: original.length - 1, end: original.length }]);
+    });
+
+    it("uses rendered positions to preserve formatting, entities, indentation, and hard/soft line boundaries", async () => {
+        const markdown = "> **same** [same](https://example.invalid) &NotEqualTilde; \\*copy\r\n" +
+            ">     next  \r\n> hard<br>HTML\r\n\r\n" +
+            "<table><tr><td>line &copy text</td></tr></table>\r\n\r\n" +
+            "  ```text\r\n  repeated\r\n    last\r\n  ```\r\n\r\n" +
+            "- `inline\r\n  code`";
+        const document = await parseMarkdownDocument(markdown);
+        const leaves = textLeaves(pageNodes(document, document.index.pages[0]));
+        const at = (value: string) => {
+            const leaf = leaves.find(node => node.value.includes(value));
+            if (!leaf?.data?.cuSourceRuns) throw new Error(`No source map for ${value}.`);
+            const start = leaf.value.indexOf(value);
+            return markdownSourceRanges(leaf.data.cuSourceRuns, start, start + value.length);
+        };
+        expect(leaves.filter(node => node.value === "same").map(node => markdownSourceRanges(node.data?.cuSourceRuns ?? [], 0, 4)))
+            .toEqual([markdown.indexOf("same"), markdown.indexOf("[same]") + 1].map(start => [{ start, end: start + 4 }]));
+        for (const [value, source] of [["≂̸", "&NotEqualTilde;"], ["*copy", "\\*copy"], ["next", "next"], ["hard", "hard"],
+            ["HTML", "HTML"], ["©", "&copy text"], ["last", "last"], ["code", "code"]] as const) {
+            const ranges = at(value);
+            expect(ranges[0]?.start, value).toBe(markdown.indexOf(source));
+            expect(ranges.map(range => markdown.slice(range.start, range.end)).join(""), value)
+                .toBe(source === "&copy text" ? "&copy" : source);
+        }
+        const block = leaves.find(node => node.value === "same")?.data?.cuSourceBlock;
+        expect(block?.breaks.map(range => markdown.slice(range.start, range.end))).toEqual(["\r\n", "  \r\n", "<br>"]);
+    });
+
     it("keeps ordinary paragraphs and tables on their original CU pages", async () => {
         const markdown = Array.from({ length: 41 }, (_, index) =>
             `# Large page ${index + 1}\n\n${"Saved document text.\n\n".repeat(80)}\n\n<table><tr><td>Page ${index + 1} cell</td></tr></table>\n`)

@@ -224,6 +224,7 @@ test("Result locates section and style spans with word envelopes and a cross-pag
     await locate("styles/0").click();
     await expect(locate("sections/0")).not.toHaveAttribute("aria-current", "location");
     await expect(regions).toHaveCount(1);
+    await expect(overlay.locator("[stroke-dasharray]")).toHaveCount(0);
     await expect(page.getByText("Highlight continues on page 3.", { exact: true })).toBeVisible();
     await expect(continuation).toHaveAccessibleName("Continues on page 3");
     await expect(continuation).toBeInViewport({ ratio: 1 });
@@ -266,6 +267,7 @@ test("Result locates section and style spans with word envelopes and a cross-pag
     await expect(canvas).toHaveAccessibleName("Rendered source page 3");
     await expect(overlay).toHaveAttribute("data-json-source-path", `${root}/styles/0`);
     await expect(regions).toHaveCount(2);
+    await expect(overlay.locator("[stroke-dasharray]")).toHaveCount(0);
     await expect.poll(async () => {
         const [highlight, visible] = await Promise.all([regions.first().boundingBox(), viewport.boundingBox()]);
         return Boolean(highlight && visible && highlight.y >= visible.y &&
@@ -296,7 +298,7 @@ test("Result locates section and style spans with word envelopes and a cross-pag
     await expect(locate("styles/0")).not.toHaveAttribute("aria-current", "location");
 });
 
-test("Result locates collapsed section and style arrays with separate padded frames on the current page", async ({ page }) => {
+test("Result keeps separate section array frames but locates style arrays with only word highlights", async ({ page }) => {
     const markdown = "Alpha Beta\nOutside\nSecond\nLater";
     const span = (text: string) => ({ offset: markdown.indexOf(text), length: text.length });
     const first = span("Alpha Beta"), second = span("Second"), later = span("Later");
@@ -355,13 +357,28 @@ test("Result locates collapsed section and style arrays with separate padded fra
     await expect(locate("sections")).toHaveAttribute("aria-current", "location");
     await expect(detail).toHaveCount(1);
     await expect.poll(indices).toEqual(["0", "2"]);
+    const secondPageWords = await bounds(detail);
     await page.getByRole("button", { name: "Previous page", exact: true }).click();
     await expect(canvas).toHaveAccessibleName("Rendered source page 1");
+    await expect(page.locator(`[data-json-path="${root}/styles"]`)).toHaveAttribute("aria-expanded", "false");
     await locate("styles").click();
     await expect(overlay).toHaveAttribute("data-json-source-path", `${root}/styles`);
+    await expect(locate("styles")).toHaveAttribute("aria-current", "location");
     await expect(detail).toHaveCount(2);
-    await expect.poll(indices).toEqual(["0", "1"]);
+    await expect(overlay.locator("[stroke-dasharray]")).toHaveCount(0);
+    expect(await bounds(detail)).toEqual(words);
     await expect(page.getByText("Some spans could not be located.", { exact: false })).toBeVisible();
+    await page.getByRole("button", { name: "Continues on page 2", exact: true }).click();
+    await expect(canvas).toHaveAccessibleName("Rendered source page 2");
+    await expect(locate("styles")).toHaveAttribute("aria-current", "location");
+    await expect(detail).toHaveCount(1);
+    await expect(overlay.locator("[stroke-dasharray]")).toHaveCount(0);
+    expect(await bounds(detail)).toEqual(secondPageWords);
+    await locate("styles").click();
+    await expect(overlay).toHaveCount(0);
+    await expect(canvas).toHaveAccessibleName("Rendered source page 2");
+    await page.getByRole("button", { name: "Previous page", exact: true }).click();
+    await expect(canvas).toHaveAccessibleName("Rendered source page 1");
     await expand(page, [`${root}/sections`]);
     await page.getByRole("button", { name: `Locate span at ${root}/sections/1`, exact: true }).click();
     await expect(overlay).toHaveAttribute("data-json-source-path", `${root}/sections/1`);

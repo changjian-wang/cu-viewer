@@ -9,6 +9,31 @@ import type { LoadedSource } from "../source/source";
 afterEach(cleanup);
 
 describe("safe Markdown result presentation", () => {
+    it("keeps the default off, toggles display without changing text and restores the setting for another result", async () => {
+        const key = "cu-viewer:markdown:show-line-breaks";
+        window.localStorage.removeItem(key);
+        try {
+            const first = render(<MarkdownPane markdown={"Hello\nWorld"} />);
+            fireEvent.click(await screen.findByRole("button", { name: "Markdown settings" }));
+            const input = screen.getByRole<HTMLInputElement>("switch", { name: "Show line breaks" });
+            const article = first.container.querySelector("article");
+            expect(input.checked).toBe(false);
+            expect(document.activeElement).toBe(input);
+            expect(article?.hasAttribute("data-show-line-breaks")).toBe(false);
+            fireEvent.click(input);
+            expect(input.checked).toBe(true);
+            expect(article?.hasAttribute("data-show-line-breaks")).toBe(true);
+            expect(article?.textContent).toBe("Hello\nWorld");
+            expect(article?.querySelector(".cu-markdown-soft-break-mark")?.getAttribute("aria-hidden")).toBe("true");
+            first.unmount();
+            render(<MarkdownPane markdown={"Other\nContent"} />);
+            fireEvent.click(await screen.findByRole("button", { name: "Markdown settings" }));
+            expect(screen.getByRole<HTMLInputElement>("switch", { name: "Show line breaks" }).checked).toBe(true);
+        } finally {
+            window.localStorage.removeItem(key);
+        }
+    });
+
     it("formats successfully when React replays effects in StrictMode", async () => {
         render(<StrictMode><MarkdownPane markdown="# Strict background content" /></StrictMode>);
         expect(await screen.findByRole("heading", { name: "Strict background content" })).toBeTruthy();

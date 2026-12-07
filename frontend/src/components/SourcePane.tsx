@@ -5,7 +5,8 @@ import { createPageGeometry, getFitZoom, getRevealOffset, getScrollablePageLayou
 import type { LoadedSource } from "../source/source";
 import { hasSourcePage, unavailableSourcePageMessage } from "../source/source";
 import type { CuContent, CuField, CuPoint, CuRegion } from "../model/types";
-import type { JsonSourceTarget } from "../model/jsonSources";
+import type { JsonSourceTarget, SourceLocationTarget } from "../model/jsonSources";
+import type { MarkdownSourceTarget } from "../model/markdownSources";
 import { fieldLabel, fieldRegions, isFieldGroup } from "../interaction/interaction";
 import type { ReviewSettings } from "../interaction/reviewFields";
 import { FIELD_REVIEW_COLORS, isLowConfidence } from "../interaction/reviewFields";
@@ -43,6 +44,12 @@ interface SourcePaneProps {
     jsonSourceToReveal?: JsonSourceTarget | undefined;
     jsonPreviewPage?: number | undefined;
     onSpanContinue: (target: JsonSourceTarget, pageNumber: number) => void;
+    markdownPreview?: MarkdownSourceTarget | null | undefined;
+    markdownPinned?: MarkdownSourceTarget | undefined;
+    markdownSearch?: MarkdownSourceTarget | undefined;
+    revealMarkdownSearch?: boolean;
+    onMarkdownVisibility: (target: MarkdownSourceTarget, pageNumber: number, offscreen: boolean | null) => void;
+    onMarkdownContinue: (target: MarkdownSourceTarget, pageNumber: number) => void;
     outlines: readonly SourceOutline[];
     previewId: string;
     onDismissPreview: () => void;
@@ -103,6 +110,10 @@ export function SourcePane(props: SourcePaneProps) {
         useSourceRendering({ source: props.source, page, pageNumber, zoom, rotation, available,
             loading: props.loading, error: props.error, onRenderReady: props.onRenderReady });
     const temporaryPage = pageNumber !== props.pageNumber;
+    const markdownPinned = props.markdownPinned;
+    const markdownSearch = props.markdownSearch;
+    const markdownPreview = props.markdownPreview === markdownPinned ? null : props.markdownPreview;
+    const markdownTarget = markdownPreview ?? markdownPinned;
     const [previewPan, setPreviewPan] = useState<{ frame: typeof layerFrame; target: JsonSourceTarget; position: CuPoint } | null>(null);
     const display = size ?? (page ? {
         width: (rotation % 180 ? page.height : page.width) * zoom,
@@ -242,6 +253,9 @@ export function SourcePane(props: SourcePaneProps) {
             })) : [];
             const jsonReveal = !props.jsonSourceToReveal ? [] : props.jsonSourceToReveal === props.jsonSource ? json :
                 project(props.jsonSourceToReveal.content, props.jsonSourceToReveal.regions);
+            const markdown = markdownPreview ? project(markdownPreview.content, markdownPreview.regions) : [];
+            const markdownSelection = markdownPinned ? project(markdownPinned.content, markdownPinned.regions) : [];
+            const markdownMatches = markdownSearch ? project(markdownSearch.content, markdownSearch.regions) : [];
             const framesFor = (field: CuField | null, regions: typeof pinned) => {
                 const compared = field && props.comparison?.byFieldId.get(field.id);
                 const related = monetaryPairs.filter(pair => pair.amount.field.id === compared?.extracted?.id);
@@ -310,17 +324,19 @@ export function SourcePane(props: SourcePaneProps) {
                 preview.filter(item => item.regionIndex === props.regionIndex);
             const objectFrame = objectPreview ? sourceObjectPreviewFrame(preview) : undefined;
             return {
-                pinned, preview, json, jsonGroups, jsonReveal, frames: decorate(framesFor(props.pinned, pinned), props.pinned),
+                pinned, preview, json, jsonGroups, jsonReveal, markdown, markdownSelection, markdownMatches,
+                frames: decorate(framesFor(props.pinned, pinned), props.pinned),
                 previewFrames: decorate(objectFrame ? [objectFrame] : framesFor(props.active, previewRegions), props.active),
                 card: showCard ? objectFrame?.polygon ??
                     sourcePopoverPoints(props.preview ? preview : pinned, props.regionIndex, props.active?.origin === "label") : undefined,
                 error: null,
             };
-        } catch (error) { return { pinned: [], preview: [], json: [], jsonGroups: [], jsonReveal: [], frames: [], previewFrames: [],
-            card: undefined, error: error instanceof Error ? error.message : String(error) }; }
+        } catch (error) { return { pinned: [], preview: [], json: [], jsonGroups: [], jsonReveal: [], markdown: [],
+            markdownSelection: [], markdownMatches: [],
+            frames: [], previewFrames: [], card: undefined, error: error instanceof Error ? error.message : String(error) }; }
     }, [background, monetaryPairs, projectionSize, rotation, props.content, props.labelContent, props.view, props.pinned, props.pinnedRegions,
         props.preview, props.active, props.regions, props.regionIndex, pageNumber, props.comparison, props.settings.threshold,
-        props.jsonSource, props.jsonSourceToReveal, showCard, valuePreview, objectPreview, fieldReview]);
+        props.jsonSource, props.jsonSourceToReveal, markdownPreview, markdownPinned, markdownSearch, showCard, valuePreview, objectPreview, fieldReview]);
     const coveredPinnedFrames = props.source?.kind === "pdf" && props.view === "fields" &&
         valuePreview && props.pointerPreview && !previewInSelection && !pinnedGroup ?
         selectedPolygons.frames.filter(frame => selectedPolygons.previewFrames.some(previewFrame =>
@@ -347,18 +363,34 @@ export function SourcePane(props: SourcePaneProps) {
     const interactingPolygons = background.outlines.filter(outline =>
         interactingReviewFields.some(field => outline.field.id === field.id || outline.field.id.startsWith(`${field.id}/`)) ||
         interactingMoney.some(pair => pair.amount === outline || pair.currency === outline)).map(outline => outline.polygon);
-    const activePolygons = props.jsonSourceToReveal ? selectedPolygons.jsonReveal :
+    const spanReveal = props.jsonSourceToReveal ?? (props.revealMarkdownSearch ? markdownSearch : markdownPinned);
+    const activePolygons = props.jsonSourceToReveal ? selectedPolygons.jsonReveal : props.revealMarkdownSearch ? selectedPolygons.markdownMatches :
+        markdownPinned ? selectedPolygons.markdownSelection :
         props.preview ? selectedPolygons.preview : selectedPolygons.pinned;
+    const markdownPolygons = markdownPreview ? selectedPolygons.markdown : selectedPolygons.markdownSelection;
     const jsonSourceLocated = props.jsonSource && props.jsonSource.path === props.jsonSourceToReveal?.path;
     const jsonHoverActive = props.jsonPreviewPage !== undefined;
-    const spanContinuation = useMemo(() => {
-        const target = props.jsonSourceToReveal, source = props.source;
-        if (target?.mode !== "span" || source?.kind !== "pdf") return null;
+    const continuationPage = useMemo(() => {
+        const target: SourceLocationTarget | undefined = markdownPinned ??
+            (props.jsonSourceToReveal?.mode === "span" ? props.jsonSourceToReveal : undefined);
+        const source = props.source;
+        if (!target || source?.kind !== "pdf") return undefined;
         const pages = availableRegionPages(target.regions, number => hasSourcePage(source.pages, number));
         const index = pages.indexOf(props.pageNumber);
-        const nextPage = index < 0 ? undefined : pages[index + 1];
-        return nextPage === undefined ? null : { target, pageNumber: nextPage };
-    }, [props.jsonSourceToReveal, props.source, props.pageNumber]);
+        return index < 0 ? (markdownPinned ? pages.find(number => number > props.pageNumber) : undefined) : pages[index + 1];
+    }, [props.jsonSourceToReveal, markdownPinned, props.source, props.pageNumber]);
+    const reportMarkdownVisibility = useCallback(() => {
+        const viewport = container.current;
+        if (!viewport || !markdownTarget?.regions.length) return;
+        const hasCurrentPage = markdownTarget.regions.some(region => region.pageNumber === props.pageNumber);
+        if (!hasCurrentPage) { props.onMarkdownVisibility(markdownTarget, props.pageNumber, true); return; }
+        const origin = layersReady ? paperPosition() : null;
+        const offscreen = origin && markdownPolygons.length ? markdownPolygons.some(({ polygon }) =>
+            polygon.some(({ x, y }) => x + origin.x < 0 || y + origin.y < 0 ||
+                x + origin.x > viewport.clientWidth || y + origin.y > viewport.clientHeight)) : null;
+        props.onMarkdownVisibility(markdownTarget, props.pageNumber, offscreen);
+    }, [markdownTarget, markdownPolygons, layersReady, paperPosition, props.onMarkdownVisibility, props.pageNumber]);
+    useLayoutEffect(reportMarkdownVisibility, [reportMarkdownVisibility, layout.paper.x, layout.paper.y, available]);
     useLayoutEffect(() => {
         const viewport = container.current;
         if (!viewport) return;
@@ -409,7 +441,7 @@ export function SourcePane(props: SourcePaneProps) {
             setNavigationError(null);
         } catch (error) { setNavigationError(error instanceof Error ? error.message : String(error)); }
     }, [temporaryPage, layersReady, layerFrame, previewTarget, selectedPolygons.json, display, previewPan]);
-    const revealCard = !props.jsonSourceToReveal && showCard;
+    const revealCard = !spanReveal && showCard;
     const cardPolygon = selectedPolygons.card;
     // An already-rendered preview can become the committed page before its camera reset runs.
     const revealReady = ready && !jsonHoverActive && pageReset === props.pageNumber;
@@ -422,7 +454,7 @@ export function SourcePane(props: SourcePaneProps) {
         const request = props.revealRequest, viewport = container.current;
         if (!revealReady || request === null || request === handledReveal.current || !viewport ||
             !activePolygons.length || (revealCard && !cardPolygon)) return;
-        if (!props.jsonSourceToReveal && props.preview && props.active?.id !== props.pinned?.id) return;
+        if (!spanReveal && props.preview && props.active?.id !== props.pinned?.id) return;
         if (revealCard && popupSize?.fieldId !== props.active?.id) return;
         const origin = paperPosition();
         if (!origin) return;
@@ -430,7 +462,7 @@ export function SourcePane(props: SourcePaneProps) {
             const { x, y } = origin;
             const viewportSize = { width: viewport.clientWidth, height: viewport.clientHeight };
             let offset: CuPoint;
-            if (props.jsonSourceToReveal) {
+            if (spanReveal) {
                 offset = getResultRevealOffset(activePolygons.map(item =>
                     item.polygon.map(point => ({ x: x + point.x, y: y + point.y }))), viewportSize);
             } else {
@@ -454,7 +486,7 @@ export function SourcePane(props: SourcePaneProps) {
             handledReveal.current = request;
             setNavigationError(null);
         } catch (error) { handledReveal.current = request; setNavigationError(error instanceof Error ? error.message : String(error)); }
-    }, [props.revealRequest, props.preview, props.active, props.pinned, props.jsonSourceToReveal, revealReady, activePolygons,
+    }, [props.revealRequest, props.preview, props.active, props.pinned, spanReveal, revealReady, activePolygons,
         cardPolygon, revealCard, popupSize, display.height, zoom, reserve, paperPosition, shiftPaper]);
     const zoomRef = useRef(zoom);
     zoomRef.current = zoom;
@@ -610,7 +642,7 @@ export function SourcePane(props: SourcePaneProps) {
                     else props.onClear();
                 }
             }}
-            onScroll={() => { maintainZoomAnchor(); }}
+            onScroll={() => { maintainZoomAnchor(); reportMarkdownVisibility(); }}
             onPointerLeave={() => { if (props.preview && props.active && !drag.current) props.onLeave(props.active); }}
             onPointerCancel={() => { drag.current = null; }} onLostPointerCapture={() => { drag.current = null; }}
         >
@@ -727,6 +759,20 @@ export function SourcePane(props: SourcePaneProps) {
                             points={item.polygon.map(point => `${point.x},${point.y}`).join(" ")} fill="none"
                             stroke="var(--cu-selected-stroke)" strokeWidth={1.5} strokeDasharray="2 3" />)}
                     </svg>}
+                    {layersReady && (selectedPolygons.markdown.length > 0 || selectedPolygons.markdownSelection.length > 0 ||
+                        selectedPolygons.markdownMatches.length > 0) &&
+                        <svg className="cu-overlay cu-source-interaction cu-markdown-source-overlay" data-testid="markdown-source-overlay"
+                            aria-hidden="true" focusable="false" width={layerFrame?.size.width} height={layerFrame?.size.height}>
+                            {selectedPolygons.markdown.map(item => <polygon key={`preview:${item.regionIndex}`} data-markdown-source="preview"
+                                points={item.polygon.map(point => `${point.x},${point.y}`).join(" ")}
+                                fill="var(--cu-hover-bg)" stroke="var(--cu-hover-stroke)" strokeWidth={1} strokeDasharray="3 2" />)}
+                            {selectedPolygons.markdownSelection.map(item => <polygon key={`pinned:${item.regionIndex}`} data-markdown-source="pinned"
+                                points={item.polygon.map(point => `${point.x},${point.y}`).join(" ")}
+                                fill="var(--cu-selected-bg)" stroke="var(--cu-selected-stroke)" strokeWidth={1.5} />)}
+                            {selectedPolygons.markdownMatches.map(item => <polygon key={`search:${item.regionIndex}`} data-markdown-source="search"
+                                points={item.polygon.map(point => `${point.x},${point.y}`).join(" ")}
+                                fill="var(--cu-search-active-bg)" stroke="var(--cu-search-active-stroke)" strokeWidth={1.5} />)}
+                        </svg>}
                 </div>
             </div>
             {layersReady && showCard && props.active && cardPolygon && <SourcePopover id={props.previewId} field={props.active}
@@ -748,13 +794,15 @@ export function SourcePane(props: SourcePaneProps) {
         <span id={`${sourceId}-pan-help`} className="cu-visually-hidden">Ctrl or Command with scroll zooms at the pointer. Ordinary scroll moves the viewport. Drag or use arrow keys to pan; click a source region to select it.</span>
         <div className="cu-source-viewport">
             {viewport}
-            {hasPreview && displayedPageNumber === props.pageNumber && jsonSourceLocated && !jsonHoverActive &&
-                spanContinuation && <button type="button" className="cu-span-continuation" data-testid="source-span-continuation"
+            {hasPreview && displayedPageNumber === props.pageNumber && continuationPage !== undefined &&
+                (markdownPinned || (jsonSourceLocated && !jsonHoverActive)) &&
+                <button type="button" className="cu-span-continuation" data-testid="source-span-continuation"
                 onClick={() => {
                     container.current?.focus({ preventScroll: true });
-                    props.onSpanContinue(spanContinuation.target, spanContinuation.pageNumber);
+                    if (markdownPinned) props.onMarkdownContinue(markdownPinned, continuationPage);
+                    else if (props.jsonSourceToReveal) props.onSpanContinue(props.jsonSourceToReveal, continuationPage);
                 }}>
-                <ViewerIcon name="down" /><span>Continues on page {spanContinuation.pageNumber}</span>
+                <ViewerIcon name="down" /><span>Continues on page {continuationPage}</span>
             </button>}
         </div>
         <SourceToolbar source={props.source} summaryId={`${sourceId}-summary`} toolbarRef={toolbar}

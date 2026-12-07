@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { indexMarkdownWords } from "./markdownSources";
 import { parseCuResult } from "./parseCuResult";
 
 function result(words: unknown, apiVersion = "2025-11-01") {
@@ -91,6 +92,37 @@ describe("CU page word sources", () => {
         const model = parseCuResult(raw);
         expect(model.issues.map(issue => issue.code)).toEqual(["invalid-page-dimensions", "unavailable-source-geometry"]);
         expect(model.contents[0]?.pages[0]?.words?.[0]?.region).toBeUndefined();
+    });
+
+    it.each([undefined, "codePoint", "utf16", "utf8"])("locates repeated and partially selected Markdown words with %s offsets", encoding => {
+        const markdown = "é😀 **same**\r\n[same](https://example.invalid) and tail";
+        const first = markdown.indexOf("same"), second = markdown.lastIndexOf("same");
+        const index = (end: number) => encoding === "utf8" ? Buffer.byteLength(markdown.slice(0, end)) :
+            encoding === "utf16" ? end : [...markdown.slice(0, end)].length;
+        const span = (start: number, end: number) => ({ offset: index(start), length: index(end) - index(start) });
+        const model = parseCuResult({ status: "Succeeded", result: { apiVersion: "2027-01-01", stringEncoding: encoding, contents: [{
+            kind: "document", unit: "pixel", markdown,
+            pages: [{ pageNumber: 1, width: 100, height: 100, words: [
+                { content: "same", span: span(first, first + 4), source: "D(1,10,10,15,6)" },
+                { content: "same", source: "D(1,30,10,15,6)" },
+            ] }, { pageNumber: 2, width: 100, height: 100, words: [
+                { content: "not the displayed text", span: span(second, second + 4), source: "D(2,40,40,15,6)" },
+                { content: "tail", span: span(markdown.length - 4, markdown.length) },
+                { content: "Too far", span: { offset: 900, length: 2 }, source: "D(2,60,40,15,6)" },
+                ...(encoding === "utf8" || encoding === "utf16" ? [
+                    { content: "Bad character boundary", span: { offset: encoding === "utf8" ? 1 : 2, length: 3 },
+                        source: "D(2,80,40,15,6)" },
+                ] : []),
+            ] }],
+        }] } });
+        const content = model.contents[0]!;
+        const words = indexMarkdownWords(content, model.stringEncoding, () => true);
+        if (!words) throw new Error("Expected indexed source words.");
+        const check = (ranges: Parameters<typeof words>[0]) => words(ranges).regions.map(region => [region.pageNumber, region.polygon[0].x]);
+        expect(check([{ start: second + 1, end: second + 2 }])).toEqual([[2, 40]]);
+        expect(check([{ start: first + 3, end: first + 4 }, { start: second, end: second + 1 }])).toEqual([[1, 10], [2, 40]]);
+        expect(check([{ start: 0, end: first }, { start: markdown.length - 4, end: markdown.length }])).toEqual([]);
+        expect(indexMarkdownWords(content, encoding, page => page === 1)?.([{ start: second, end: second + 4 }]).regions).toEqual([]);
     });
 
     it.each([

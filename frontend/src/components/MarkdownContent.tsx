@@ -1,15 +1,17 @@
-import { createContext, Fragment, isValidElement, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { ComponentProps } from "react";
+import { createContext, Fragment, isValidElement, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { ClipboardEvent, ComponentProps } from "react";
 import { jsx, jsxs } from "react/jsx-runtime";
 import { toJsxRuntime } from "hast-util-to-jsx-runtime";
 import type { ExtraProps } from "hast-util-to-jsx-runtime";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import type { Element } from "hast";
+import type { Element, RootContent } from "hast";
 import type { MarkdownDocumentClient } from "../markdown/client";
 import type { CuContent } from "../model/types";
 import type { LoadedSource } from "../source/source";
 import { SourceThumbnail } from "./SourceThumbnail";
-import { markdownReference } from "../markdown/model";
+import { mappedMarkdownText, markdownTextPositions, searchableMarkdownText } from "./MarkdownLinking";
+import { MarkdownSearchReveal } from "./MarkdownSearch";
+import { markdownReference, sliceTextRuns } from "../markdown/model";
 import type {
     MarkdownBlock, MarkdownCell, MarkdownFlowIndex, MarkdownNode, MarkdownTableIndex, MarkdownTableRange, MarkdownTableWindow,
 } from "../markdown/model";
@@ -17,6 +19,8 @@ import type {
 export const MarkdownSourceContext = createContext<{ content: CuContent | undefined; source: LoadedSource | null }>({
     content: undefined, source: null,
 });
+export const MarkdownLinkingContext = createContext(false);
+export const MarkdownSearchTextContext = createContext(false);
 
 function MarkdownFigure({ id, alt }: { id: string | undefined; alt: string }) {
     const { content, source } = useContext(MarkdownSourceContext);
@@ -63,8 +67,101 @@ function useBlocks(client: MarkdownDocumentClient, ids: readonly string[]): read
         () => client.readBlocks(ids), signal => client.getBlocks(ids, signal), ids.length > 0);
 }
 
+function renderMarkdown<T extends RootContent>(nodes: readonly T[], linkSource: boolean, searchable: boolean): (T | MarkdownNode)[] {
+    return nodes.flatMap<T | MarkdownNode>(node => {
+        if (node.type === "element" && node.children.length) {
+            return [{ ...node, children: renderMarkdown(node.children, linkSource, searchable) }];
+        }
+        if (node.type !== "text") return [node];
+        const runs = linkSource ? node.data?.cuSourceRuns : undefined;
+        const block = node.data?.cuSourceBlock;
+        const searchText = searchable || linkSource ? node.data?.cuSearchText : undefined;
+        const part = (start: number, end: number): MarkdownNode => {
+            const text: MarkdownNode = { type: "text", value: node.value.slice(start, end) };
+            const slice = start === 0 && end === node.value.length ? runs : runs && sliceTextRuns(runs, start, end);
+            return (slice?.length && block) || searchText !== undefined ? { type: "element", tagName: "span", properties: {},
+                data: { ...(slice?.length && block ? { cuSourceRuns: slice, cuSourceBlock: block } : {}),
+                    ...(searchText === undefined ? {} : { cuSearchSlice: [searchText, start] }) },
+                children: [text] } : text;
+        };
+        const ranges = node.data?.cuSoftBreaks;
+        if (!ranges?.length) return runs?.length || searchText !== undefined ? [part(0, node.value.length)] : [node];
+        const parts: MarkdownNode[] = [];
+        let start = 0;
+        for (const [offset, length] of ranges) {
+            if (offset > start) parts.push(part(start, offset));
+            start = offset + length;
+            parts.push({
+                type: "element", tagName: "span", properties: { className: ["cu-markdown-soft-break"] },
+                children: [
+                    { type: "element", tagName: "span",
+                        properties: { className: ["cu-markdown-soft-break-mark"], ariaHidden: "true" }, children: [] },
+                    part(offset, start),
+                ],
+            });
+        }
+        if (start < node.value.length) parts.push(part(start, node.value.length));
+        return parts;
+    });
+}
+
+function copyMarkdown(event: ClipboardEvent<HTMLElement>): void {
+    const document = event.currentTarget.ownerDocument;
+    const selection = document.getSelection();
+    if (!selection || selection.isCollapsed || selection.rangeCount !== 1) return;
+    const range = selection.getRangeAt(0);
+    if (!event.currentTarget.contains(range.commonAncestorContainer)) return;
+    const contents = range.cloneContents();
+    const breaks = [...contents.querySelectorAll(".cu-markdown-soft-break")];
+    const containsBreak = breaks.some(lineBreak => lineBreak.textContent);
+    const mapped = contents.querySelectorAll(`${mappedMarkdownText}, ${searchableMarkdownText}`);
+    if (!containsBreak && !mapped.length) return;
+
+    // Let the browser serialize block boundaries and hard breaks while preserving the selected soft breaks.
+    const clipboard = document.createElement("article");
+    clipboard.className = "cu-markdown cu-markdown-copy";
+    clipboard.inert = true;
+    clipboard.append(contents);
+    document.body.append(clipboard);
+    let text: string;
+    try {
+        text = clipboard.innerText;
+    } finally {
+        clipboard.remove();
+    }
+    for (const lineBreak of breaks) {
+        if (lineBreak.textContent) lineBreak.replaceWith(document.createElement("br"));
+        else lineBreak.remove();
+    }
+    for (const span of mapped) span.replaceWith(...span.childNodes);
+
+    // A selection wholly within formatted text omits its enclosing elements from cloneContents().
+    contents.append(...clipboard.childNodes);
+    const ancestor = range.commonAncestorContainer;
+    for (let parent = ancestor instanceof Element ? ancestor : ancestor.parentElement;
+        parent && parent !== event.currentTarget; parent = parent.parentElement) {
+        if (!parent.matches("a, b, blockquote, code, del, em, h1, h2, h3, h4, h5, h6, i, li, ol, p, pre, s, strong, sub, sup, u, ul")) continue;
+        const wrapper = parent.cloneNode(false);
+        wrapper.appendChild(contents);
+        contents.append(wrapper);
+    }
+    clipboard.append(contents);
+    event.clipboardData.setData("text/plain", text);
+    event.clipboardData.setData("text/html", clipboard.innerHTML);
+    event.preventDefault();
+}
+
 export function MarkdownHtml({ client, nodes }: { client: MarkdownDocumentClient; nodes: readonly MarkdownNode[] }) {
+    const linkSource = useContext(MarkdownLinkingContext);
+    const searchable = useContext(MarkdownSearchTextContext);
     const components = useMemo(() => ({
+        span: ({ node, ...properties }: ComponentProps<"span"> & ExtraProps) => {
+            const runs = node?.data?.cuSourceRuns, block = node?.data?.cuSourceBlock;
+            const search = node?.data?.cuSearchSlice;
+            return <span {...properties} data-cu-markdown-text={runs && block ? "" : undefined}
+                data-cu-markdown-search-text={search?.[0]} data-cu-markdown-search-offset={search?.[1]}
+                ref={runs && block ? element => { if (element) markdownTextPositions.set(element, { runs, block }); } : undefined} />;
+        },
         img: ({ node, alt }: ComponentProps<"img"> & ExtraProps) =>
             <MarkdownFigure id={markdownReference(node, "cuMarkdownFigure")} alt={alt ?? ""} />,
         table: ({ node, children, ...properties }: ComponentProps<"table"> & ExtraProps) => {
@@ -81,8 +178,8 @@ export function MarkdownHtml({ client, nodes }: { client: MarkdownDocumentClient
             return <th {...properties}>{id ? <CellFlow client={client} id={id} /> : children}</th>;
         },
     }), [client]);
-    const rendered: unknown = toJsxRuntime({ type: "root", children: [...nodes] },
-        { Fragment, jsx, jsxs, components, passNode: true });
+    const rendered = useMemo((): unknown => toJsxRuntime({ type: "root", children: renderMarkdown(nodes, linkSource, searchable) },
+        { Fragment, jsx, jsxs, components, passNode: true }), [nodes, components, linkSource, searchable]);
     if (!isValidElement(rendered)) throw new Error("The formatted Markdown tree could not be rendered.");
     return rendered;
 }
@@ -99,7 +196,9 @@ function StaticFlow({ client, flow }: { client: MarkdownDocumentClient; flow: Ma
         <div className="cu-markdown-loading" role="status">Loading Markdown content...</div>;
 }
 
-function VirtualFlow({ client, flow, nested }: { client: MarkdownDocumentClient; flow: MarkdownFlowIndex; nested: boolean }) {
+function VirtualFlow({ client, flow, nested, showLineBreaks }: {
+    client: MarkdownDocumentClient; flow: MarkdownFlowIndex; nested: boolean; showLineBreaks: boolean;
+}) {
     const scroll = useRef<HTMLDivElement>(null);
     const virtualizer = useVirtualizer<HTMLDivElement, HTMLDivElement>({
         count: flow.blocks.length,
@@ -109,6 +208,13 @@ function VirtualFlow({ client, flow, nested }: { client: MarkdownDocumentClient;
         overscan: 2,
         useAnimationFrameWithResizeObserver: true,
     });
+    const reveal = useContext(MarkdownSearchReveal);
+    useLayoutEffect(() => {
+        const target = nested ? (reveal?.cell?.id === flow.id ? reveal.cell.block : undefined) : reveal?.block;
+        if (target !== undefined && !virtualizer.getVirtualItems().some(item => item.index === target)) {
+            virtualizer.scrollToIndex(target, { align: "center" });
+        }
+    }, [reveal, nested, flow.id, virtualizer]);
     const items = virtualizer.getVirtualItems();
     const ids = items.map(item => {
         const block = flow.blocks[item.index];
@@ -120,7 +226,9 @@ function VirtualFlow({ client, flow, nested }: { client: MarkdownDocumentClient;
     return <div ref={scroll} className={nested ? "cu-markdown-cell-scroll" : "cu-rich-result-scroll"}
         role="region" aria-label={nested ? "Long Markdown cell content" : "Markdown content"} tabIndex={0}
         data-markdown-flow={flow.id}>
-        <article className={nested ? "cu-markdown-cell-body" : "cu-markdown"}>
+        <article className={nested ? "cu-markdown-cell-body" : "cu-markdown"}
+            data-show-line-breaks={showLineBreaks ? "" : undefined}
+            onCopy={!nested ? copyMarkdown : undefined}>
             <div className="cu-markdown-virtual-space" style={{ height: virtualizer.getTotalSize() }}>
                 {items.map(item => {
                     const metadata = flow.blocks[item.index];
@@ -139,15 +247,20 @@ function VirtualFlow({ client, flow, nested }: { client: MarkdownDocumentClient;
     </div>;
 }
 
-export function MarkdownFlow({ client, flow, nested = false }: {
-    client: MarkdownDocumentClient; flow: MarkdownFlowIndex; nested?: boolean;
+export const MarkdownFlow = memo(function MarkdownFlow({ client, flow, nested = false, showLineBreaks = false }: {
+    client: MarkdownDocumentClient; flow: MarkdownFlowIndex; nested?: boolean; showLineBreaks?: boolean;
 }) {
-    if (flow.virtual) return <VirtualFlow client={client} flow={flow} nested={nested} />;
+    const linking = useContext(MarkdownLinkingContext);
+    if (flow.virtual) return <VirtualFlow client={client} flow={flow} nested={nested} showLineBreaks={showLineBreaks} />;
     return nested ? <StaticFlow client={client} flow={flow} /> :
-        <div className="cu-rich-result-scroll" data-markdown-flow={flow.id}>
-            <article className="cu-markdown"><StaticFlow client={client} flow={flow} /></article>
+        <div className="cu-rich-result-scroll" data-markdown-flow={flow.id}
+            tabIndex={linking ? 0 : undefined} role={linking ? "region" : undefined} aria-label={linking ? "Markdown content" : undefined}>
+            <article className="cu-markdown" data-show-line-breaks={showLineBreaks ? "" : undefined}
+                onCopy={copyMarkdown}>
+                <StaticFlow client={client} flow={flow} />
+            </article>
         </div>;
-}
+});
 
 function clippedCells(
     cells: readonly MarkdownCell[], row: number, rowStart: number, rowEnd: number,
@@ -200,6 +313,7 @@ function TableViewport({ client, table }: { client: MarkdownDocumentClient; tabl
         horizontal: true,
         overscan: 2,
     });
+    const reveal = useContext(MarkdownSearchReveal);
     useLayoutEffect(() => {
         const element = header.current;
         if (!element) return;
@@ -209,6 +323,12 @@ function TableViewport({ client, table }: { client: MarkdownDocumentClient; tabl
         observer.observe(element);
         return () => observer.disconnect();
     }, [table.id]);
+    useLayoutEffect(() => {
+        const target = reveal?.tables.find(part => part.id === table.id);
+        if (!target || target.part === "caption") return;
+        if (!columns.getVirtualItems().some(item => item.index === target.column)) columns.scrollToIndex(target.column, { align: "center" });
+        if (target.row !== null && !rows.getVirtualItems().some(item => item.index === target.row)) rows.scrollToIndex(target.row, { align: "center" });
+    }, [reveal, table.id, rows, columns, headerHeight]);
     const visibleRows = rows.getVirtualItems(), visibleColumns = columns.getVirtualItems();
     const rowStart = visibleRows[0]?.index ?? 0;
     const rowEnd = (visibleRows.at(-1)?.index ?? -1) + 1;

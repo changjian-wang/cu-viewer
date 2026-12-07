@@ -528,7 +528,8 @@ export function parseCuResult(input: unknown): CuResultModel {
         fail("unsupported-api-version", `${rootPath}/apiVersion`, "Supported CU API versions are 2025-11-01, 2026-06-01-preview, and 2027-01-01.");
     }
     if (!isArray(result.contents)) fail("invalid-contents", `${rootPath}/contents`, "The CU result must contain a contents array.");
-    const model: CuResultModel = { apiVersion: result.apiVersion, original: input, contents: [], issues: [] };
+    const model: CuResultModel = { apiVersion: result.apiVersion, stringEncoding: result.stringEncoding,
+        original: input, contents: [], issues: [] };
     const analyzerId = optionalString(result, "analyzerId", rootPath);
     if (analyzerId !== undefined) model.analyzerId = analyzerId;
     for (const [index, entry] of result.contents.entries()) {

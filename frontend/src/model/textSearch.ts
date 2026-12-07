@@ -1,6 +1,17 @@
 const CHECKPOINT_INTERVAL = 256;
 
 export interface TextRange { start: number; end: number }
+
+export function mergeTextRanges(ranges: readonly TextRange[]): TextRange[] {
+    const merged: TextRange[] = [];
+    for (const range of [...ranges].sort((a, b) => a.start - b.start)) {
+        const previous = merged.at(-1);
+        if (previous && range.start <= previous.end) previous.end = Math.max(previous.end, range.end);
+        else merged.push({ ...range });
+    }
+    return merged;
+}
+
 export interface TextSearchIndex {
     pattern: string;
     count: number;

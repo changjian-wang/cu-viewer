@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import type {
     MarkdownBlock, MarkdownDocumentIndex, MarkdownFlowIndex, MarkdownNode, MarkdownRequest, MarkdownResponse,
-    MarkdownTableIndex, MarkdownTableRange, MarkdownTableWindow,
+    MarkdownSearchResult, MarkdownSearchWindow, MarkdownTableIndex, MarkdownTableRange, MarkdownTableWindow,
 } from "./model";
 
 export type MarkdownSnapshot =
@@ -12,7 +12,9 @@ export type MarkdownSnapshot =
 type Query =
     | { type: "blocks"; ids: readonly string[] }
     | { type: "flow" | "table"; id: string }
-    | { type: "rows"; id: string; range: MarkdownTableRange };
+    | { type: "rows"; id: string; range: MarkdownTableRange }
+    | { type: "search"; query: string; ordinal: number }
+    | { type: "searchWindow"; query: string; ids: readonly number[] };
 
 let nextIdentity = 0;
 let nextDocument = 0;
@@ -76,6 +78,20 @@ function window(value: unknown): value is MarkdownTableWindow {
         integer(value.columnStart) && integer(value.columnEnd) && cells(value.headers) && cells(value.cells);
 }
 
+function searchResult(value: unknown): value is MarkdownSearchResult {
+    if (!record(value) || !integer(value.count)) return false;
+    if (!value.count) return value.match === null;
+    if (!record(value.match) || !integer(value.match.start) || !record(value.match.target)) return false;
+    const { target, ranges } = value.match;
+    return integer(target.page) && integer(target.block) && integer(target.text) && integer(target.offset) &&
+        Array.isArray(target.tables) && target.tables.every((part: unknown) => record(part) && typeof part.id === "string" &&
+            integer(part.column) && (part.part === "body" ? integer(part.row) :
+                (part.part === "header" || part.part === "caption") && part.row === null)) &&
+        (target.cell === undefined || (record(target.cell) && typeof target.cell.id === "string" && integer(target.cell.block))) &&
+        Array.isArray(ranges) && ranges.every((range: unknown) =>
+            record(range) && integer(range.start) && integer(range.end) && range.start < range.end);
+}
+
 function response(value: unknown): value is MarkdownResponse {
     if (!record(value) || !integer(value.document)) return false;
     if (value.type === "ready") return index(value.index) && blocks(value.blocks);
@@ -86,6 +102,9 @@ function response(value: unknown): value is MarkdownResponse {
         case "flow": return flow(value.flow);
         case "table": return table(value.table);
         case "rows": return window(value.window);
+        case "search": return searchResult(value.result);
+        case "searchWindow": return Array.isArray(value.matches) && value.matches.every((match: unknown) => record(match) &&
+            integer(match.text) && integer(match.start) && integer(match.length) && match.length > 0 && integer(match.matchStart));
         default: return false;
     }
 }
@@ -208,6 +227,9 @@ export class MarkdownDocumentClient {
                 this.pending.delete(id);
                 signal.removeEventListener("abort", abort);
                 reject(abortError());
+                if (query.type === "search") {
+                    worker.postMessage({ type: "cancel", document: this.document, request: id } satisfies MarkdownRequest);
+                }
             };
             this.pending.set(id, { resolve, reject, cleanup: () => signal.removeEventListener("abort", abort) });
             signal.addEventListener("abort", abort, { once: true });
@@ -281,6 +303,18 @@ export class MarkdownDocumentClient {
         if (reply.type !== "rows") throw new Error("The Markdown worker returned the wrong table-window response.");
         cacheValue(this.rowCache, this.rowKey(id, range), reply.window, 12);
         return reply.window;
+    }
+
+    async search(query: string, ordinal: number, signal: AbortSignal): Promise<MarkdownSearchResult> {
+        const reply = await this.query({ type: "search", query, ordinal }, signal);
+        if (reply.type !== "search") throw new Error("The Markdown worker returned the wrong search response.");
+        return reply.result;
+    }
+
+    async searchWindow(query: string, ids: readonly number[], signal: AbortSignal): Promise<MarkdownSearchWindow> {
+        const reply = await this.query({ type: "searchWindow", query, ids }, signal);
+        if (reply.type !== "searchWindow") throw new Error("The Markdown worker returned the wrong search window response.");
+        return reply.matches;
     }
 
     private stop(error: Error): void {

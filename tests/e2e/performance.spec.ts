@@ -214,9 +214,10 @@ test("built-in Large PDF renders every Markdown page and the final original JSON
         () => page.getByRole("group", { name: "Markdown pagination", exact: true }).waitFor());
     expectWithinBudget(firstMarkdown, COLD_VIEW_BUDGET_MS);
     const pager = page.getByRole("group", { name: "Markdown pagination", exact: true });
+    const pageStatus = pager.getByRole("status").filter({ hasText: /^Page \d+ of \d+$/ });
     let tables = 0;
     for (let index = 0; index < content.pages.length; index++) {
-        await expect(pager.getByRole("status")).toHaveText(`Page ${index + 1} of ${content.pages.length}`);
+        await expect(pageStatus).toHaveText(`Page ${index + 1} of ${content.pages.length}`);
         await expect(page.locator(".cu-markdown")).toContainText(/\S/);
         tables += await page.locator(".cu-markdown table").count();
         if (index + 1 < content.pages.length) await pager.getByRole("button", { name: "Next Markdown page", exact: true }).click();
