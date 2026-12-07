@@ -3,7 +3,7 @@ import type { RefObject } from "react";
 import { ViewerIcon } from "./ViewerIcon";
 import { useMarkdownDocument, useMarkdownSnapshot } from "../markdown/client";
 import type { MarkdownDocumentClient } from "../markdown/client";
-import { MarkdownFlow, MarkdownLinkingContext, MarkdownSearchTextContext, MarkdownSourceContext } from "./MarkdownContent";
+import { MarkdownFlow, MarkdownSearchTextContext, MarkdownSourceContext } from "./MarkdownContent";
 import { MarkdownLinking } from "./MarkdownLinking";
 import { MarkdownSearchHighlights, MarkdownSearchReveal } from "./MarkdownSearch";
 import { JsonMatchNavigation } from "./JsonMatchNavigation";
@@ -243,10 +243,8 @@ function MarkdownDocument({ client, pageIndex, onPageChange, lineBreaks, sourceN
                 <div className="cu-markdown-document" ref={setRoot}>
                     <MarkdownSearchReveal.Provider value={reveal}>
                         <MarkdownSearchTextContext.Provider value={Boolean(search?.count)}>
-                            {sourceNavigation ? <MarkdownLinkingContext.Provider value>
-                                <MarkdownLinking navigation={sourceNavigation} showLineBreaks={lineBreaks.enabled}
-                                    onLocated={() => { focusClear.current = true; }}>{formatted}</MarkdownLinking>
-                            </MarkdownLinkingContext.Provider> : formatted}
+                            {sourceNavigation ? <MarkdownLinking navigation={sourceNavigation} showLineBreaks={lineBreaks.enabled}
+                                onLocated={() => { focusClear.current = true; }}>{formatted}</MarkdownLinking> : formatted}
                         </MarkdownSearchTextContext.Provider>
                     </MarkdownSearchReveal.Provider>
                     <MarkdownSearchHighlights client={client} root={root} query={search?.count ? query : ""}

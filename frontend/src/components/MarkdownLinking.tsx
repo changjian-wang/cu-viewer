@@ -1,5 +1,6 @@
-import { useLayoutEffect, useRef, useState } from "react";
-import type { ReactNode } from "react";
+import { createContext, useLayoutEffect, useRef, useState } from "react";
+import type { ReactNode, RefCallback } from "react";
+import { createPortal } from "react-dom";
 import { markdownSourceRanges, textBoundary } from "../markdown/model";
 import type { MarkdownSourceBlock, MarkdownTextRun } from "../markdown/model";
 import { sameMarkdownRanges } from "../model/markdownSources";
@@ -10,6 +11,7 @@ import { ViewerIcon } from "./ViewerIcon";
 export const mappedMarkdownText = "[data-cu-markdown-text]";
 export const searchableMarkdownText = "[data-cu-markdown-search-text]";
 export const markdownTextPositions = new WeakMap<HTMLElement, { runs: readonly MarkdownTextRun[]; block: MarkdownSourceBlock }>();
+export const MarkdownLinkingContext = createContext<RefCallback<HTMLDivElement> | null>(null);
 
 export function textChild(element: HTMLElement): Text | undefined {
     const child = element.firstChild;
@@ -259,6 +261,7 @@ export function MarkdownLinking({ children, navigation, showLineBreaks, onLocate
     children: ReactNode; navigation: MarkdownSourceNavigation; showLineBreaks: boolean; onLocated: () => void;
 }) {
     const [root, setRoot] = useState<HTMLDivElement | null>(null);
+    const [locatorSlot, setLocatorSlot] = useState<HTMLDivElement | null>(null);
     const button = useRef<HTMLButtonElement>(null);
     const current = useRef(navigation);
     current.current = navigation;
@@ -416,20 +419,24 @@ export function MarkdownLinking({ children, navigation, showLineBreaks, onLocate
             navigation.onClear();
         }}
         tabIndex={-1}>
-        {children}
+        <MarkdownLinkingContext.Provider value={setLocatorSlot}>{children}</MarkdownLinkingContext.Provider>
         <div className="cu-markdown-highlight-fallback" aria-hidden="true" />
-        {showAction && position && <button ref={button} type="button" className="cu-json-source-trigger cu-markdown-locator"
-            aria-label={label} aria-disabled={checking || undefined} title={tooltip} style={{ left: position.x, top: position.y }}
-            onPointerEnter={cancelLeave} onPointerLeave={leave}
-            onFocus={cancelLeave}
-            onBlur={event => { if (!event.currentTarget.matches(":hover")) leave(); }}
-            onMouseDown={event => { event.preventDefault(); event.currentTarget.focus({ preventScroll: true }); }}
-            onClick={() => {
-                if (!preview || checking) return;
-                clearHover();
-                if (needsReveal) navigation.onLocate(preview);
-                else navigation.onPin(preview);
-                onLocated();
-            }}><ViewerIcon name="locate" /></button>}
+        {/* The viewport slot puts the floating button before links and disclosures in the tab order. */}
+        {locatorSlot && showAction && position && createPortal(
+            <button ref={button} type="button" className="cu-json-source-trigger cu-markdown-locator"
+                aria-label={label} aria-disabled={checking || undefined} title={tooltip} style={{ left: position.x, top: position.y }}
+                onPointerEnter={cancelLeave} onPointerLeave={leave}
+                onFocus={cancelLeave}
+                onBlur={event => { if (!event.currentTarget.matches(":hover")) leave(); }}
+                onMouseDown={event => { event.preventDefault(); event.currentTarget.focus({ preventScroll: true }); }}
+                onClick={() => {
+                    if (!preview || checking) return;
+                    clearHover();
+                    if (needsReveal) navigation.onLocate(preview);
+                    else navigation.onPin(preview);
+                    onLocated();
+                }}><ViewerIcon name="locate" /></button>,
+            locatorSlot,
+        )}
     </div>;
 }

@@ -9,7 +9,7 @@ import type { MarkdownDocumentClient } from "../markdown/client";
 import type { CuContent } from "../model/types";
 import type { LoadedSource } from "../source/source";
 import { SourceThumbnail } from "./SourceThumbnail";
-import { mappedMarkdownText, markdownTextPositions, searchableMarkdownText } from "./MarkdownLinking";
+import { MarkdownLinkingContext, mappedMarkdownText, markdownTextPositions, searchableMarkdownText } from "./MarkdownLinking";
 import { MarkdownSearchReveal } from "./MarkdownSearch";
 import { markdownReference, sliceTextRuns } from "../markdown/model";
 import type {
@@ -19,7 +19,6 @@ import type {
 export const MarkdownSourceContext = createContext<{ content: CuContent | undefined; source: LoadedSource | null }>({
     content: undefined, source: null,
 });
-export const MarkdownLinkingContext = createContext(false);
 export const MarkdownSearchTextContext = createContext(false);
 
 function MarkdownFigure({ id, alt }: { id: string | undefined; alt: string }) {
@@ -152,7 +151,7 @@ function copyMarkdown(event: ClipboardEvent<HTMLElement>): void {
 }
 
 export function MarkdownHtml({ client, nodes }: { client: MarkdownDocumentClient; nodes: readonly MarkdownNode[] }) {
-    const linkSource = useContext(MarkdownLinkingContext);
+    const linkSource = useContext(MarkdownLinkingContext) !== null;
     const searchable = useContext(MarkdownSearchTextContext);
     const components = useMemo(() => ({
         span: ({ node, ...properties }: ComponentProps<"span"> & ExtraProps) => {
@@ -200,6 +199,7 @@ function VirtualFlow({ client, flow, nested, showLineBreaks }: {
     client: MarkdownDocumentClient; flow: MarkdownFlowIndex; nested: boolean; showLineBreaks: boolean;
 }) {
     const scroll = useRef<HTMLDivElement>(null);
+    const locatorRef = useContext(MarkdownLinkingContext);
     const virtualizer = useVirtualizer<HTMLDivElement, HTMLDivElement>({
         count: flow.blocks.length,
         getScrollElement: () => scroll.current,
@@ -226,6 +226,7 @@ function VirtualFlow({ client, flow, nested, showLineBreaks }: {
     return <div ref={scroll} className={nested ? "cu-markdown-cell-scroll" : "cu-rich-result-scroll"}
         role="region" aria-label={nested ? "Long Markdown cell content" : "Markdown content"} tabIndex={0}
         data-markdown-flow={flow.id}>
+        {!nested && locatorRef && <div ref={locatorRef} />}
         <article className={nested ? "cu-markdown-cell-body" : "cu-markdown"}
             data-show-line-breaks={showLineBreaks ? "" : undefined}
             onCopy={!nested ? copyMarkdown : undefined}>
@@ -250,11 +251,12 @@ function VirtualFlow({ client, flow, nested, showLineBreaks }: {
 export const MarkdownFlow = memo(function MarkdownFlow({ client, flow, nested = false, showLineBreaks = false }: {
     client: MarkdownDocumentClient; flow: MarkdownFlowIndex; nested?: boolean; showLineBreaks?: boolean;
 }) {
-    const linking = useContext(MarkdownLinkingContext);
+    const locatorRef = useContext(MarkdownLinkingContext);
     if (flow.virtual) return <VirtualFlow client={client} flow={flow} nested={nested} showLineBreaks={showLineBreaks} />;
     return nested ? <StaticFlow client={client} flow={flow} /> :
         <div className="cu-rich-result-scroll" data-markdown-flow={flow.id}
-            tabIndex={linking ? 0 : undefined} role={linking ? "region" : undefined} aria-label={linking ? "Markdown content" : undefined}>
+            tabIndex={locatorRef ? 0 : undefined} role={locatorRef ? "region" : undefined} aria-label={locatorRef ? "Markdown content" : undefined}>
+            {locatorRef && <div ref={locatorRef} />}
             <article className="cu-markdown" data-show-line-breaks={showLineBreaks ? "" : undefined}
                 onCopy={copyMarkdown}>
                 <StaticFlow client={client} flow={flow} />

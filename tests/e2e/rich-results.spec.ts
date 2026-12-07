@@ -608,6 +608,45 @@ test("Markdown hover matches paragraphs or logical lines by original offset with
     await expect.poll(renderText).toBe("");
 });
 
+test("Markdown Tab reaches the hover locator before an offscreen disclosure", async ({ page }) => {
+    await page.getByLabel("Choose source file").setInputFiles(resolve("tests", "fixtures", "business-documents", "operations-review.pdf"));
+    await ready(page);
+    const markdown = "Locate this paragraph.\n\n" + "Filler paragraph.\n\n".repeat(60) +
+        "<details><summary>Later disclosure</summary><p>Folded text.</p></details>";
+    await uploadResult(page, syntheticResult(undefined, { contents: [{ kind: "document", unit: "inch", markdown,
+        pages: [
+            { pageNumber: 1, width: 8.5, height: 11, words: [
+                { content: "Locate", span: { offset: 0, length: 6 }, source: "D(1,1,1,0.5,0.15)" },
+            ] },
+            { pageNumber: 2, width: 8.5, height: 11 },
+        ],
+    }] }), "markdown-locator-focus.json");
+    const pane = page.getByRole("region", { name: "Extraction results" });
+    await pane.getByRole("tab", { name: "Markdown", exact: true }).click();
+    await page.getByRole("button", { name: "Next page", exact: true }).click();
+    await ready(page);
+
+    const viewport = pane.getByRole("region", { name: "Markdown content", exact: true });
+    const disclosure = viewport.locator("summary");
+    const locator = pane.getByRole("button", { name: "Locate in source and pin highlight", exact: true });
+    const pageNumber = page.getByRole("textbox", { name: "Page number" });
+    await expect(disclosure).not.toBeInViewport();
+    await viewport.focus();
+    await hoverMarkdown(viewport.getByText("Locate this paragraph.", { exact: true }), "Locate");
+    await expect(locator).toHaveAttribute("title", "Locate in source and pin highlight \u00b7 Page 1");
+    const scroll = await viewport.evaluate(element => element.scrollTop);
+
+    await page.keyboard.press("Tab");
+    await expect(locator).toBeFocused();
+    expect(await locator.evaluate(element => element.matches(":focus-visible"))).toBe(true);
+    await expect(viewport).toHaveJSProperty("scrollTop", scroll);
+    await expect(pageNumber).toHaveValue("2");
+
+    await page.keyboard.press("Enter");
+    await expect(pageNumber).toHaveValue("1");
+    await expect(page.getByTestId("markdown-source-overlay").locator('polygon[data-markdown-source="pinned"]')).toHaveCount(1);
+});
+
 test("Markdown locator stays inside the hovered table cell without covering text, and clears from the toolbar", async ({ page }) => {
     await page.getByLabel("Choose source file").setInputFiles(resolve("tests", "fixtures", "business-documents", "operations-review.pdf"));
     await ready(page);
@@ -818,8 +857,10 @@ test("Markdown selection locates offscreen words, pins exact text, and continues
     const markdownViewport = pane.getByRole("region", { name: "Markdown content", exact: true });
     await markdownViewport.focus();
     await page.keyboard.press("Tab");
-    await expect(pane.getByRole("link", { name: "Second" })).toBeFocused();
+    await expect(locator).toBeFocused();
     await page.keyboard.press("Tab");
+    await expect(pane.getByRole("link", { name: "Second" })).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
     await expect(locator).toBeFocused();
     await page.keyboard.press("Enter");
     await expect(pane.getByRole("group", { name: "Markdown toolbar", exact: true })
