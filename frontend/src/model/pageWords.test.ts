@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { indexMarkdownWords } from "./markdownSources";
+import { indexMarkdownSourceText, indexMarkdownWords } from "./markdownSources";
 import { parseCuResult } from "./parseCuResult";
 
 function result(words: unknown, apiVersion = "2025-11-01") {
@@ -123,6 +123,55 @@ describe("CU page word sources", () => {
         expect(check([{ start: first + 3, end: first + 4 }, { start: second, end: second + 1 }])).toEqual([[1, 10], [2, 40]]);
         expect(check([{ start: 0, end: first }, { start: markdown.length - 4, end: markdown.length }])).toEqual([]);
         expect(indexMarkdownWords(content, encoding, page => page === 1)?.([{ start: second, end: second + 4 }]).regions).toEqual([]);
+    });
+
+    it.each(["codePoint", "utf16", "utf8"])("maps current-page line and paragraph hits using %s spans", encoding => {
+        const markdown = "\u00e9\ud83d\ude00\n\nsame\n\nsame tail";
+        const first = markdown.indexOf("same"), second = markdown.lastIndexOf("same");
+        const offset = (end: number) => encoding === "utf8" ? Buffer.byteLength(markdown.slice(0, end)) :
+            encoding === "utf16" ? end : [...markdown.slice(0, end)].length;
+        const span = (start: number, end: number) => ({ offset: offset(start), length: offset(end) - offset(start) });
+        const raw = result(undefined);
+        const content = {
+            ...raw.contents[0], markdown,
+            pages: [
+                { pageNumber: 1, width: 100, height: 100, lines: [
+                    { content: "same", span: span(first, first + 4), source: "D(1,10,10,20,5)" },
+                ] },
+                { pageNumber: 2, width: 100, height: 100, lines: [
+                    { content: "same", span: span(second, second + 4), source: "D(2,10,10,20,5)" },
+                    { content: "bad page", span: span(first, first + 4), source: "D(1,40,10,20,5)" },
+                    { content: "bad span", span: { offset: -1, length: 4 }, source: "D(2,40,10,20,5)" },
+                    { content: "no geometry", span: span(first, first + 4) },
+                ] },
+            ],
+            paragraphs: [
+                { content: "same", span: span(first, first + 4), source: "D(1,10,10,30,15)" },
+                { content: "same tail", span: span(second, markdown.length), source: "D(2,10,10,30,15)" },
+            ],
+        };
+        const model = parseCuResult({ ...raw, stringEncoding: encoding, contents: [content] });
+        const hit = indexMarkdownSourceText(model.contents[0]!, model.stringEncoding);
+        if (!hit) throw new Error("Expected indexed source text.");
+        const mapped = (start: number, end: number, pageNumber: number, width: number, height: number) => ({
+            range: { start, end },
+            regions: [{ pageNumber, polygon: [{ x: 10, y: 10 }, { x: 10 + width, y: 10 },
+                { x: 10 + width, y: 10 + height }, { x: 10, y: 10 + height }] }],
+        });
+        expect(hit(1, { x: 20, y: 12 })).toEqual({
+            line: mapped(first, first + 4, 1, 20, 5), paragraph: mapped(first, first + 4, 1, 30, 15),
+        });
+        expect(hit(2, { x: 20, y: 12 })).toEqual({
+            line: mapped(second, second + 4, 2, 20, 5), paragraph: mapped(second, markdown.length, 2, 30, 15),
+        });
+        expect(hit(2, { x: 20, y: 23 })).toEqual({
+            line: undefined, paragraph: mapped(second, markdown.length, 2, 30, 15),
+        });
+        expect(hit(2, { x: 45, y: 12 })).toBeNull();
+        expect(model.issues).toEqual([
+            expect.objectContaining({ code: "source-page-mismatch", path: "/contents/0/pages/1/lines/1/source" }),
+            expect.objectContaining({ code: "invalid-line-span", path: "/contents/0/pages/1/lines/2/span" }),
+        ]);
     });
 
     it.each([

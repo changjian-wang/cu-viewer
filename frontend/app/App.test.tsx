@@ -9,6 +9,7 @@ vi.mock("../src/ContentUnderstandingResultViewer", () => ({
         <output data-testid="order">{JSON.stringify(props.fieldOrder) ?? "browser"}</output>
         <output data-testid="labels">{JSON.stringify(props.labels) ?? "none"}</output>
         <output data-testid="result">{JSON.stringify(props.result) ?? "none"}</output>
+        <output data-testid="theme">{props.theme?.mode ?? "browser"}</output>
         <button disabled={!props.onFieldOrderChange}
             onClick={() => props.onFieldOrderChange?.({ $root: ["/B", "/A"] })}>B first</button>
         <button disabled={!props.onFieldOrderChange}
@@ -16,6 +17,8 @@ vi.mock("../src/ContentUnderstandingResultViewer", () => ({
         <button disabled={!props.onFieldOrderChange} onClick={() => props.onFieldOrderChange?.({})}>Reset</button>
         <button disabled={!props.markdownLineBreaks?.onChange} aria-pressed={props.markdownLineBreaks?.enabled}
             onClick={() => props.markdownLineBreaks?.onChange?.(!props.markdownLineBreaks.enabled)}>Line breaks</button>
+        <button disabled={!props.theme?.onChange} onClick={() => props.theme?.onChange?.("light")}>Light theme</button>
+        {props.theme?.error && <p role="alert">{props.theme.error}</p>}
     </section>,
 }));
 
@@ -58,7 +61,40 @@ describe("CLI Markdown preference bridge", () => {
         expect(screen.queryByRole("alert")).toBeNull();
     });
 });
+
+describe("CLI Viewer theme preference bridge", () => {
+    it("restores the saved mode and keeps it if a change cannot be saved", async () => {
+        fetcher.mockResolvedValueOnce(json({ ...session, themeUrl: "./theme" }))
+            .mockResolvedValueOnce(json({})).mockResolvedValueOnce(json("dark"))
+            .mockResolvedValueOnce(new Response(null, { status: 500 }))
+            .mockResolvedValueOnce(new Response(null, { status: 204 }));
+        render(<App />);
+        const control = await screen.findByRole<HTMLButtonElement>("button", { name: "Light theme" });
+        const theme = screen.getByTestId("theme");
+        expect(theme.textContent).toBe("dark");
+        expect(fetcher).toHaveBeenCalledTimes(3);
+        fireEvent.click(control);
+        expect((await screen.findByRole("alert")).textContent).toContain("Viewer theme was not saved");
+        expect(theme.textContent).toBe("dark");
+        await waitFor(() => expect(control.disabled).toBe(false));
+        fireEvent.click(control);
+        await waitFor(() => expect(theme.textContent).toBe("light"));
+        expect(fetcher.mock.calls[4]?.[1]).toMatchObject({ method: "PUT", body: '"light"' });
+        expect(screen.queryByRole("alert")).toBeNull();
+    });
+});
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+it("keeps an analysis viewable without requesting or disclosing an invalid Schema URL", async () => {
+    fetcher.mockResolvedValueOnce(json({ source: session.source, name: session.name, result,
+        schemaUrl: "https://private-user:private-pass@other.example/schema/?sig=private-sig" }));
+    render(<App />);
+    await screen.findByRole("region", { name: "Viewer" });
+    const warning = screen.getByRole("alert");
+    expect(warning.textContent).toContain("Schema is unavailable");
+    expect(warning.textContent).not.toContain("private");
+    expect(fetcher).toHaveBeenCalledTimes(1);
+});
 
 describe("CLI viewer field-order bridge", () => {
     it.each(["https://another.example/archive-source/1/invoice.pdf", "./field-order"])(

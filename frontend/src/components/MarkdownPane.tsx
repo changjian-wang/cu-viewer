@@ -5,7 +5,8 @@ import { useMarkdownDocument, useMarkdownSnapshot } from "../markdown/client";
 import type { MarkdownDocumentClient } from "../markdown/client";
 import { MarkdownFlow, MarkdownSearchTextContext, MarkdownSourceContext } from "./MarkdownContent";
 import { MarkdownLinking } from "./MarkdownLinking";
-import { MarkdownSearchHighlights, MarkdownSearchReveal } from "./MarkdownSearch";
+import { MarkdownSearchHighlights } from "./MarkdownSearch";
+import { MarkdownSearchReveal } from "./markdownReveal";
 import { JsonMatchNavigation } from "./JsonMatchNavigation";
 import type { MarkdownSourceNavigation } from "../model/markdownSources";
 import type { MarkdownSearchMatch, MarkdownSearchTarget } from "../markdown/model";
@@ -13,16 +14,11 @@ import type { TextRange } from "../model/textSearch";
 import type { CuContent } from "../model/types";
 import type { LoadedSource } from "../source/source";
 import { MarkdownErrorBoundary, MarkdownFailure, RawMarkdown } from "./MarkdownRecovery";
+import { useMarkdownLineBreaks } from "../interaction/useMarkdownLineBreaks";
+import type { MarkdownLineBreaks } from "../interaction/useMarkdownLineBreaks";
 import { usePanelDismiss } from "../interaction/usePanelDismiss";
 
 export { MARKDOWN_STATIC_CHARACTERS } from "../markdown/model";
-
-const lineBreaksKey = "cu-viewer:markdown:show-line-breaks";
-
-export interface MarkdownLineBreaks {
-    enabled: boolean;
-    onChange?: (enabled: boolean) => void;
-}
 
 interface MarkdownPaneProps {
     markdown: string | undefined;
@@ -243,7 +239,8 @@ function MarkdownDocument({ client, pageIndex, onPageChange, lineBreaks, sourceN
                 <div className="cu-markdown-document" ref={setRoot}>
                     <MarkdownSearchReveal.Provider value={reveal}>
                         <MarkdownSearchTextContext.Provider value={Boolean(search?.count)}>
-                            {sourceNavigation ? <MarkdownLinking navigation={sourceNavigation} showLineBreaks={lineBreaks.enabled}
+                            {sourceNavigation ? <MarkdownLinking navigation={sourceNavigation} client={client} markdownPage={page}
+                                showLineBreaks={lineBreaks.enabled}
                                 onLocated={() => { focusClear.current = true; }}>{formatted}</MarkdownLinking> : formatted}
                         </MarkdownSearchTextContext.Provider>
                     </MarkdownSearchReveal.Provider>
@@ -276,27 +273,7 @@ export function MarkdownPane({ markdown, pageIndex, onPageChange, client, conten
     const [choice, setChoice] = useState({ markdown, page: 0 });
     const page = pageIndex ?? (choice.markdown === markdown ? choice.page : 0);
     const sourceContext = useMemo(() => ({ content, source: source ?? null }), [content, source]);
-    const [stored, setStored] = useState<{ enabled: boolean; error: string | null }>(() => {
-        if (lineBreaks || typeof window === "undefined") return { enabled: false, error: null };
-        try {
-            const value = window.localStorage.getItem(lineBreaksKey);
-            if (value !== null && value !== "true" && value !== "false") throw new Error("Expected a boolean setting.");
-            return { enabled: value === "true", error: null };
-        } catch (error) {
-            return { enabled: false, error: `Markdown preferences could not be read: ${String(error)}` };
-        }
-    });
-    const preference = lineBreaks ?? {
-        enabled: stored.enabled,
-        onChange: (enabled: boolean): void => {
-            try {
-                window.localStorage.setItem(lineBreaksKey, String(enabled));
-                setStored({ enabled, error: null });
-            } catch (error) {
-                setStored({ enabled: stored.enabled, error: `Markdown preferences were not saved: ${String(error)}` });
-            }
-        },
-    };
+    const preference = useMarkdownLineBreaks(lineBreaks);
     if (markdown === undefined || !markdown.trim() || !document) {
         return <div className="cu-state">
             <h2>No Markdown returned</h2>
@@ -304,7 +281,7 @@ export function MarkdownPane({ markdown, pageIndex, onPageChange, client, conten
         </div>;
     }
     return <MarkdownSourceContext.Provider value={sourceContext}>
-        {!lineBreaks && stored.error && <div className="cu-inline-error" role="alert">{stored.error}</div>}
+        {preference.error && <div className="cu-inline-error" role="alert">{preference.error}</div>}
         <MarkdownDocument key={document.identity} client={document} pageIndex={page} lineBreaks={preference}
             sourceNavigation={sourceNavigation} onSearchSource={onSearchSource} onPageChange={next => {
             setChoice({ markdown, page: next });

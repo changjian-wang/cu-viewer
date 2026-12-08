@@ -1,8 +1,9 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { CuPoint } from "../model/types";
 import { ViewerIcon } from "./ViewerIcon";
 import type { ViewerIconName } from "./ViewerIcon";
+import { ViewerColorSchemeContext } from "../interaction/viewerTheme";
 
 export interface MenuAction {
     label: string;
@@ -17,6 +18,7 @@ export function ActionMenu({ id, label, anchor, actions, onClose, kind = "docume
     onClose: (restoreFocus: boolean) => void;
     kind?: "document" | "value";
 }) {
+    const scheme = useContext(ViewerColorSchemeContext);
     const menu = useRef<HTMLDivElement>(null);
     const focused = useRef(false);
     const close = useRef(onClose);
@@ -56,6 +58,7 @@ export function ActionMenu({ id, label, anchor, actions, onClose, kind = "docume
         return () => anchor.ownerDocument.removeEventListener("pointerdown", outside);
     }, [anchor]);
     return createPortal(<div id={id} role="menu" aria-label={label} className={`cu-viewer-menu cu-viewer-popup cu-${kind}-menu`} ref={menu}
+        data-cu-theme={scheme}
         style={{ left: position?.x, top: position?.y, visibility: position ? "visible" : "hidden" }}
         onBlur={event => {
             if (!event.currentTarget.contains(event.relatedTarget) && event.relatedTarget !== anchor) close.current(false);

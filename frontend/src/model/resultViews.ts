@@ -9,6 +9,7 @@ export const RESULT_TABS = [
     { id: "signatures", label: "Signatures" },
     { id: "info", label: "Info" },
     { id: "result", label: "Result" },
+    { id: "schema", label: "Schema" },
 ] as const;
 
 export type ResultTab = typeof RESULT_TABS[number];
@@ -24,6 +25,7 @@ export function availableResultTabs(
     apiVersion?: CuApiVersion,
     hasLabels = false,
     markdownInSource = false,
+    hasSchema = false,
 ) {
     const available: Record<ResultView, boolean> = {
         fields: hasLabels || (content?.fields.length ?? 0) > 0,
@@ -33,6 +35,7 @@ export function availableResultTabs(
         signatures: apiVersion === "2026-06-01-preview" && (content?.signatures?.length ?? 0) > 0,
         info: resultInfoEntries(result).length > 0,
         result: result !== undefined,
+        schema: hasSchema,
     };
     return RESULT_TABS.filter(tab => available[tab.id]);
 }

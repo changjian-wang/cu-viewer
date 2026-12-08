@@ -1,9 +1,8 @@
-import { createContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { MarkdownDocumentClient } from "../markdown/client";
 import type { MarkdownSearchMatch, MarkdownSearchTarget, MarkdownSearchWindow } from "../markdown/model";
 import { registerMarkdownHighlight, searchableMarkdownText, textChild } from "./MarkdownLinking";
-
-export const MarkdownSearchReveal = createContext<MarkdownSearchTarget | null>(null);
+import { openMatchDisclosures, revealSearchRange } from "./markdownReveal";
 
 type Paint = (ranges: Range[]) => void;
 
@@ -29,26 +28,6 @@ function paintBoxes(layer: HTMLDivElement, viewport: HTMLElement, passive: Range
     layer.replaceChildren(...boxes(passive, "passive"), ...boxes(active, "active"));
 }
 
-function openMatchDisclosures(range: Range, root: HTMLElement): void {
-    let child = range.startContainer;
-    for (let element = child.parentElement; element && element !== root; child = element, element = element.parentElement) {
-        if (element instanceof HTMLDetailsElement && !element.open && element.querySelector(":scope > summary") !== child) {
-            element.open = true;
-        }
-    }
-}
-
-function revealRange(range: Range, root: HTMLElement): void {
-    for (let element = range.startContainer.parentElement; element && element !== root; element = element.parentElement) {
-        if (!element.matches(".cu-rich-result-scroll, .cu-markdown-table-scroll, .cu-markdown-cell-scroll, pre, .cu-source-pane")) continue;
-        const box = element.getBoundingClientRect(), hit = range.getBoundingClientRect();
-        if (hit.top < box.top + 12 || hit.bottom > box.top + element.clientHeight - 12) {
-            element.scrollTop += hit.top - box.top - Math.max(12, (element.clientHeight - hit.height) / 2);
-        }
-        if (hit.left < box.left || hit.right > box.left + element.clientWidth) element.scrollLeft += hit.left - box.left - 8;
-    }
-}
-
 export function MarkdownSearchHighlights({ client, root, query, match, reveal }: {
     client: MarkdownDocumentClient; root: HTMLDivElement | null; query: string; match: MarkdownSearchMatch | null;
     reveal: MarkdownSearchTarget | null;
@@ -67,7 +46,7 @@ export function MarkdownSearchHighlights({ client, root, query, match, reveal }:
         const passive: Paint | undefined = registry && highlight ? registerMarkdownHighlight(registry, highlight, "cu-markdown-search", 2) : undefined;
         const active: Paint | undefined = registry && highlight ? registerMarkdownHighlight(registry, highlight, "cu-markdown-search-active", 3) : undefined;
         let request: AbortController | undefined, frame = 0, idsKey = "", matches: MarkdownSearchWindow = [];
-        const render = (elements: readonly HTMLElement[]): void => {
+        const render = (elements: readonly Element[]): void => {
             const byText = new Map<number, MarkdownSearchWindow[number][]>();
             for (const hit of matches) {
                 const group = byText.get(hit.text) ?? [];
@@ -79,7 +58,8 @@ export function MarkdownSearchHighlights({ client, root, query, match, reveal }:
             const anchors: Range[] = [];
             let primary: Range | null = null;
             for (const element of elements) {
-                const id = Number(element.dataset.cuMarkdownSearchText), offset = Number(element.dataset.cuMarkdownSearchOffset);
+                const id = Number(element.getAttribute("data-cu-markdown-search-text"));
+                const offset = Number(element.getAttribute("data-cu-markdown-search-offset"));
                 const text = textChild(element);
                 if (!text) continue;
                 for (const hit of byText.get(id) ?? []) {
@@ -99,16 +79,16 @@ export function MarkdownSearchHighlights({ client, root, query, match, reveal }:
             if (anchor && target && handled.current !== target) {
                 handled.current = target;
                 for (const range of selected) openMatchDisclosures(range, root);
-                revealRange(anchor, root);
+                revealSearchRange(anchor, root);
             }
             passive?.(ordinary); active?.(selected);
             if (!active) paintBoxes(overlay, root, ordinary, selected);
         };
-        const elements = (): HTMLElement[] => [...root.querySelectorAll<HTMLElement>(searchableMarkdownText)];
+        const elements = (): Element[] => [...root.querySelectorAll(searchableMarkdownText)];
         const update = (): void => {
             frame = 0;
             const mounted = elements();
-            const ids = [...new Set(mounted.map(node => Number(node.dataset.cuMarkdownSearchText)))];
+            const ids = [...new Set(mounted.map(node => Number(node.getAttribute("data-cu-markdown-search-text"))))];
             const key = ids.join(",");
             if (key === idsKey) { render(mounted); return; }
             idsKey = key;

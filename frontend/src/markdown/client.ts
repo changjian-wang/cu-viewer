@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useSyncExternalStore } from "react";
+import type { TextRange } from "../model/textSearch";
 import type {
     MarkdownBlock, MarkdownDocumentIndex, MarkdownFlowIndex, MarkdownNode, MarkdownRequest, MarkdownResponse,
-    MarkdownSearchResult, MarkdownSearchWindow, MarkdownTableIndex, MarkdownTableRange, MarkdownTableWindow,
+    MarkdownRevealTarget, MarkdownSearchResult, MarkdownSearchWindow, MarkdownTableIndex, MarkdownTableRange, MarkdownTableWindow,
 } from "./model";
 
 export type MarkdownSnapshot =
@@ -14,6 +15,7 @@ type Query =
     | { type: "flow" | "table"; id: string }
     | { type: "rows"; id: string; range: MarkdownTableRange }
     | { type: "search"; query: string; ordinal: number }
+    | { type: "sourceTarget"; page: number; range: TextRange }
     | { type: "searchWindow"; query: string; ids: readonly number[] };
 
 let nextIdentity = 0;
@@ -78,16 +80,20 @@ function window(value: unknown): value is MarkdownTableWindow {
         integer(value.columnStart) && integer(value.columnEnd) && cells(value.headers) && cells(value.cells);
 }
 
-function searchResult(value: unknown): value is MarkdownSearchResult {
-    if (!record(value) || !integer(value.count)) return false;
-    if (!value.count) return value.match === null;
-    if (!record(value.match) || !integer(value.match.start) || !record(value.match.target)) return false;
-    const { target, ranges } = value.match;
-    return integer(target.page) && integer(target.block) && integer(target.text) && integer(target.offset) &&
+function revealTarget(target: unknown): target is MarkdownRevealTarget {
+    return record(target) && integer(target.page) && integer(target.block) &&
         Array.isArray(target.tables) && target.tables.every((part: unknown) => record(part) && typeof part.id === "string" &&
             integer(part.column) && (part.part === "body" ? integer(part.row) :
                 (part.part === "header" || part.part === "caption") && part.row === null)) &&
-        (target.cell === undefined || (record(target.cell) && typeof target.cell.id === "string" && integer(target.cell.block))) &&
+        (target.cell === undefined || (record(target.cell) && typeof target.cell.id === "string" && integer(target.cell.block)));
+}
+
+function searchResult(value: unknown): value is MarkdownSearchResult {
+    if (!record(value) || !integer(value.count)) return false;
+    if (!value.count) return value.match === null;
+    if (!record(value.match) || !integer(value.match.start)) return false;
+    const { target, ranges } = value.match;
+    return record(target) && integer(target.text) && integer(target.offset) && revealTarget(target) &&
         Array.isArray(ranges) && ranges.every((range: unknown) =>
             record(range) && integer(range.start) && integer(range.end) && range.start < range.end);
 }
@@ -103,6 +109,7 @@ function response(value: unknown): value is MarkdownResponse {
         case "table": return table(value.table);
         case "rows": return window(value.window);
         case "search": return searchResult(value.result);
+        case "sourceTarget": return value.target === null || revealTarget(value.target);
         case "searchWindow": return Array.isArray(value.matches) && value.matches.every((match: unknown) => record(match) &&
             integer(match.text) && integer(match.start) && integer(match.length) && match.length > 0 && integer(match.matchStart));
         default: return false;
@@ -315,6 +322,13 @@ export class MarkdownDocumentClient {
         const reply = await this.query({ type: "searchWindow", query, ids }, signal);
         if (reply.type !== "searchWindow") throw new Error("The Markdown worker returned the wrong search window response.");
         return reply.matches;
+    }
+
+    async sourceTarget(page: number, range: TextRange, signal: AbortSignal): Promise<MarkdownRevealTarget | null> {
+        const reply = await this.query({ type: "sourceTarget", page, range }, signal);
+        if (reply.type !== "sourceTarget") throw new Error("The Markdown worker returned the wrong source target response.");
+        if (reply.target && reply.target.page !== page) throw new Error("The Markdown source target belongs to another page.");
+        return reply.target;
     }
 
     private stop(error: Error): void {

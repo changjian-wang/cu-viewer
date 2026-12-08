@@ -25,6 +25,9 @@ interface JsonPaneProps {
     viewState?: JsonPaneState;
     sourceNavigation?: JsonSourceNavigation | undefined;
     fieldPath?: string | undefined;
+    fieldRequest?: number | undefined;
+    fieldActions?: React.ComponentProps<typeof PagedJsonTree>["fieldActions"];
+    schema?: boolean;
 }
 
 function revealJsonPath(state: JsonPaneState, ancestors: JsonSearchMatch["ancestors"], fieldPath?: string): void {
@@ -42,7 +45,7 @@ function revealJsonElement(scroll: HTMLElement, target: HTMLElement, section = t
     if (hit.left < bounds.left || hit.right > bounds.left + scroll.clientWidth) scroll.scrollLeft += hit.left - bounds.left - 8;
 }
 
-export function JsonPane({ value, viewState, sourceNavigation, fieldPath }: JsonPaneProps) {
+export function JsonPane({ value, viewState, sourceNavigation, fieldPath, fieldRequest, fieldActions, schema = false }: JsonPaneProps) {
     const inspection = useMemo(() => inspectJson(value), [value]);
     const ownState = useMemo<JsonPaneState>(() => ({
         tree: { nodes: new Map(), expansion: "root" }, scroll: { top: 0, left: 0 }, validation: null,
@@ -51,7 +54,7 @@ export function JsonPane({ value, viewState, sourceNavigation, fieldPath }: Json
     const [, refresh] = useReducer((version: number) => version + 1, 0);
     const viewport = useRef<HTMLDivElement | null>(null);
     const scrollToMatch = useRef(false);
-    const [locatedField, setLocatedField] = useState<{ state: JsonPaneState; path: string } | null>(null);
+    const [locatedField, setLocatedField] = useState<{ state: JsonPaneState; path: string; request: number | undefined } | null>(null);
     const locatedPath = locatedField?.state === state && locatedField.path === fieldPath ? fieldPath : undefined;
     const attach = useCallback((element: HTMLDivElement | null): void => {
         if (viewport.current) state.scroll = { top: viewport.current.scrollTop, left: viewport.current.scrollLeft };
@@ -92,13 +95,13 @@ export function JsonPane({ value, viewState, sourceNavigation, fieldPath }: Json
     useLayoutEffect(() => {
         if (!ready || !fieldPath) return;
         const node = locateJsonNode(value, fieldPath);
-        if (!node || !isJsonContainer(node.value)) {
-            console.warn("The selected field could not be located in the original result.");
+        if (!node) {
+            console.warn("The selected field could not be located in the JSON.");
             return;
         }
-        revealJsonPath(state, node.ancestors, fieldPath);
-        setLocatedField({ state, path: fieldPath });
-    }, [ready, value, fieldPath, state]);
+        revealJsonPath(state, node.ancestors, isJsonContainer(node.value) ? fieldPath : undefined);
+        setLocatedField({ state, path: fieldPath, request: fieldRequest });
+    }, [ready, value, fieldPath, fieldRequest, state]);
     useEffect(() => {
         if (!pending || !ready) return;
         const previousTree = state.tree;
@@ -132,7 +135,7 @@ export function JsonPane({ value, viewState, sourceNavigation, fieldPath }: Json
         const scroll = viewport.current;
         const target = scroll?.querySelector<HTMLElement>("[data-json-field-located]");
         if (scroll && target) revealJsonElement(scroll, target, target.closest("li") ?? target);
-    }, [locatedPath]);
+    }, [locatedPath, locatedField?.request]);
     const changeQuery = (text: string): void => {
         setLocatedField(null);
         state.search = { query: text, position: 0 };
@@ -163,8 +166,9 @@ export function JsonPane({ value, viewState, sourceNavigation, fieldPath }: Json
         refresh();
     };
     const searchStatus = search?.error ? "Search failed" : index ? "No matches" : "Searching...";
-    const toolbar = <footer className="cu-fields-review-footer cu-aligned-search-footer cu-json-toolbar" role="group" aria-label="Result JSON toolbar">
-        <label className="cu-search-box"><ViewerIcon name="search" /><input type="search" aria-label="Search result JSON"
+    const toolbar = <footer className="cu-fields-review-footer cu-aligned-search-footer cu-json-toolbar" role="group"
+        aria-label={schema ? "Schema JSON toolbar" : "Result JSON toolbar"}>
+        <label className="cu-search-box"><ViewerIcon name="search" /><input type="search" aria-label={schema ? "Search schema JSON" : "Search result JSON"}
             placeholder="Search JSON..." title="Find literal text in original JSON keys and values."
             value={query} disabled={!ready} onChange={event => changeQuery(event.target.value)}
             onKeyDown={event => {
@@ -206,7 +210,7 @@ export function JsonPane({ value, viewState, sourceNavigation, fieldPath }: Json
         <div className="cu-rich-result-scroll" ref={attach} onScroll={event => {
             state.scroll = { top: event.currentTarget.scrollTop, left: event.currentTarget.scrollLeft };
         }}><PagedJsonTree value={value} state={state.tree} match={match} onViewString={onViewString}
-            locatedPath={locatedPath} sourceNavigation={sourceNavigation} /></div>
+            locatedPath={locatedPath} sourceNavigation={sourceNavigation} fieldActions={fieldActions} schema={schema} /></div>
         {toolbar}
         {stringChoice && stringChoice.root === value && <JsonStringDialog key={stringChoice.selection.path}
             selection={stringChoice.selection} onClose={closeString} />}

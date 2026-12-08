@@ -5,6 +5,7 @@ import remarkGfm from "remark-gfm";
 import remarkRehype from "remark-rehype";
 import rehypeRaw from "rehype-raw";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
+import { inlineMathHandlers, remarkInlineMath, renderInlineMath } from "./inlineMath";
 import { annotateSoftBreaks, remarkSoftBreaks, softBreakHandlers } from "./softBreaks";
 import { attachSourcePositions, remarkSourcePositions, sourcePositionHandlers } from "./sourcePositions";
 import type { MarkdownPositionHints } from "./sourcePositions";
@@ -156,7 +157,9 @@ function span(value: unknown, maximum: number, zeroMeansRest = false): number {
 
 function fragments(node: MarkdownNode): Fragment[] {
     const size = statistics([node]);
-    if (node.type === "element" && node.data?.cuMarkdownTable) return [{ node, ...size, before: false, after: false }];
+    if (node.type === "element" && (node.data?.cuMarkdownTable || node.tagName === "math")) {
+        return [{ node, ...size, before: false, after: false }];
+    }
     if (size.characters <= MARKDOWN_FRAGMENT_CHARACTERS && size.nodes <= MARKDOWN_FRAGMENT_NODES) {
         return [{ node, ...size, before: false, after: false }];
     }
@@ -264,7 +267,7 @@ export class ParsedMarkdownDocument {
 
     private partition(node: MarkdownNode, fallback: number): Map<number, MarkdownNode[]> {
         const page = this.sourcePage(node, fallback);
-        if (node.type === "text") return new Map([[page, [node]]]);
+        if (node.type === "text" || node.tagName === "math") return new Map([[page, [node]]]);
         if (node.tagName === "table") return this.partitionTable(node, page);
         const grouped = new Map<number, MarkdownNode[]>();
         let currentPage = page;
@@ -521,9 +524,9 @@ export class ParsedMarkdownDocument {
 export async function parseMarkdownDocument(markdown: string): Promise<ParsedMarkdownDocument> {
     const softBreakOffsets = new Set<number>();
     const positions: MarkdownPositionHints = { prefixes: new Map(), fences: new Map(), code: new Map(), html: [], hardEnds: new Set() };
-    const processor = unified().use(remarkParse).use(remarkSoftBreaks, softBreakOffsets).use(remarkGfm)
+    const processor = unified().use(remarkParse).use(remarkInlineMath, markdown).use(remarkSoftBreaks, softBreakOffsets).use(remarkGfm)
         .use(remarkSourcePositions, positions)
-        .use(remarkRehype, { allowDangerousHtml: true, handlers: { ...softBreakHandlers, ...sourcePositionHandlers } })
+        .use(remarkRehype, { allowDangerousHtml: true, handlers: { ...softBreakHandlers, ...sourcePositionHandlers, ...inlineMathHandlers } })
         .use(rehypeRaw, { tagfilter: true });
     const raw = await processor.run(processor.parse(markdown));
     const breaks = pageBreaks(raw, markdown);
@@ -531,6 +534,7 @@ export async function parseMarkdownDocument(markdown: string): Promise<ParsedMar
     const sanitized = await unified().use(rehypeSanitize, markdownSchema).run(raw);
     applyPresentationPolicy(sanitized);
     attachSourcePositions(sanitized, markdown, positions);
+    renderInlineMath(sanitized, markdown);
     const document = new ParsedMarkdownDocument(breaks, sanitized, markdown);
     document.getSearchCorpus();
     return document;

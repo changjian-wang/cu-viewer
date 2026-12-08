@@ -32,6 +32,49 @@ function textLeaves(nodes: readonly MarkdownNode[]): Extract<MarkdownNode, { typ
 }
 
 describe("background Markdown document model", () => {
+    it("renders TiP-style inline math in prose and HTML table cells with searchable source ranges", async () => {
+        const acid = String.raw`$\mathrm{H_2SO_4}$`;
+        const markdown = `${"x".repeat(MARKDOWN_STATIC_CHARACTERS)}\n\n<!-- PageBreak -->\n\n` +
+            String.raw`**Formula:** $E = mc^2$, $\mathbf{25m^2}$ and $x*y*z$.` +
+            `\nNext line.\n\n<table><tr><td>Uses ${acid} etch</td></tr></table>`;
+        const document = await parseMarkdownDocument(markdown);
+        expect(elements(pageNodes(document, document.index.pages[0])).some(node => node.tagName === "math")).toBe(false);
+        const nodes = pageNodes(document, document.index.pages[1]);
+        const formulas = elements(nodes).filter(node => node.tagName === "math");
+        expect(formulas).toHaveLength(4);
+        const all = elements(nodes);
+        expect(all.filter(node => node.tagName === "msup").map(node => text(node.children.filter(
+            (child): child is MarkdownNode => child.type === "element" || child.type === "text")))).toEqual(["c2", "m2"]);
+        expect(all.filter(node => node.tagName === "msub")).toHaveLength(2);
+        expect(all.find(node => node.tagName === "td")?.children).toContain(formulas[3]);
+        expect(all.filter(node => node.tagName === "mo").map(node => text(node.children.filter(
+            (child): child is MarkdownNode => child.type === "element" || child.type === "text")))).toEqual(["=", "\u2217", "\u2217"]);
+        expect(all.some(node => node.tagName === "annotation")).toBe(false);
+        expect(softBreakText(nodes)).toEqual([".[\n]Next line."]);
+        const match = await document.getSearchCorpus().search("H2SO4", 0, new AbortController().signal);
+        const start = markdown.indexOf(acid);
+        expect(match).toMatchObject({ count: 1, match: { target: { page: 1 }, ranges: [{ start, end: start + acid.length }] } });
+    });
+
+    it("keeps currency, escaped and code dollars literal and refuses active TeX markup", async () => {
+        const markdown = [
+            String.raw`Prices $450.00 and $399.00. Then $2^3$ and \$escaped\$.`,
+            "`$code$` and $$display$$.",
+            String.raw`<pre>$code^2$</pre>`,
+            String.raw`[Safe link](https://example.invalid/) and $\htmlClass{bad}{x}$ and $\href{https://untrusted.invalid}{x}$.`,
+        ].join("\n\n");
+        const document = await parseMarkdownDocument(markdown);
+        const nodes = pageNodes(document, document.index.pages[0]);
+        const all = elements(nodes);
+        expect(all.filter(node => node.tagName === "msup")).toHaveLength(1);
+        expect(text(nodes)).toContain("Prices $450.00 and $399.00. Then 23 and $escaped$.");
+        expect(text(nodes)).toContain("$code$ and $$display$$.");
+        expect(text(nodes)).toContain("$code^2$");
+        expect(text(nodes)).toContain(String.raw`$\htmlClass{bad}{x}$`);
+        expect(all.filter(node => node.tagName === "a").map(node => node.properties.href)).toEqual(["https://example.invalid/"]);
+        expect(all.some(node => node.properties.className?.includes("bad"))).toBe(false);
+    });
+
     it("searches rendered text across formatting and CRLF, and preserves exact source occurrence offsets", async () => {
         const markdown = "**Alpha**\r\n[Beta](https://example.invalid/hidden)\r\n\r\nALPHA   beta\r\n\r\n" +
             "alpha<br>beta\r\n\r\n`Literal ** stars`\r\n\r\n&amp; x";
@@ -67,6 +110,20 @@ describe("background Markdown document model", () => {
         expect((await corpus.search("Later cell", 0, signal)).match?.target).toMatchObject({
             page: 1, tables: [{ part: "body", row: 0, column: 0 }],
         });
+    });
+
+    it("finds source-overlapping virtual locations on the requested page, including repeated table headers", async () => {
+        const markdown = "x".repeat(54_000) + "\n\n<table><tr><th>Repeated heading</th></tr><tr><td>Same text</td></tr>\n" +
+            "<!-- PageBreak -->\n<tr><td><strong>Same text</strong></td></tr></table>";
+        const document = await parseMarkdownDocument(markdown);
+        expect(document.index.pages).toHaveLength(2);
+        const corpus = document.getSearchCorpus();
+        const span = (text: string, start = markdown.indexOf(text)) => ({ start, end: start + text.length });
+        const second = span("Same text", markdown.lastIndexOf("Same text"));
+        expect(corpus.sourceTarget(0, second)).toBeNull();
+        expect(corpus.sourceTarget(1, second)).toMatchObject({ page: 1, tables: [{ part: "body", row: 0, column: 0 }] });
+        expect(corpus.sourceTarget(1, span("Repeated heading"))).toMatchObject({ page: 1, tables: [{ part: "header" }] });
+        expect(corpus.sourceTarget(1, span("<strong>"))).toBeNull();
     });
 
     it("marks actual paragraph, list and quote soft breaks, not character references or other line endings", async () => {

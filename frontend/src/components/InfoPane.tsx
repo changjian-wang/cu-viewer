@@ -1,10 +1,11 @@
-import { Fragment, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useContext, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { inspectJson } from "../model/resultLimits";
 import { resultInfoEntries } from "../model/resultInfo";
 import type { ResultInfoEntry } from "../model/resultInfo";
 import { ViewerIcon } from "./ViewerIcon";
 import { ExpansionSettings } from "./ExpansionSettings";
+import { ViewerColorSchemeContext } from "../interaction/viewerTheme";
 
 interface InfoRow extends ResultInfoEntry {
     label: string;
@@ -76,6 +77,7 @@ function tokenSummaryParts(counters: readonly [string, number][]): TokenSummaryP
 }
 
 function InfoTokenSummary({ counters, onExpand }: { counters: readonly [string, number][]; onExpand: () => void }) {
+    const scheme = useContext(ViewerColorSchemeContext);
     const parts = useMemo(() => tokenSummaryParts(counters), [counters]);
     const text = parts.map(part => `${part.separator}${part.name}${part.detail}`).join("");
     const tooltipId = useId();
@@ -137,7 +139,7 @@ function InfoTokenSummary({ counters, onExpand }: { counters: readonly [string, 
             </Fragment>)}</span>
         </button>
         {anchor && createPortal(<div id={tooltipId} ref={tooltip} role="tooltip" aria-label="Token usage"
-            className="cu-viewer-popup cu-info-token-tooltip"
+            className="cu-viewer-popup cu-info-token-tooltip" data-cu-theme={scheme}
             style={{ left: position?.left, top: position?.top, visibility: position ? "visible" : "hidden" }}
             onMouseLeave={event => {
                 if (anchor.ownerDocument.activeElement !== anchor &&

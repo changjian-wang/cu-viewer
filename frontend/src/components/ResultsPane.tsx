@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { CuContent, CuField, CuParseIssue } from "../model/types";
 import { fieldLabel, fieldRegions, flattenFields } from "../interaction/interaction";
 import { applyObjectExpansion, defaultReviewSettings, copyValue } from "../interaction/reviewFields";
@@ -9,9 +9,11 @@ import type { TableFieldLocation } from "../interaction/tableFields";
 import type { useReviewPreferences } from "../interaction/useReviewPreferences";
 import { isFieldView } from "../model/resultViews";
 import type { ResultTab, ResultView } from "../model/resultViews";
+import { indexSchemaFields, resultFieldValuePath, schemaResultInstance } from "../model/schemaFields";
+import type { AnalyzerDefinitionLoader } from "../model/schemaFields";
 import type { LoadedSource } from "../source/source";
 import { LazyMarkdownPane } from "./LazyMarkdownPane";
-import type { MarkdownLineBreaks } from "./MarkdownPane";
+import type { MarkdownLineBreaks } from "../interaction/useMarkdownLineBreaks";
 import type { MarkdownSourceNavigation } from "../model/markdownSources";
 import type { TextRange } from "../model/textSearch";
 import { ResultTabs } from "./ResultTabs";
@@ -34,6 +36,9 @@ const InfoPane = lazy(() => import("./InfoPane").then(module => ({ default: modu
 
 interface ResultsPaneProps {
     result: unknown;
+    loadAnalyzerDefinition?: AnalyzerDefinitionLoader | undefined;
+    linkedFieldRequest?: number | undefined;
+    onSelectLinkedField?: (field: CuField) => void;
     tabs: readonly ResultTab[];
     jsonContext?: object;
     jsonSourceNavigation?: JsonSourceNavigation | undefined;
@@ -79,12 +84,75 @@ interface ResultsPaneProps {
     onDismissPreview?: () => void;
 }
 
+type SchemaEntry = { status: "loading"; controller: AbortController } |
+    { status: "ready"; definition: object; viewState: JsonPaneState } |
+    { status: "error"; message: string };
+
+function initialJsonView(): JsonPaneState {
+    return { tree: { nodes: new Map(), expansion: "root" }, scroll: { top: 0, left: 0 }, validation: null };
+}
+
 export function ResultsPane(props: ResultsPaneProps) {
-    const jsonState = useMemo<JsonPaneState>(() => ({
-        tree: { nodes: new Map(), expansion: "root" }, scroll: { top: 0, left: 0 }, validation: null,
-    }), [props.result, props.jsonContext]);
+    const jsonState = useMemo(initialJsonView, [props.result, props.jsonContext]);
     const [jsonFieldReveal, setJsonFieldReveal] = useState<{ context: object; field: CuField; path: string } | null>(null);
     const fieldSelectionForResult = useRef<CuField | null>(null);
+    const { loadAnalyzerDefinition, contentIndex, linkedFieldRequest } = props;
+    const schemaEntries = useMemo(() => new Map<number, SchemaEntry>(), [loadAnalyzerDefinition, props.result]);
+    const [, refreshSchema] = useReducer((version: number) => version + 1, 0);
+    useEffect(() => () => {
+        for (const entry of schemaEntries.values()) if (entry.status === "loading") entry.controller.abort();
+    }, [schemaEntries]);
+    const schema = schemaEntries.get(contentIndex);
+    const definition = schema?.status === "ready" ? schema.definition : undefined;
+    const schemaFields = useMemo(() => definition ? indexSchemaFields(definition, props.content?.fields ?? []) : undefined,
+        [definition, props.content]);
+    const resultFields = useMemo(() => loadAnalyzerDefinition && props.content
+        ? new Map(flattenFields(props.content.fields).map(field => [resultFieldValuePath(field), field])) : undefined,
+    [loadAnalyzerDefinition, props.content]);
+    const extracted = props.selected?.origin === "label" ? props.comparison?.byFieldId.get(props.selected.id)?.extracted ?? null : props.selected;
+    const [missingField, setMissingField] = useState<{ definition: unknown; contentIndex: number; path: string } | null>(null);
+    const missingPath = missingField && missingField.definition === definition && missingField.contentIndex === contentIndex && !props.selected ?
+        missingField.path : undefined;
+    const schemaPath = extracted ? schemaFields?.byResult.get(extracted.path) : missingPath;
+    let schemaNotice: string | undefined;
+    if (props.view === "schema" && definition) {
+        if (missingPath) schemaNotice = "This schema field has no extracted instance in the current content.";
+        else if (props.selected && !props.selected.detailView && !schemaPath) {
+            schemaNotice = "The selected field has no matching extracted field definition.";
+        } else if (schemaPath && extracted) {
+            if (!extracted.hasValue) schemaNotice = "No value was extracted for this field.";
+            else if (!fieldRegions(extracted).some(region => props.isPageAvailable(region.pageNumber))) {
+                schemaNotice = "This field has no available source region in the current preview.";
+            }
+        }
+    }
+    const extractSchema = (): void => {
+        const current = schemaEntries.get(contentIndex);
+        if (!loadAnalyzerDefinition || current?.status === "loading" || current?.status === "ready") return;
+        const controller = new AbortController();
+        schemaEntries.set(contentIndex, { status: "loading", controller });
+        refreshSchema();
+        void loadAnalyzerDefinition(contentIndex, controller.signal).then(definition => {
+            if (!controller.signal.aborted) {
+                schemaEntries.set(contentIndex, { status: "ready", definition, viewState: initialJsonView() });
+                refreshSchema();
+            }
+        }).catch((failure: unknown) => {
+            if (!controller.signal.aborted) {
+                schemaEntries.set(contentIndex, { status: "error", message: failure instanceof Error ?
+                    failure.message : "The analyzer definition could not be loaded." });
+                refreshSchema();
+            }
+        });
+    };
+    const selectSchemaField = (path: string): void => {
+        const candidates = schemaFields?.byDefinition.get(path);
+        if (!candidates || !props.onSelectLinkedField) throw new Error("The selected analyzer field is not available.");
+        const field = schemaResultInstance(candidates, extracted, props.isPageAvailable);
+        setMissingField(field ? null : { definition, contentIndex, path });
+        if (field) props.onSelectLinkedField(field);
+        else props.onClear();
+    };
     const content = isFieldView(props.view) ? props.fieldContent ?? props.content : props.content;
     const fieldTree = (props.fieldContent ?? props.content)?.fields;
     const customization = props.preferences?.customizedFieldOrder;
@@ -196,14 +264,18 @@ export function ResultsPane(props: ResultsPaneProps) {
     };
     const changeView = (next: ResultView): void => {
         if (next !== view) {
-            const field = isFieldView(view) && next === "result" && props.selected === fieldSelectionForResult.current &&
-                !props.sourceSelection && !props.sourceTableSelection ? props.selected : null;
-            const extracted = field?.origin === "label" ? props.comparison?.byFieldId.get(field.id)?.extracted : field;
-            setJsonFieldReveal(field && extracted && !extracted.detailView ?
-                { context: props.workflow.context, field, path: extracted.path } : null);
+            const fromFields = isFieldView(view) && props.selected === fieldSelectionForResult.current &&
+                !props.sourceSelection && !props.sourceTableSelection;
+            setJsonFieldReveal(next === "result" && props.selected && extracted && !extracted.detailView &&
+                (fromFields || (view === "schema" && schemaPath)) ?
+                { context: props.workflow.context, field: props.selected, path: extracted.path } : null);
+            if (view === "schema") setMissingField(null);
+            if (next === "fields" && linkedFieldRequest !== undefined && linkedFieldRequest !== fieldsReveal.current) {
+                skipFieldsRestore.current = linkedFieldRequest;
+            }
             fieldSelectionForResult.current = null;
         }
-        if (view !== "result") {
+        if (view !== "result" && view !== "schema") {
             panel.current?.querySelectorAll<HTMLElement>(".cu-fields-scroll, .cu-rich-result-scroll, .cu-table-scroll").forEach((element, index) => {
                 scrollPositions.set(`${view}:${index}`, { top: element.scrollTop, left: element.scrollLeft });
             });
@@ -225,7 +297,7 @@ export function ResultsPane(props: ResultsPaneProps) {
     }, [hasFieldsTab, props.selectionRequest, props.sourceTableSelection, props.tableLocation, view]);
     useLayoutEffect(() => {
         const element = panel.current;
-        if (!element || !view || view === "result") return;
+        if (!element || !view || view === "result" || view === "schema") return;
         if (view === "fields" && skipFieldsRestore.current === props.selectionRequest && skipFieldsRestore.current !== null) {
             skipFieldsRestore.current = null;
             return;
@@ -270,21 +342,21 @@ export function ResultsPane(props: ResultsPaneProps) {
             className="cu-result-panel"
             ref={panel}
             onScrollCapture={event => {
-                if (view === "result" || !(event.target instanceof HTMLElement)) return;
+                if (view === "result" || view === "schema" || !(event.target instanceof HTMLElement)) return;
                 const elements = [...event.currentTarget.querySelectorAll(".cu-fields-scroll, .cu-rich-result-scroll, .cu-table-scroll")];
                 const index = elements.indexOf(event.target);
                 if (index >= 0) scrollPositions.set(`${view}:${index}`, { top: event.target.scrollTop, left: event.target.scrollLeft });
             }}
         >
-            {props.error && <div className="cu-state cu-error" role="alert">
+            {view !== "schema" && props.error && <div className="cu-state cu-error" role="alert">
                 <h2>{props.hasLabels ? "Labels could not be read" : "Result could not be read"}</h2><p>{props.error}</p>
             </div>}
-            {props.warning && <div className="cu-inline-error" role="alert">{props.warning}</div>}
+            {view !== "schema" && props.warning && <div className="cu-inline-error" role="alert">{props.warning}</div>}
             {view === "fields" && props.labelLoading && <div className="cu-state" role="status">Loading labels and PDF geometry...</div>}
             {!props.error && !content && view !== "info" && !props.hasLabels && <div className="cu-state">
                 <h2>No extracted fields</h2><p>The source can still be inspected. Inspect the original data in Result.</p>
             </div>}
-            {props.issues.length > 0 && <details className="cu-issues"><summary>{props.issues.length} {props.hasLabels ? "label" : "result"} warnings</summary>
+            {view !== "schema" && props.issues.length > 0 && <details className="cu-issues"><summary>{props.issues.length} {props.hasLabels ? "label" : "result"} warnings</summary>
                 <ul>{props.issues.map((issue, index) => <li key={index}><strong>{issue.code}</strong>: {issue.message} <code>{issue.path}</code></li>)}</ul>
             </details>}
             {isFieldView(view) && content && !props.labelLoading && <FieldsPane fields={content.fields}
@@ -302,7 +374,7 @@ export function ResultsPane(props: ResultsPaneProps) {
                     props.onSelect(field);
                 }}
                 restoringFocus={restoringFocus} tableScroll={tableScroll} selectionRequest={props.selectionRequest ?? null} handledReveal={fieldsReveal}
-                sourceSelection={(props.sourceSelection || props.sourceTableSelection) ?? false} tableLocation={props.tableLocation ?? null}
+                sourceSelection={Boolean(props.sourceSelection || props.sourceTableSelection || linkedFieldRequest)} tableLocation={props.tableLocation ?? null}
                 tableSelection={props.sourceTableSelection ?? false} tableScope={props.tableScope ?? null}
                 onShowAllFields={props.onShowAllFields}
                 preferenceError={Boolean(props.preferences?.storageError)} />}
@@ -315,10 +387,32 @@ export function ResultsPane(props: ResultsPaneProps) {
                 onPageChange={page => setMarkdownChoice({ context: props.workflow.context, page })} />}
             {view === "result" && <Suspense fallback={<div className="cu-state" role="status">Loading Result view…</div>}>
                 <JsonPane value={props.result} viewState={jsonState} sourceNavigation={props.jsonSourceNavigation}
-                    fieldPath={jsonFieldReveal?.context === props.workflow.context && jsonFieldReveal.field === props.selected ?
-                        jsonFieldReveal.path : undefined} />
+                    fieldPath={linkedFieldRequest !== undefined && extracted ? resultFieldValuePath(extracted) :
+                        jsonFieldReveal?.context === props.workflow.context && jsonFieldReveal.field === props.selected ?
+                            jsonFieldReveal.path : undefined}
+                    fieldRequest={linkedFieldRequest}
+                    fieldActions={resultFields && props.onSelectLinkedField ? {
+                        label: "Select extracted field for Schema", icon: "link", paths: resultFields, select: path => {
+                            const field = resultFields.get(path);
+                            if (!field) throw new Error("The selected extracted field is not available.");
+                            props.onSelectLinkedField?.(field);
+                        },
+                    } : undefined} />
             </Suspense>}
-            {view && !isFieldView(view) && view !== "markdown" && view !== "result" && <Suspense
+            {view === "schema" && (schema?.status === "ready" ? <>
+                {schemaNotice && <div className="cu-json-location-status" role="status">{schemaNotice}</div>}
+                <Suspense fallback={<div className="cu-state" role="status">Loading Schema view…</div>}>
+                    <JsonPane key={contentIndex} value={schema.definition} viewState={schema.viewState} schema
+                        fieldPath={schemaPath} fieldRequest={linkedFieldRequest}
+                        fieldActions={schemaFields ? { label: "Select schema field", paths: schemaFields.byDefinition,
+                            select: selectSchemaField } : undefined} />
+                </Suspense>
+            </> : <div className="cu-state">
+                {schema?.status === "error" && <p role="alert">{schema.message}</p>}
+                {schema?.status === "loading" && <p role="status">Loading analyzer definition…</p>}
+                <button type="button" onClick={extractSchema} disabled={schema?.status === "loading"}>Extract schema</button>
+            </div>)}
+            {view && !isFieldView(view) && view !== "markdown" && view !== "result" && view !== "schema" && <Suspense
                 fallback={<div className="cu-state" role="status">Loading {activeTab?.label} view…</div>}>
                 {view === "paragraphs" && <ParagraphsPane paragraphs={props.content?.paragraphs ?? []}
                     selected={props.selected} hovered={props.hovered} previewId={props.previewId}

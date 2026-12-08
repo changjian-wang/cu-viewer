@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { resolve } from "node:path";
+import { runInNewContext } from "node:vm";
 
 const MAX_ENTRY_BYTES = 500_000;
 const HEIF_HASHES = {
@@ -38,8 +39,23 @@ const demoHeif = files(resolve("dist-demo", "assets", "heif"));
 const libraryWorker = requireSingle(files(resolve("dist", "markdown")), /^markdown\.worker\.js$/, "library Markdown worker");
 const demoWorker = requireSingle(files(resolve("dist-demo", "assets", "markdown")), /^markdown\.worker\.js$/, "demo Markdown worker");
 for (const worker of [libraryWorker, demoWorker]) {
-    if (readFileSync(worker.path, "utf8").includes("document.createElement")) {
-        throw new Error("The Markdown worker must use worker-safe parser exports, not a DOM entity decoder.");
+    const parsed = Promise.withResolvers();
+    const timer = setTimeout(() => parsed.reject(new Error("The bundled Markdown worker did not reply.")), 5000);
+    try {
+        // Run the actual parser without a DOM; the math library also exports unused browser renderers.
+        runInNewContext(readFileSync(worker.path, "utf8"), { self: {
+            addEventListener(kind, receive) {
+                if (kind === "message") receive({ data: { type: "parse", document: 1, page: 0, markdown: "&copy; and $x^2$" } });
+            },
+            postMessage: parsed.resolve,
+        } }, { timeout: 5000, filename: worker.path });
+        const result = await parsed.promise;
+        const blocks = JSON.stringify(result.blocks);
+        if (result.type !== "ready" || !blocks?.includes("\u00a9") || !blocks.includes('"tagName":"msup"')) {
+            throw new Error(`The bundled Markdown worker could not render entities and math without a DOM: ${result.message ?? result.type}.`);
+        }
+    } finally {
+        clearTimeout(timer);
     }
 }
 const libraryEntry = requireSingle(library, /^index\.js$/, "library entry");

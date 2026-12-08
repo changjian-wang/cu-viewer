@@ -462,6 +462,113 @@ test("Result long strings preserve colored JSON escapes across fragments and res
     await expect(page.getByTestId("source-overlay")).toBeVisible();
 });
 
+test("Viewer theme follows system changes and saves manual overrides without recoloring the document", async ({ page }) => {
+    const viewer = page.locator(".cu-viewer");
+    const pane = page.getByRole("region", { name: "Extraction results", exact: true });
+    const source = page.getByRole("group", { name: "Source viewport", exact: true });
+    const canvas = page.getByTestId("source-canvas");
+    const settings = page.getByRole("button", { name: "Source settings", exact: true });
+    const theme = page.getByRole("dialog", { name: "Source settings", exact: true }).getByRole("combobox", { name: "Theme", exact: true });
+    const colors = () => pane.evaluate(element => {
+        const style = getComputedStyle(element);
+        return [style.color, style.backgroundColor] as const;
+    });
+    const hashSource = () => canvas.evaluate(element => {
+        if (!(element instanceof HTMLCanvasElement)) throw new Error("Expected the PDF canvas.");
+        const pixels = element.toDataURL();
+        return crypto.subtle.digest("SHA-256", new TextEncoder().encode(pixels)).then(bytes => Array.from(new Uint8Array(bytes)));
+    });
+    await page.emulateMedia({ colorScheme: "light" });
+    await expect(viewer).toHaveCSS("color-scheme", "light");
+    const initial = await colors(), pixels = await hashSource();
+    const sourceBefore = await source.evaluate(element => [element.scrollLeft, element.scrollTop]);
+    await settings.click();
+    await expect(theme).toHaveValue("system");
+    await page.emulateMedia({ colorScheme: "dark" });
+    await expect(viewer).toHaveCSS("color-scheme", "dark");
+    const [text, background] = await colors();
+    expect(background).not.toBe(initial[1]);
+    expect(contrast(text, background)).toBeGreaterThanOrEqual(4.5);
+    expect(await hashSource()).toEqual(pixels);
+    expect(await source.evaluate(element => [element.scrollLeft, element.scrollTop])).toEqual(sourceBefore);
+
+    await theme.selectOption("light");
+    await expect.poll(colors).toEqual(initial);
+    await page.reload();
+    await ready(page);
+    await expect(viewer).toHaveCSS("color-scheme", "light");
+    await settings.click();
+    await expect(theme).toHaveValue("light");
+    await theme.selectOption("dark");
+    await page.emulateMedia({ colorScheme: "light" });
+    await expect(viewer).toHaveCSS("color-scheme", "dark");
+    await theme.selectOption("system");
+    await expect.poll(colors).toEqual(initial);
+    await theme.press("Escape");
+    await expect(settings).toBeFocused();
+});
+
+test("Dark Viewer keeps value menus, Markdown, and Result full text readable", async ({ page }) => {
+    await page.emulateMedia({ colorScheme: "dark" });
+    const viewer = page.locator(".cu-viewer");
+    await expect(viewer).toHaveCSS("color-scheme", "dark");
+    const pane = page.getByRole("region", { name: "Extraction results", exact: true });
+    const settings = page.getByRole("button", { name: "Source settings", exact: true });
+    await expect(settings).toBeVisible();
+    const checkContrast = async (text: Locator, background: Locator) => {
+        const foreground = await text.evaluate(element => getComputedStyle(element).color);
+        const surface = await background.evaluate(element => getComputedStyle(element).backgroundColor);
+        expect(contrast(foreground, surface)).toBeGreaterThanOrEqual(4.5);
+    };
+    const field = pane.getByRole("button", { name: "BillingAddress", exact: true });
+    await field.press("Shift+F10");
+    const menu = page.getByRole("menu", { name: "Value actions" });
+    await expect(menu).toHaveCSS("color-scheme", "dark");
+    await checkContrast(menu.getByRole("menuitem", { name: "Copy value", exact: true }), menu);
+    await page.keyboard.press("Escape");
+    const markdown = "# Theme sample\n\n" + "Theme sample text. ".repeat(250);
+    await uploadResult(page, syntheticResult(markdown), "viewer-theme.json");
+    await pane.getByRole("tab", { name: "Markdown", exact: true }).click();
+    await checkContrast(pane.getByRole("heading", { name: "Theme sample" }), pane);
+    await pane.getByRole("tab", { name: "Result", exact: true }).click();
+    await pane.getByRole("searchbox", { name: "Search result JSON" }).fill("Theme sample text");
+    await pane.getByRole("button", { name: "View full text for /contents/0/markdown", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "markdown", exact: true });
+    await expect(dialog).toBeVisible();
+    const search = dialog.getByRole("searchbox", { name: "Search full text", exact: true });
+    await search.fill("Theme sample text");
+    await expect(dialog.getByRole("status", { name: "Full text search results", exact: true })).toHaveText("1 / 250");
+    const match = dialog.locator("mark[data-json-search-active]").first();
+    await checkContrast(match, match);
+    await checkContrast(dialog.getByRole("heading", { name: "markdown", exact: true }), dialog);
+});
+
+test("Markdown renders inline LaTeX with real scripts and keeps amounts and formula search intact", async ({ page }) => {
+    const markdown = String.raw`**Einstein:** $E = mc^2$. Area: $\mathbf{25m^2}$. Price: ~~$450.00~~, then $399.00.` +
+        "\n\n" + String.raw`<table><tr><td>Uses $\mathrm{H_2SO_4}$ etch</td></tr></table>`;
+    await uploadResult(page, syntheticResult(markdown), "inline-math.json");
+    const pane = page.getByRole("region", { name: "Extraction results", exact: true });
+    await pane.getByRole("tab", { name: "Markdown", exact: true }).click();
+    await expect(pane.locator("math")).toHaveCount(3);
+    await expect(pane.locator("p strong")).toHaveText("Einstein:");
+    await expect(pane.locator('math mn[mathvariant="bold"]').first()).toHaveCSS("font-weight", "700");
+    await expect(pane.locator("p del")).toHaveText("$450.00");
+    await expect(pane.locator("p")).toContainText("$399.00");
+    await expect(pane.getByRole("cell")).toHaveText("Uses H2SO4 etch");
+    const scriptOffset = (selector: "msup" | "msub") => pane.locator(`math ${selector}`).first().evaluate(node => {
+        const [base, script] = node.children;
+        if (!base || !script || node.namespaceURI !== "http://www.w3.org/1998/Math/MathML") {
+            throw new Error("Native MathML script is missing.");
+        }
+        return script.getBoundingClientRect().bottom - base.getBoundingClientRect().bottom;
+    });
+    expect(await scriptOffset("msup")).toBeLessThan(-1);
+    expect(await scriptOffset("msub")).toBeGreaterThan(1);
+    await pane.getByRole("searchbox", { name: "Search Markdown", exact: true }).fill("H2SO4");
+    await expect(pane.getByRole("status", { name: "Markdown search results", exact: true })).toHaveText("1 / 1");
+    await expect.poll(() => page.evaluate(() => CSS.highlights.get("cu-markdown-search-active")?.size ?? 0)).toBeGreaterThan(0);
+});
+
 test("Markdown soft breaks preserve phrase search and both clipboard formats", async ({ page, context }) => {
     await context.grantPermissions(["clipboard-read", "clipboard-write"]);
     await uploadResult(page, syntheticResult("**Hello\nWorld**<br>Hard end\n\nLiteral \\n text"), "soft-breaks.json");
@@ -606,6 +713,214 @@ test("Markdown hover matches paragraphs or logical lines by original offset with
     await expect(pane.locator(".cu-markdown-locator")).toHaveCount(0);
     await pane.getByRole("tab", { name: "Markdown", exact: true }).hover();
     await expect.poll(renderText).toBe("");
+});
+
+test("Source hover reveals offscreen Markdown and keeps visible paragraph or line matches still", async ({ page }) => {
+    await page.emulateMedia({ colorScheme: "dark" });
+    await page.getByLabel("Choose source file").setInputFiles(resolve("tests", "fixtures", "business-documents", "operations-review.pdf"));
+    await ready(page);
+    const first = "**Repeated** line\nFirst paragraph tail.", second = "**Repeated** line\nSecond paragraph tail.";
+    const markdown = `\u00e9\ud83d\ude00\n\n${first}\n\n${"Earlier filler.\n\n".repeat(65)}${second}\n\n${"Later filler.\n\n".repeat(65)}`;
+    const span = (text: string, index = markdown.indexOf(text)) =>
+        ({ offset: Buffer.byteLength(markdown.slice(0, index)), length: Buffer.byteLength(text) });
+    const line = "**Repeated** line", secondOffset = markdown.indexOf(second);
+    const contents = [{
+        kind: "document", unit: "inch", markdown,
+        paragraphs: [
+            { content: "Repeated line First paragraph tail.", source: "D(1,1,1,2,0.65)", span: span(first) },
+            { content: "Repeated line Second paragraph tail.", source: "D(2,1,2,2,0.65)", span: span(second) },
+        ],
+        pages: [
+            { pageNumber: 1, width: 8.5, height: 11, lines: [
+                { content: "Repeated line", source: "D(1,1,1,2,0.25)", span: span(line) },
+            ] },
+            { pageNumber: 2, width: 8.5, height: 11, lines: [
+                { content: "Repeated line", source: "D(2,1,2,2,0.25)", span: span(line, secondOffset) },
+                { content: "Unmapped line", source: "D(2,1,4,2,0.25)", span: { offset: markdown.length * 2, length: 1 } },
+            ] },
+        ],
+    }];
+    await uploadResult(page, syntheticResult(undefined, { contents, stringEncoding: "utf8" }), "source-markdown-hover.json");
+    const pane = page.getByRole("region", { name: "Extraction results" });
+    const markdownTab = pane.getByRole("tab", { name: "Markdown", exact: true });
+    await markdownTab.click();
+    const viewport = pane.getByRole("region", { name: "Markdown content", exact: true });
+    const firstParagraph = viewport.locator("p").filter({ hasText: "First paragraph tail." });
+    const secondParagraph = viewport.locator("p").filter({ hasText: "Second paragraph tail." });
+    await expect(firstParagraph).toBeInViewport({ ratio: 1 });
+    const source = page.getByRole("group", { name: "Source viewport", exact: true });
+    const paper = page.getByTestId("rendered-page");
+    const sourceHighlight = source.locator('polygon[data-markdown-source="source-hover"]');
+    const pageNumber = page.getByRole("textbox", { name: "Page number" });
+    const zoom = page.getByRole("combobox", { name: "Zoom", exact: true });
+    const position = async () => ({
+        page: await pageNumber.inputValue(),
+        zoom: await zoom.inputValue(),
+        source: await source.evaluate(element => [element.scrollLeft, element.scrollTop]),
+        markdown: await viewport.evaluate(element => [element.scrollLeft, element.scrollTop]),
+        paper: await paper.boundingBox(),
+    });
+    const highlighted = () => viewport.evaluate(() =>
+        [...(CSS.highlights.get("cu-markdown-hover") ?? [])].flatMap(range => range instanceof Range ?
+            [{ text: range.toString(), paragraph: range.startContainer.parentElement?.closest("p")?.textContent ?? "" }] : []));
+    const highlightInView = () => viewport.evaluate(element => {
+        const clip = element.getBoundingClientRect();
+        const text = [...(CSS.highlights.get("cu-markdown-hover") ?? [])].filter((range): range is Range =>
+            range instanceof Range && Boolean(range.toString().trim()));
+        return text.length > 0 && text.every(range => [...range.getClientRects()].every(rect =>
+            rect.top >= clip.top - 1 && rect.bottom <= clip.bottom + 1 &&
+            rect.left >= clip.left - 1 && rect.right <= clip.right + 1));
+    });
+    const hoverSource = async (x: number, y: number, rotation = 0) => {
+        const bounds = await paper.boundingBox();
+        if (!bounds) throw new Error("The source page is not rendered.");
+        const [left, top] = rotation === 90 ? [1 - y / 11, x / 8.5] : [x / 8.5, y / 11];
+        await page.mouse.move(bounds.x + left * bounds.width, bounds.y + top * bounds.height);
+    };
+    const regionBounds = () => sourceHighlight.evaluate(element => {
+        if (!(element instanceof SVGPolygonElement)) throw new Error("Expected a source polygon.");
+        const frame = element.ownerSVGElement?.getBoundingClientRect();
+        if (!frame) throw new Error("The source overlay is missing.");
+        const { x, y, width, height } = element.getBBox();
+        return [x / frame.width, y / frame.height, width / frame.width, height / frame.height];
+    });
+    const checkBounds = async (expected: readonly number[]) => {
+        await expect(sourceHighlight).toBeVisible();
+        const bounds = await regionBounds();
+        expected.forEach((value, index) => expect(bounds[index]).toBeCloseTo(value, 3));
+    };
+
+    const firstView = await position();
+    await hoverSource(2, 1.13);
+    await expect.poll(async () => (await highlighted()).map(hit => hit.text).join("")).toBe("Repeated line\nFirst paragraph tail.");
+    await checkBounds([1 / 8.5, 1 / 11, 2 / 8.5, 0.65 / 11]);
+    expect(await sourceHighlight.evaluate(element => {
+        const style = getComputedStyle(element);
+        return style.pointerEvents === "none" && style.fill !== "none" && Number(style.fillOpacity) > 0 &&
+            Number(style.fillOpacity) < 1 && style.stroke !== "none" && Number.parseFloat(style.strokeWidth) > 0;
+    })).toBe(true);
+    const dark = await firstParagraph.locator("[data-cu-markdown-text]").first().evaluate(element => {
+        const hover = getComputedStyle(element, "::highlight(cu-markdown-hover)");
+        const pinned = getComputedStyle(element, "::highlight(cu-markdown-pinned)");
+        const search = getComputedStyle(element, "::highlight(cu-markdown-search-active)");
+        const pane = element.closest(".cu-fields-pane");
+        if (!pane) throw new Error("The results pane is unavailable.");
+        return { fill: hover.backgroundColor, ink: hover.color, underline: hover.textDecorationColor,
+            panel: getComputedStyle(pane).backgroundColor, pinned: pinned.backgroundColor, search: search.backgroundColor };
+    });
+    expect(contrast(dark.fill, dark.panel)).toBeGreaterThanOrEqual(3);
+    expect(contrast(dark.ink, dark.fill)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(dark.underline, dark.panel)).toBeGreaterThanOrEqual(3);
+    expect([dark.pinned, dark.search]).not.toContain(dark.fill);
+    const isPurple = (color: string): boolean => {
+        const [red, green, blue] = (color.match(/\d+/g) ?? []).map(Number);
+        return red !== undefined && green !== undefined && blue !== undefined && blue > red && red >= green;
+    };
+    const sourceColors = await sourceHighlight.evaluate(element => {
+        const { fill, stroke } = getComputedStyle(element);
+        return { fill, stroke };
+    });
+    expect([dark.fill, dark.underline, sourceColors.fill, sourceColors.stroke].every(isPurple)).toBe(true);
+    expect(contrast(sourceColors.stroke, await paper.evaluate(element => getComputedStyle(element).backgroundColor)))
+        .toBeGreaterThanOrEqual(4.5);
+    expect(await position()).toEqual(firstView);
+    await expect(pane.getByRole("button", { name: "Locate in source and pin highlight" })).toHaveCount(0);
+
+    await pane.getByRole("tab", { name: "Markdown", exact: true }).hover();
+    await viewport.evaluate(element => { element.scrollTop = element.scrollHeight; });
+    await expect(firstParagraph).not.toBeInViewport();
+    const { markdown: away, ...sourceBefore } = await position();
+    await hoverSource(2, 1.13);
+    await expect.poll(highlightInView).toBe(true);
+    const { markdown: revealed, ...sourceAfter } = await position();
+    expect(revealed[1]).toBeLessThan(away[1]!);
+    expect(sourceAfter).toEqual(sourceBefore);
+    await hoverSource(1.9, 1.13);
+    expect((await position()).markdown).toEqual(revealed);
+    await pane.getByRole("tab", { name: "Markdown", exact: true }).hover();
+    await expect.poll(highlighted).toEqual([]);
+    await expect(sourceHighlight).toHaveCount(0);
+    expect((await position()).markdown).toEqual(revealed);
+
+    await page.getByRole("button", { name: "Next page", exact: true }).click();
+    await ready(page);
+    await expect.poll(highlighted).toEqual([]);
+    await expect(sourceHighlight).toHaveCount(0);
+    const settings = pane.getByRole("button", { name: "Markdown settings" });
+    await settings.click();
+    const toggle = pane.getByRole("switch", { name: "Show line breaks" });
+    await toggle.check();
+    await toggle.press("Escape");
+    await rotateSource(page);
+    const secondView = await position();
+    await expect(secondParagraph).not.toBeInViewport();
+    await hoverSource(2, 2.13, 90);
+    const secondText = await secondParagraph.textContent();
+    await expect.poll(highlighted).toEqual([{ text: "Repeated", paragraph: secondText }, { text: " line", paragraph: secondText }]);
+    await expect.poll(highlightInView).toBe(true);
+    await checkBounds([1 - 2.25 / 11, 1 / 8.5, 0.25 / 11, 2 / 8.5]);
+    const lineView = await position();
+    expect(lineView.markdown[1]).toBeGreaterThan(secondView.markdown[1]!);
+    expect({ ...lineView, markdown: secondView.markdown }).toEqual(secondView);
+    await hoverSource(2, 4.13, 90);
+    await expect.poll(highlighted).toEqual([]);
+    await expect(sourceHighlight).toHaveCount(0);
+    await hoverSource(2, 2.13, 90);
+    await expect.poll(async () => (await highlighted()).length).toBe(2);
+    await page.getByRole("button", { name: "Previous page", exact: true }).click();
+    await ready(page);
+    await expect(sourceHighlight).toHaveCount(0);
+    await expect.poll(highlighted).toEqual([]);
+    await page.getByRole("button", { name: "Next page", exact: true }).click();
+    await ready(page);
+    await hoverSource(2, 2.13, 90);
+    await expect.poll(async () => (await highlighted()).length).toBe(2);
+    await settings.hover();
+    await expect.poll(highlighted).toEqual([]);
+    await expect(sourceHighlight).toHaveCount(0);
+
+    const resultTab = pane.getByRole("tab", { name: "Result", exact: true });
+    await resultTab.click();
+    await hoverSource(2, 2.13, 90);
+    await expect(resultTab).toHaveAttribute("aria-selected", "true");
+    await expect.poll(() => page.evaluate(() => CSS.highlights.has("cu-markdown-hover"))).toBe(false);
+    await expect(sourceHighlight).toHaveCount(0);
+    await expect(pageNumber).toHaveValue("2");
+});
+
+test("Source hover mounts an offscreen virtual Markdown match without switching Markdown pages", async ({ page }) => {
+    const first = "Virtual hover destination.";
+    const second = "Other Markdown page.";
+    const padding = "Virtual filler content for this demonstration.\n\n".repeat(1_250);
+    const markdown = `# Start\n\n${padding}${first}\n\n<!-- PageBreak -->\n\n${second}\n\n${padding}`;
+    const paragraph = (content: string, y: number) => ({ content,
+        span: { offset: markdown.indexOf(content), length: content.length }, source: `D(1,500,${y},155,65)` });
+    await uploadResult(page, syntheticResult(undefined, { contents: [{
+        kind: "document", unit: "pixel", markdown, paragraphs: [paragraph(first, 190), paragraph(second, 390)],
+        pages: [{ pageNumber: 1, width: 1743, height: 878 }],
+    }] }), "source-virtual-hover.json");
+    const pane = page.getByRole("region", { name: "Extraction results", exact: true });
+    await pane.getByRole("tab", { name: "Markdown", exact: true }).click();
+    const viewport = pane.getByRole("region", { name: "Markdown content", exact: true });
+    const start = viewport.getByRole("heading", { name: "Start", exact: true });
+    await expect(start).toBeInViewport();
+    const target = viewport.getByText(first, { exact: true });
+    await expect(target).toHaveCount(0);
+    const pageNumber = pane.getByRole("textbox", { name: "Markdown page number" });
+    await expect(pageNumber).toHaveValue("1");
+    const paper = await page.getByTestId("rendered-page").boundingBox();
+    if (!paper) throw new Error("The source page is not rendered.");
+    const hover = (y: number) => page.mouse.move(paper.x + 550 / 1743 * paper.width, paper.y + y / 878 * paper.height);
+    await hover(220);
+    await expect(target).toBeInViewport({ ratio: 1 });
+    const highlighted = () => viewport.evaluate(() =>
+        [...(CSS.highlights.get("cu-markdown-hover") ?? [])].map(range => range instanceof Range ? range.toString() : "").join(""));
+    await expect.poll(highlighted).toBe(first);
+    expect(await viewport.evaluate(element => element.scrollTop)).toBeGreaterThan(0);
+    await hover(420);
+    await expect.poll(highlighted).toBe("");
+    await expect(pageNumber).toHaveValue("1");
+    await expect(target).toBeInViewport();
 });
 
 test("Markdown Tab reaches the hover locator before an offscreen disclosure", async ({ page }) => {

@@ -120,6 +120,24 @@ test("a real single-page PDF keeps page arrows disabled and rejects out-of-range
     await expect(page.getByRole("alert")).toHaveCount(0);
 });
 
+test("right-hand tabs and Fields table start against the pane divider", async ({ page }) => {
+    await page.setViewportSize({ width: 1030, height: 850 });
+    for (const sample of ["/", "/?sample=labels"]) {
+        await page.goto(sample);
+        await ready(page);
+        const results = page.getByRole("region", { name: "Extraction results", exact: true });
+        const [divider, tabs, table] = await Promise.all([
+            page.getByRole("separator", { name: "Source and results width", exact: true }).boundingBox(),
+            results.getByRole("tablist", { name: "Result views", exact: true }).boundingBox(),
+            results.getByRole("treegrid").boundingBox(),
+        ]);
+        if (!divider || !tabs || !table) throw new Error("The divider, result tabs, or Fields table is not laid out.");
+        const edge = divider.x + divider.width;
+        expect(Math.abs(tabs.x - edge)).toBeLessThanOrEqual(1);
+        expect(Math.abs(table.x - edge)).toBeLessThanOrEqual(1);
+    }
+});
+
 for (const viewport of [{ width: 1030, height: 540 }, { width: 1440, height: 1000 }, { width: 1800, height: 1000 }]) {
     test(`Fields controls occupy one symmetric bottom toolbar at ${viewport.width}px`, async ({ page }) => {
         page.on("pageerror", error => { throw error; });

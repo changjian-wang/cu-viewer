@@ -2,10 +2,10 @@ import { indexedTextMatch, indexLiteralText, mergeTextRanges, visibleTextMatches
 import type { TextRange, TextSearchIndex } from "../model/textSearch";
 import { markdownSourceRanges } from "./model";
 import type {
-    MarkdownNode, MarkdownSearchMatch, MarkdownSearchResult, MarkdownSearchTarget, MarkdownSearchWindow, MarkdownTextRun,
+    MarkdownNode, MarkdownRevealTarget, MarkdownSearchMatch, MarkdownSearchResult, MarkdownSearchTarget, MarkdownSearchWindow, MarkdownTextRun,
 } from "./model";
 
-type Location = Omit<MarkdownSearchTarget, "text" | "offset">;
+type Location = MarkdownRevealTarget;
 type SearchText = Extract<MarkdownNode, { type: "text" }>;
 type Segment = { text: SearchText; target: Omit<MarkdownSearchTarget, "offset">; start: number; end: number;
     shifts: readonly { at: number; delta: number; kept: boolean }[] };
@@ -28,6 +28,7 @@ export class MarkdownSearchCorpus {
     private readonly parts: string[] = [];
     private readonly segments: Segment[] = [];
     private readonly knownText = new WeakSet<SearchText>();
+    private readonly sourceLocations = new Map<number, { first: number; end: number; repeated: { text: SearchText; target: Location }[] }>();
     private length = 0;
     private separator: "\n" | undefined;
     private whitespace = false;
@@ -43,7 +44,15 @@ export class MarkdownSearchCorpus {
         nested: (node: Extract<MarkdownNode, { type: "element" }>, location: Location) => boolean, literal = false): void {
         for (const node of nodes) {
             if (node.type === "text") {
-                if (this.knownText.has(node)) continue;
+                let page = this.sourceLocations.get(location.page);
+                if (!page) {
+                    page = { first: this.segments.length, end: this.segments.length, repeated: [] };
+                    this.sourceLocations.set(location.page, page);
+                }
+                if (this.knownText.has(node)) {
+                    if (node.data?.cuSourceRuns?.length) page.repeated.push({ text: node, target: location });
+                    continue;
+                }
                 this.knownText.add(node);
                 const value = node.value;
                 if (!literal && /^[ \t\r\n\f]+$/.test(value) && this.separator) continue;
@@ -72,6 +81,7 @@ export class MarkdownSearchCorpus {
                 const id = this.segments.length;
                 (node.data ??= {}).cuSearchText = id;
                 this.segments.push({ text: node, start, end: this.length, target: { ...location, text: id }, shifts });
+                page.end = this.segments.length;
             } else if (node.tagName === "br") {
                 this.boundary();
             } else if (node.tagName === "img") {
@@ -84,6 +94,22 @@ export class MarkdownSearchCorpus {
                 if (block && !node.data?.cuSearchContinuedAfter) this.boundary();
             }
         }
+    }
+
+    sourceTarget(page: number, range: TextRange): MarkdownRevealTarget | null {
+        const entries = this.sourceLocations.get(page);
+        if (!entries) return null;
+        const overlaps = (text: SearchText): boolean => text.data?.cuSourceRuns?.some(([, , start, end]) =>
+            start < range.end && end > range.start) ?? false;
+        for (let index = entries.first; index < entries.end; index++) {
+            const segment = this.segments[index]!;
+            if (overlaps(segment.text)) {
+                const { page, block, tables, cell } = segment.target;
+                return { page, block, tables, ...(cell ? { cell } : {}) };
+            }
+        }
+        // Repeated table headers have a location on each page but are only indexed once for text search.
+        return entries.repeated.find(entry => overlaps(entry.text))?.target ?? null;
     }
 
     private append(value: string): void { this.parts.push(value); this.length += value.length; }

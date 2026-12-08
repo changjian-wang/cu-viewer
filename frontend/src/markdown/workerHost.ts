@@ -23,6 +23,8 @@ function request(value: unknown): value is MarkdownRequest {
     if (value.type === "flow" || value.type === "table") return typeof value.id === "string";
     if (value.type === "search") return typeof value.query === "string" && integer(value.ordinal);
     if (value.type === "searchWindow") return typeof value.query === "string" && Array.isArray(value.ids) && value.ids.every(integer);
+    if (value.type === "sourceTarget") return integer(value.page) && record(value.range) &&
+        integer(value.range.start) && integer(value.range.end) && value.range.start < value.range.end;
     if (value.type === "cancel") return true;
     return value.type === "rows" && typeof value.id === "string" && range(value.range);
 }
@@ -72,6 +74,10 @@ export class MarkdownWorkerHost {
                 case "searchWindow":
                     this.post({ type: "searchWindow", document: this.documentId, request: data.request,
                         matches: this.document.getSearchCorpus().visible(data.query, data.ids) });
+                    break;
+                case "sourceTarget":
+                    this.post({ type: "sourceTarget", document: this.documentId, request: data.request,
+                        target: this.document.getSearchCorpus().sourceTarget(data.page, data.range) });
                     break;
                 case "blocks":
                     this.post({ type: "blocks", document: this.documentId, request: data.request, blocks: this.document.getBlocks(data.ids) });

@@ -1,5 +1,5 @@
-import { createContext, Fragment, isValidElement, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { ClipboardEvent, ComponentProps } from "react";
+import { createContext, createElement, Fragment, isValidElement, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { ClipboardEvent, ComponentProps, DOMAttributes } from "react";
 import { jsx, jsxs } from "react/jsx-runtime";
 import { toJsxRuntime } from "hast-util-to-jsx-runtime";
 import type { ExtraProps } from "hast-util-to-jsx-runtime";
@@ -10,7 +10,7 @@ import type { CuContent } from "../model/types";
 import type { LoadedSource } from "../source/source";
 import { SourceThumbnail } from "./SourceThumbnail";
 import { MarkdownLinkingContext, mappedMarkdownText, markdownTextPositions, searchableMarkdownText } from "./MarkdownLinking";
-import { MarkdownSearchReveal } from "./MarkdownSearch";
+import { MarkdownSearchReveal, MarkdownSourceReveal } from "./markdownReveal";
 import { markdownReference, sliceTextRuns } from "../markdown/model";
 import type {
     MarkdownBlock, MarkdownCell, MarkdownFlowIndex, MarkdownNode, MarkdownTableIndex, MarkdownTableRange, MarkdownTableWindow,
@@ -66,12 +66,21 @@ function useBlocks(client: MarkdownDocumentClient, ids: readonly string[]): read
         () => client.readBlocks(ids), signal => client.getBlocks(ids, signal), ids.length > 0);
 }
 
-function renderMarkdown<T extends RootContent>(nodes: readonly T[], linkSource: boolean, searchable: boolean): (T | MarkdownNode)[] {
+function renderMarkdown<T extends RootContent>(nodes: readonly T[], linkSource: boolean, searchable: boolean, inMath = false): (T | MarkdownNode)[] {
     return nodes.flatMap<T | MarkdownNode>(node => {
         if (node.type === "element" && node.children.length) {
-            return [{ ...node, children: renderMarkdown(node.children, linkSource, searchable) }];
+            const text = inMath && node.children.length === 1 && node.children[0]?.type === "text" ? node.children[0] : undefined;
+            if (text) {
+                // MathML token children must remain text, not HTML spans.
+                const { cuSourceRuns, cuSourceBlock, cuSearchText } = text.data ?? {};
+                return [{ ...node, data: { ...node.data,
+                    ...(linkSource && cuSourceRuns && cuSourceBlock ? { cuSourceRuns, cuSourceBlock } : {}),
+                    ...((searchable || linkSource) && cuSearchText !== undefined ? { cuSearchSlice: [cuSearchText, 0] } : {}),
+                } }];
+            }
+            return [{ ...node, children: renderMarkdown(node.children, linkSource, searchable, inMath || node.tagName === "math") }];
         }
-        if (node.type !== "text") return [node];
+        if (node.type !== "text" || inMath) return [node];
         const runs = linkSource ? node.data?.cuSourceRuns : undefined;
         const block = node.data?.cuSourceBlock;
         const searchText = searchable || linkSource ? node.data?.cuSearchText : undefined;
@@ -132,7 +141,12 @@ function copyMarkdown(event: ClipboardEvent<HTMLElement>): void {
         if (lineBreak.textContent) lineBreak.replaceWith(document.createElement("br"));
         else lineBreak.remove();
     }
-    for (const span of mapped) span.replaceWith(...span.childNodes);
+    for (const token of mapped) {
+        if (token.localName === "span") token.replaceWith(...token.childNodes);
+        else for (const name of ["data-cu-markdown-text", "data-cu-markdown-search-text", "data-cu-markdown-search-offset"]) {
+            token.removeAttribute(name);
+        }
+    }
 
     // A selection wholly within formatted text omits its enclosing elements from cloneContents().
     contents.append(...clipboard.childNodes);
@@ -150,17 +164,29 @@ function copyMarkdown(event: ClipboardEvent<HTMLElement>): void {
     event.preventDefault();
 }
 
+function mappedTextProps(node: Element | undefined) {
+    const { cuSourceRuns, cuSourceBlock, cuSearchSlice } = node?.data ?? {};
+    return {
+        "data-cu-markdown-text": cuSourceRuns && cuSourceBlock ? "" : undefined,
+        "data-cu-markdown-search-text": cuSearchSlice?.[0],
+        "data-cu-markdown-search-offset": cuSearchSlice?.[1],
+        ref: cuSourceRuns && cuSourceBlock ? (element: globalThis.Element | null) => {
+            if (element) markdownTextPositions.set(element, { runs: cuSourceRuns, block: cuSourceBlock });
+        } : undefined,
+    };
+}
+
+function mathToken(tag: string) {
+    return ({ node, ...properties }: DOMAttributes<MathMLElement> & ExtraProps) =>
+        createElement(tag, { ...properties, ...mappedTextProps(node) });
+}
+
 export function MarkdownHtml({ client, nodes }: { client: MarkdownDocumentClient; nodes: readonly MarkdownNode[] }) {
     const linkSource = useContext(MarkdownLinkingContext) !== null;
     const searchable = useContext(MarkdownSearchTextContext);
     const components = useMemo(() => ({
-        span: ({ node, ...properties }: ComponentProps<"span"> & ExtraProps) => {
-            const runs = node?.data?.cuSourceRuns, block = node?.data?.cuSourceBlock;
-            const search = node?.data?.cuSearchSlice;
-            return <span {...properties} data-cu-markdown-text={runs && block ? "" : undefined}
-                data-cu-markdown-search-text={search?.[0]} data-cu-markdown-search-offset={search?.[1]}
-                ref={runs && block ? element => { if (element) markdownTextPositions.set(element, { runs, block }); } : undefined} />;
-        },
+        span: ({ node, ...properties }: ComponentProps<"span"> & ExtraProps) => <span {...properties} {...mappedTextProps(node)} />,
+        mi: mathToken("mi"), mn: mathToken("mn"), mo: mathToken("mo"), mtext: mathToken("mtext"), ms: mathToken("ms"),
         img: ({ node, alt }: ComponentProps<"img"> & ExtraProps) =>
             <MarkdownFigure id={markdownReference(node, "cuMarkdownFigure")} alt={alt ?? ""} />,
         table: ({ node, children, ...properties }: ComponentProps<"table"> & ExtraProps) => {
@@ -208,13 +234,18 @@ function VirtualFlow({ client, flow, nested, showLineBreaks }: {
         overscan: 2,
         useAnimationFrameWithResizeObserver: true,
     });
-    const reveal = useContext(MarkdownSearchReveal);
+    const searchReveal = useContext(MarkdownSearchReveal);
+    const sourceReveal = useContext(MarkdownSourceReveal);
+    const interruptedSearch = useRef<typeof searchReveal>(null);
     useLayoutEffect(() => {
+        if (!sourceReveal && searchReveal && searchReveal === interruptedSearch.current) return;
+        interruptedSearch.current = sourceReveal ? searchReveal : null;
+        const reveal = sourceReveal ?? searchReveal;
         const target = nested ? (reveal?.cell?.id === flow.id ? reveal.cell.block : undefined) : reveal?.block;
         if (target !== undefined && !virtualizer.getVirtualItems().some(item => item.index === target)) {
             virtualizer.scrollToIndex(target, { align: "center" });
         }
-    }, [reveal, nested, flow.id, virtualizer]);
+    }, [searchReveal, sourceReveal, nested, flow.id, virtualizer]);
     const items = virtualizer.getVirtualItems();
     const ids = items.map(item => {
         const block = flow.blocks[item.index];
@@ -315,7 +346,9 @@ function TableViewport({ client, table }: { client: MarkdownDocumentClient; tabl
         horizontal: true,
         overscan: 2,
     });
-    const reveal = useContext(MarkdownSearchReveal);
+    const searchReveal = useContext(MarkdownSearchReveal);
+    const sourceReveal = useContext(MarkdownSourceReveal);
+    const interruptedSearch = useRef<typeof searchReveal>(null);
     useLayoutEffect(() => {
         const element = header.current;
         if (!element) return;
@@ -326,11 +359,14 @@ function TableViewport({ client, table }: { client: MarkdownDocumentClient; tabl
         return () => observer.disconnect();
     }, [table.id]);
     useLayoutEffect(() => {
+        if (!sourceReveal && searchReveal && searchReveal === interruptedSearch.current) return;
+        interruptedSearch.current = sourceReveal ? searchReveal : null;
+        const reveal = sourceReveal ?? searchReveal;
         const target = reveal?.tables.find(part => part.id === table.id);
         if (!target || target.part === "caption") return;
         if (!columns.getVirtualItems().some(item => item.index === target.column)) columns.scrollToIndex(target.column, { align: "center" });
         if (target.row !== null && !rows.getVirtualItems().some(item => item.index === target.row)) rows.scrollToIndex(target.row, { align: "center" });
-    }, [reveal, table.id, rows, columns, headerHeight]);
+    }, [searchReveal, sourceReveal, table.id, rows, columns, headerHeight]);
     const visibleRows = rows.getVirtualItems(), visibleColumns = columns.getVirtualItems();
     const rowStart = visibleRows[0]?.index ?? 0;
     const rowEnd = (visibleRows.at(-1)?.index ?? -1) + 1;

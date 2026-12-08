@@ -61,6 +61,7 @@
     "@tanstack/react-virtual": "3.14.26",
     "entities": "8.1.0",
     "hast-util-to-jsx-runtime": "2.3.6",
+    "katex": "0.19.1",
     "pdfjs-dist": "6.3.289",
     "rehype-raw": "7.0.0",
     "rehype-sanitize": "6.0.0",

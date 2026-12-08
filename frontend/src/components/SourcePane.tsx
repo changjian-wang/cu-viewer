@@ -6,9 +6,10 @@ import type { LoadedSource } from "../source/source";
 import { hasSourcePage, unavailableSourcePageMessage } from "../source/source";
 import type { CuContent, CuField, CuPoint, CuRegion } from "../model/types";
 import type { JsonSourceTarget, SourceLocationTarget } from "../model/jsonSources";
-import type { MarkdownSourceTarget } from "../model/markdownSources";
+import type { indexMarkdownSourceText, MarkdownSourceHover, MarkdownSourceTarget } from "../model/markdownSources";
 import { fieldLabel, fieldRegions, isFieldGroup } from "../interaction/interaction";
 import type { ReviewSettings } from "../interaction/reviewFields";
+import type { ViewerThemePreference } from "../interaction/viewerTheme";
 import { FIELD_REVIEW_COLORS, isLowConfidence } from "../interaction/reviewFields";
 import type { FieldComparison } from "../model/fieldComparison";
 import type { ResultView } from "../model/resultViews";
@@ -40,6 +41,7 @@ interface SourcePaneProps {
     hasSelection: boolean;
     pinnedRegions: readonly CuRegion[];
     view: ResultView | undefined;
+    hasFieldsTab: boolean;
     jsonSource?: JsonSourceTarget | null | undefined;
     jsonSourceToReveal?: JsonSourceTarget | undefined;
     jsonPreviewPage?: number | undefined;
@@ -50,6 +52,9 @@ interface SourcePaneProps {
     revealMarkdownSearch?: boolean;
     onMarkdownVisibility: (target: MarkdownSourceTarget, pageNumber: number, offscreen: boolean | null) => void;
     onMarkdownContinue: (target: MarkdownSourceTarget, pageNumber: number) => void;
+    findMarkdownSourceText?: ReturnType<typeof indexMarkdownSourceText>;
+    onMarkdownSourceHover: (hover: MarkdownSourceHover | null) => void;
+    markdownHoverRegions?: readonly CuRegion[] | undefined;
     outlines: readonly SourceOutline[];
     previewId: string;
     onDismissPreview: () => void;
@@ -66,6 +71,7 @@ interface SourcePaneProps {
     onRenderReady: (ready: boolean) => void;
     settings: ReviewSettings;
     onSettings: (settings: ReviewSettings) => void;
+    theme: ViewerThemePreference;
 }
 
 interface ProjectedOutline extends SourceOutline { polygon: CuPoint[] }
@@ -214,6 +220,15 @@ export function SourcePane(props: SourcePaneProps) {
         try { return { value: createPageGeometry(cuPage, projectionSize, { zoom: 1, rotation, pan: { x: 0, y: 0 } }), error: null }; }
         catch (error) { return { value: null, error: error instanceof Error ? error.message : String(error) }; }
     }, [props.content, props.labelContent, pageNumber, ready, projectionSize, rotation]);
+    const { findMarkdownSourceText, onMarkdownSourceHover } = props;
+    useLayoutEffect(() => {
+        if (findMarkdownSourceText) onMarkdownSourceHover(null);
+    }, [findMarkdownSourceText, onMarkdownSourceHover, pageNumber, layerFrame]);
+    const markdownHoverPolygons = useMemo(() => {
+        const frame = geometry.value;
+        return frame ? (props.markdownHoverRegions ?? []).flatMap(region =>
+            region.pageNumber === pageNumber ? [projectRegion(region, frame).polygon] : []) : [];
+    }, [geometry.value, pageNumber, props.markdownHoverRegions]);
     const background = useMemo(() => {
         const outlines: ProjectedOutline[] = [], tables: ProjectedTable[] = [];
         if (!geometry.value) return { outlines, tables, error: geometry.error };
@@ -560,10 +575,13 @@ export function SourcePane(props: SourcePaneProps) {
         frameId = view.requestAnimationFrame(settle);
         return () => view.cancelAnimationFrame(frameId);
     }, [ready, zoom, maintainZoomAnchor, renderedPage]);
-    const hit = (clientX: number, clientY: number): ProjectedOutline | ProjectedTable | undefined => {
+    const sourcePoint = (clientX: number, clientY: number): CuPoint | undefined => {
         const frame = renderedPage.current?.getBoundingClientRect();
-        if (!frame) return undefined;
-        const point = { x: clientX - frame.x, y: clientY - frame.y };
+        return frame ? { x: clientX - frame.x, y: clientY - frame.y } : undefined;
+    };
+    const hit = (clientX: number, clientY: number): ProjectedOutline | ProjectedTable | undefined => {
+        const point = sourcePoint(clientX, clientY);
+        if (!point) return undefined;
         const currencyHits = monetaryPairs.filter(pair => pointInPolygon(point, pair.currency.polygon));
         if (currencyHits.length === 1) return currencyHits[0]!.amount;
         const outline = background.outlines.find(item => pointInPolygon(point, item.polygon));
@@ -607,6 +625,7 @@ export function SourcePane(props: SourcePaneProps) {
                 }
             }}
             onPointerDown={event => {
+                if (findMarkdownSourceText) onMarkdownSourceHover(null);
                 if (!ready || event.button !== 0 || (event.target instanceof Element && event.target.closest(".cu-source-popover"))) return;
                 zoomAnchor.current = null;
                 // Native scrollbar presses target the viewport, not the document stage.
@@ -627,6 +646,13 @@ export function SourcePane(props: SourcePaneProps) {
                     }
                     return;
                 }
+                if (findMarkdownSourceText && event.pointerType !== "touch" && event.buttons === 0) {
+                    const point = layersReady && event.target instanceof Node && renderedPage.current?.contains(event.target) ?
+                        sourcePoint(event.clientX, event.clientY) : undefined;
+                    const hover = point && geometry.value ?
+                        findMarkdownSourceText(pageNumber, transformPoint(geometry.value.inverse, point)) : null;
+                    onMarkdownSourceHover(hover);
+                }
                 if (!ready) return;
                 const target = hit(event.clientX, event.clientY);
                 if (target && !isTable(target.field)) props.onHover(target.field, target.regionIndex);
@@ -642,8 +668,14 @@ export function SourcePane(props: SourcePaneProps) {
                     else props.onClear();
                 }
             }}
-            onScroll={() => { maintainZoomAnchor(); reportMarkdownVisibility(); }}
-            onPointerLeave={() => { if (props.preview && props.active && !drag.current) props.onLeave(props.active); }}
+            onScroll={() => {
+                maintainZoomAnchor(); reportMarkdownVisibility();
+                if (findMarkdownSourceText) onMarkdownSourceHover(null);
+            }}
+            onPointerLeave={() => {
+                if (findMarkdownSourceText) onMarkdownSourceHover(null);
+                if (props.preview && props.active && !drag.current) props.onLeave(props.active);
+            }}
             onPointerCancel={() => { drag.current = null; }} onLostPointerCapture={() => { drag.current = null; }}
         >
             <div className="cu-document-stage" style={{
@@ -729,7 +761,7 @@ export function SourcePane(props: SourcePaneProps) {
                             data-region-indices={item.regionIndices.join(" ")}
                             data-selection-frame={item.regionIndices.length > 1 ? "merged" : "region"}
                             points={item.polygon.map(point => `${point.x},${point.y}`).join(" ")} fill="none"
-                            stroke="var(--cu-hover-stroke)"
+                            stroke="var(--cu-source-hover-stroke, var(--cu-hover-stroke))"
                             strokeWidth={props.active?.origin === "label" ? 1 : valuePreview || objectPreview ? 1.8 : 1.5}
                             vectorEffect={props.active?.origin === "label" ? "non-scaling-stroke" : undefined}
                             strokeLinejoin={props.active?.origin === "label" ? "round" : undefined}
@@ -743,7 +775,7 @@ export function SourcePane(props: SourcePaneProps) {
                             data-selection-frame={item.regionIndices.length > 1 ? "merged" : "region"}
                             points={item.polygon.map(point => `${point.x},${point.y}`).join(" ")} fill="none"
                             visibility={coveredPinnedFrames.includes(item) ? "hidden" : undefined}
-                            stroke="var(--cu-selected-stroke)" strokeWidth={props.pinned?.origin === "label" ? 1 : 1.8}
+                            stroke="var(--cu-source-selected-stroke, var(--cu-selected-stroke))" strokeWidth={props.pinned?.origin === "label" ? 1 : 1.8}
                             vectorEffect={props.pinned?.origin === "label" ? "non-scaling-stroke" : undefined}
                             strokeLinejoin={props.pinned?.origin === "label" ? "round" : undefined} />)}
                     </svg>}
@@ -752,26 +784,35 @@ export function SourcePane(props: SourcePaneProps) {
                         aria-hidden="true" focusable="false" width={layerFrame?.size.width} height={layerFrame?.size.height}>
                         {selectedPolygons.json.map(item => <polygon key={item.regionIndex} data-region-index={item.regionIndex}
                             points={item.polygon.map(point => `${point.x},${point.y}`).join(" ")}
-                            fill={jsonSourceLocated ? "var(--cu-selected-bg)" : "var(--cu-hover-bg)"}
+                            fill={jsonSourceLocated ? "var(--cu-source-selected-fill, var(--cu-selected-bg))" :
+                                "var(--cu-source-hover-fill, var(--cu-hover-bg))"}
                             strokeWidth={jsonSourceLocated ? 2 : 1.5} strokeDasharray={jsonSourceLocated ? undefined : "3 2"}
-                            stroke={jsonSourceLocated ? "var(--cu-selected-stroke)" : "var(--cu-hover-stroke)"} />)}
+                            stroke={jsonSourceLocated ? "var(--cu-source-selected-stroke, var(--cu-selected-stroke))" :
+                                "var(--cu-source-hover-stroke, var(--cu-hover-stroke))"} />)}
                         {selectedPolygons.jsonGroups.map(item => <polygon key={`group:${item.entryIndex}`} data-json-span-group={item.entryIndex}
                             points={item.polygon.map(point => `${point.x},${point.y}`).join(" ")} fill="none"
-                            stroke="var(--cu-selected-stroke)" strokeWidth={1.5} strokeDasharray="2 3" />)}
+                            stroke="var(--cu-source-selected-stroke, var(--cu-selected-stroke))" strokeWidth={1.5} strokeDasharray="2 3" />)}
                     </svg>}
-                    {layersReady && (selectedPolygons.markdown.length > 0 || selectedPolygons.markdownSelection.length > 0 ||
+                    {layersReady && (markdownHoverPolygons.length > 0 || selectedPolygons.markdown.length > 0 || selectedPolygons.markdownSelection.length > 0 ||
                         selectedPolygons.markdownMatches.length > 0) &&
                         <svg className="cu-overlay cu-source-interaction cu-markdown-source-overlay" data-testid="markdown-source-overlay"
                             aria-hidden="true" focusable="false" width={layerFrame?.size.width} height={layerFrame?.size.height}>
+                            {markdownHoverPolygons.map((polygon, index) => <polygon key={`source-hover:${index}`} data-markdown-source="source-hover"
+                                points={polygon.map(point => `${point.x},${point.y}`).join(" ")}
+                                fill="var(--cu-source-hover-fill, var(--cu-hover-bg))" fillOpacity={0.8}
+                                stroke="var(--cu-source-hover-stroke, var(--cu-hover-stroke))" strokeWidth={1} />)}
                             {selectedPolygons.markdown.map(item => <polygon key={`preview:${item.regionIndex}`} data-markdown-source="preview"
                                 points={item.polygon.map(point => `${point.x},${point.y}`).join(" ")}
-                                fill="var(--cu-hover-bg)" stroke="var(--cu-hover-stroke)" strokeWidth={1} strokeDasharray="3 2" />)}
+                                fill="var(--cu-source-hover-fill, var(--cu-hover-bg))"
+                                stroke="var(--cu-source-hover-stroke, var(--cu-hover-stroke))" strokeWidth={1} strokeDasharray="3 2" />)}
                             {selectedPolygons.markdownSelection.map(item => <polygon key={`pinned:${item.regionIndex}`} data-markdown-source="pinned"
                                 points={item.polygon.map(point => `${point.x},${point.y}`).join(" ")}
-                                fill="var(--cu-selected-bg)" stroke="var(--cu-selected-stroke)" strokeWidth={1.5} />)}
+                                fill="var(--cu-source-selected-fill, var(--cu-selected-bg))"
+                                stroke="var(--cu-source-selected-stroke, var(--cu-selected-stroke))" strokeWidth={1.5} />)}
                             {selectedPolygons.markdownMatches.map(item => <polygon key={`search:${item.regionIndex}`} data-markdown-source="search"
                                 points={item.polygon.map(point => `${point.x},${point.y}`).join(" ")}
-                                fill="var(--cu-search-active-bg)" stroke="var(--cu-search-active-stroke)" strokeWidth={1.5} />)}
+                                fill="var(--cu-source-search-fill, var(--cu-search-active-bg))"
+                                stroke="var(--cu-source-search-stroke, var(--cu-search-active-stroke))" strokeWidth={1.5} />)}
                         </svg>}
                 </div>
             </div>
@@ -805,11 +846,11 @@ export function SourcePane(props: SourcePaneProps) {
                 <ViewerIcon name="down" /><span>Continues on page {continuationPage}</span>
             </button>}
         </div>
-        <SourceToolbar source={props.source} summaryId={`${sourceId}-summary`} toolbarRef={toolbar}
+        <SourceToolbar source={props.source} summaryId={`${sourceId}-summary`} toolbarRef={toolbar} showLegend={props.hasFieldsTab}
             labelMode={Boolean(props.referenceMode)} fieldReview={fieldReview}
             compactLegend={props.unlabeledPdfFields}
             comparisonAvailable={Boolean(props.comparison?.comparable)}
-            settings={props.settings} onSettings={props.onSettings} onControlFocus={captureControlFocus}>
+            settings={props.settings} onSettings={props.onSettings} onControlFocus={captureControlFocus} theme={props.theme}>
             <SourceDocumentControls source={props.source} pageNumber={pageNumber} zoom={zoom}
                 minZoom={minZoom} maxZoom={maxZoom} ready={ready} fit={fit} controlsRef={documentControls}
                 onPage={props.onPage} onZoom={value => applyZoom(value)}

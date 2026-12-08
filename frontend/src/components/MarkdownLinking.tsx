@@ -1,25 +1,27 @@
 import { createContext, useLayoutEffect, useRef, useState } from "react";
 import type { ReactNode, RefCallback } from "react";
 import { createPortal } from "react-dom";
+import type { MarkdownDocumentClient } from "../markdown/client";
 import { markdownSourceRanges, textBoundary } from "../markdown/model";
-import type { MarkdownSourceBlock, MarkdownTextRun } from "../markdown/model";
+import type { MarkdownRevealTarget, MarkdownSourceBlock, MarkdownTextRun } from "../markdown/model";
 import { sameMarkdownRanges } from "../model/markdownSources";
 import type { MarkdownSourceNavigation } from "../model/markdownSources";
 import type { TextRange } from "../model/textSearch";
 import { ViewerIcon } from "./ViewerIcon";
+import { MarkdownSourceReveal, revealSourceRanges } from "./markdownReveal";
 
 export const mappedMarkdownText = "[data-cu-markdown-text]";
 export const searchableMarkdownText = "[data-cu-markdown-search-text]";
-export const markdownTextPositions = new WeakMap<HTMLElement, { runs: readonly MarkdownTextRun[]; block: MarkdownSourceBlock }>();
+export const markdownTextPositions = new WeakMap<Element, { runs: readonly MarkdownTextRun[]; block: MarkdownSourceBlock }>();
 export const MarkdownLinkingContext = createContext<RefCallback<HTMLDivElement> | null>(null);
 
-export function textChild(element: HTMLElement): Text | undefined {
+export function textChild(element: Element): Text | undefined {
     const child = element.firstChild;
     return child?.nodeType === 3 ? child as Text : undefined;
 }
 
 function eachText(root: HTMLElement, visit: (text: Text, runs: readonly MarkdownTextRun[]) => void): void {
-    for (const element of root.querySelectorAll<HTMLElement>(mappedMarkdownText)) {
+    for (const element of root.querySelectorAll(mappedMarkdownText)) {
         const text = textChild(element);
         const metadata = markdownTextPositions.get(element);
         if (text && metadata) visit(text, metadata.runs);
@@ -38,7 +40,7 @@ function selectedRanges(root: HTMLElement, range: Range): TextRange[] {
     return mapped;
 }
 
-type HoverPoint = { element: HTMLElement; x: number; y: number };
+type HoverPoint = { element: Element; x: number; y: number };
 type LocatorAnchor = { element: Element; range: Range; line: Range; cell: HTMLTableCellElement | null };
 
 function textOffset(node: Text, x: number, y: number): number {
@@ -152,11 +154,11 @@ function hoverRanges({ element, x, y }: HoverPoint, showLineBreaks: boolean): re
     return result;
 }
 
-function pointInCell(cell: HTMLTableCellElement, x: number, y: number): HTMLElement | undefined {
+function pointInCell(cell: HTMLTableCellElement, x: number, y: number): Element | undefined {
     const direct = cell.ownerDocument.caretPositionFromPoint?.(x, y)?.offsetNode ??
         cell.ownerDocument.caretRangeFromPoint?.(x, y)?.startContainer;
-    const element = (direct instanceof Element ? direct : direct?.parentElement)?.closest<HTMLElement>(mappedMarkdownText);
-    return element && element.closest("td, th") === cell ? element : cell.querySelector<HTMLElement>(mappedMarkdownText) ?? undefined;
+    const element = (direct instanceof Element ? direct : direct?.parentElement)?.closest(mappedMarkdownText);
+    return element && element.closest("td, th") === cell ? element : cell.querySelector(mappedMarkdownText) ?? undefined;
 }
 
 function rangesEndingBefore(ranges: readonly TextRange[], offset: number): number {
@@ -213,18 +215,53 @@ export function registerMarkdownHighlight(registry: HighlightRegistry, highlight
     };
 }
 
-function useMarkdownHighlights(root: HTMLDivElement | null, navigation: MarkdownSourceNavigation): void {
-    const { pinned, preview } = navigation;
+function markdownSelection(root: HTMLElement, selection: Selection | null): Range | null {
+    const range = selection?.rangeCount && !selection.isCollapsed ? selection.getRangeAt(0) : null;
+    return range && root.contains(range.commonAncestorContainer) ? range : null;
+}
+
+function useMarkdownHighlights(root: HTMLDivElement | null, navigation: MarkdownSourceNavigation,
+    client: MarkdownDocumentClient, markdownPage: number) {
+    const { pinned, preview, sourceHover } = navigation;
+    const revealed = useRef<TextRange | undefined>(undefined);
+    const [lookup, setLookup] = useState<{
+        range: TextRange; root: HTMLDivElement; target?: MarkdownRevealTarget; error?: string;
+    } | null>(null);
     useLayoutEffect(() => {
+        if (revealed.current !== sourceHover) revealed.current = undefined;
+        setLookup(current => current && current.range === sourceHover && current.root === root ? current : null);
         const view = root?.ownerDocument.defaultView;
-        if (!root || !view || (!pinned && !preview)) return;
+        if (!root || !view || (!pinned && !preview && !sourceHover)) return;
         const registry = view.CSS?.highlights;
         const highlight = view.Highlight;
         const paint = registry && highlight ? registerMarkdownHighlight(registry, highlight, "cu-markdown-hover", 0) : null;
         const pin = registry && highlight ? registerMarkdownHighlight(registry, highlight, "cu-markdown-pinned", 1) : null;
         const layer = !paint ? root.querySelector(".cu-markdown-highlight-fallback") : null;
+        let request: AbortController | undefined;
         const apply = (): void => {
-            const hovered = preview ? renderedRanges(root, preview.ranges) : [];
+            const sourceRange = !preview && !markdownSelection(root, root.ownerDocument.getSelection()) ? sourceHover : undefined;
+            const hovered = preview ? renderedRanges(root, preview.ranges) : sourceRange ? renderedRanges(root, [sourceRange]) : [];
+            if (sourceRange && revealed.current !== sourceRange) {
+                if (hovered.length) {
+                    if (revealSourceRanges(hovered, root)) {
+                        revealed.current = sourceRange;
+                        request?.abort();
+                        setLookup(null);
+                    }
+                } else if (!request) {
+                    const controller = new AbortController();
+                    request = controller;
+                    void client.sourceTarget(markdownPage, sourceRange, controller.signal).then(target => {
+                        if (target && !controller.signal.aborted && revealed.current !== sourceRange) {
+                            setLookup({ range: sourceRange, root, target });
+                        }
+                    }).catch((error: unknown) => {
+                        if (!controller.signal.aborted) {
+                            setLookup({ range: sourceRange, root, error: error instanceof Error ? error.message : String(error) });
+                        }
+                    });
+                }
+            }
             const located = pinned ? renderedRanges(root, pinned.ranges) : [];
             paint?.(hovered);
             pin?.(located);
@@ -249,16 +286,28 @@ function useMarkdownHighlights(root: HTMLDivElement | null, navigation: Markdown
         const resize = layer ? new ResizeObserver(apply) : null;
         resize?.observe(root);
         if (layer) root.addEventListener("scroll", apply, true);
+        const selectionChanged = (): void => {
+            if (markdownSelection(root, root.ownerDocument.getSelection())) {
+                request?.abort(); request = undefined;
+                setLookup(null);
+            }
+            apply();
+        };
+        if (sourceHover) root.ownerDocument.addEventListener("selectionchange", selectionChanged);
         return () => {
+            request?.abort();
             observer.disconnect(); resize?.disconnect();
             root.removeEventListener("scroll", apply, true);
+            root.ownerDocument.removeEventListener("selectionchange", selectionChanged);
             paint?.([]); pin?.([]); layer?.replaceChildren();
         };
-    }, [root, pinned, preview]);
+    }, [root, pinned, preview, sourceHover, client, markdownPage]);
+    return !preview && lookup && lookup.range === sourceHover && lookup.root === root ? lookup : null;
 }
 
-export function MarkdownLinking({ children, navigation, showLineBreaks, onLocated }: {
-    children: ReactNode; navigation: MarkdownSourceNavigation; showLineBreaks: boolean; onLocated: () => void;
+export function MarkdownLinking({ children, navigation, client, markdownPage, showLineBreaks, onLocated }: {
+    children: ReactNode; navigation: MarkdownSourceNavigation; client: MarkdownDocumentClient; markdownPage: number;
+    showLineBreaks: boolean; onLocated: () => void;
 }) {
     const [root, setRoot] = useState<HTMLDivElement | null>(null);
     const [locatorSlot, setLocatorSlot] = useState<HTMLDivElement | null>(null);
@@ -281,7 +330,7 @@ export function MarkdownLinking({ children, navigation, showLineBreaks, onLocate
     const update = (ranges: readonly TextRange[]): void => {
         const { pinned, preview, find, onPreview } = current.current;
         if (!ranges.length) { if (preview) onPreview(null); return; }
-        const next = find(ranges);
+        const next = find?.(ranges);
         const active = next && !(pinned && sameMarkdownRanges(next.ranges, pinned.ranges)) ? next : null;
         if (active ? !preview || !sameMarkdownRanges(active.ranges, preview.ranges) : preview) onPreview(active);
     };
@@ -322,13 +371,12 @@ export function MarkdownLinking({ children, navigation, showLineBreaks, onLocate
         const selectionChanged = (): void => {
             const selection = doc.getSelection();
             const wasSelecting = selecting.current;
-            selecting.current = Boolean(selection?.rangeCount && !selection.isCollapsed &&
-                root.contains(selection.getRangeAt(0).commonAncestorContainer));
-            if (!selecting.current || !selection) {
+            const range = markdownSelection(root, selection);
+            selecting.current = Boolean(range);
+            if (!range || !selection) {
                 if (wasSelecting) clearHover();
                 return;
             }
-            const range = selection.getRangeAt(0);
             const backward = selection.focusNode === range.startContainer && selection.focusOffset === range.startOffset;
             const focus = selection.focusNode;
             const common = range.commonAncestorContainer;
@@ -363,7 +411,7 @@ export function MarkdownLinking({ children, navigation, showLineBreaks, onLocate
         setAnchor(hoverAnchor(point));
         update(ranges);
     }, [showLineBreaks]);
-    useMarkdownHighlights(root, navigation);
+    const sourceLookup = useMarkdownHighlights(root, navigation, client, markdownPage);
     useLayoutEffect(() => {
         if (!root || !anchor || !showAction) { setPosition(null); return; }
         const measure = (): void => {
@@ -396,7 +444,7 @@ export function MarkdownLinking({ children, navigation, showLineBreaks, onLocate
             const target = event.target instanceof Element ? event.target : null;
             if (target && button.current?.contains(target)) { cancelLeave(); return; }
             if (selecting.current) return;
-            const direct = target?.closest<HTMLElement>(mappedMarkdownText);
+            const direct = target?.closest(mappedMarkdownText);
             const cell = target?.closest<HTMLTableCellElement>("td, th");
             if (!direct && ((cell && cell === anchor?.cell) || inLocatorPath(event.clientX, event.clientY))) {
                 cancelLeave(); return;
@@ -419,7 +467,12 @@ export function MarkdownLinking({ children, navigation, showLineBreaks, onLocate
             navigation.onClear();
         }}
         tabIndex={-1}>
-        <MarkdownLinkingContext.Provider value={setLocatorSlot}>{children}</MarkdownLinkingContext.Provider>
+        <MarkdownLinkingContext.Provider value={setLocatorSlot}>
+            <MarkdownSourceReveal.Provider value={sourceLookup?.target ?? null}>{children}</MarkdownSourceReveal.Provider>
+        </MarkdownLinkingContext.Provider>
+        {sourceLookup?.error && <div className="cu-inline-error cu-markdown-search-error" role="alert">
+            Markdown hover target could not be shown: {sourceLookup.error}
+        </div>}
         <div className="cu-markdown-highlight-fallback" aria-hidden="true" />
         {/* The viewport slot puts the floating button before links and disclosures in the tab order. */}
         {locatorSlot && showAction && position && createPortal(

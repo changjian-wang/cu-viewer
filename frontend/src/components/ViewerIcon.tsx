@@ -25,6 +25,7 @@ const icons = {
     check: <path d="m5 12 4 4L19 6" />,
     checkCircle: <><circle cx="12" cy="12" r="9" fill="currentColor" stroke="none" /><path d="m8 12 3 3 5-6" stroke="white" /></>,
     search: <><circle cx="10.5" cy="10.5" r="6.5" /><path d="m16 16 4.5 4.5" /></>,
+    link: <path d="m10 8 2-2a4.2 4.2 0 0 1 6 6l-2 2m-2 2-2 2a4.2 4.2 0 0 1-6-6l2-2m1 5 6-6" />,
     locate: <><rect x="5" y="5" width="14" height="14" rx="3" /><path d="M12 2v6M12 16v6M2 12h6M16 12h6" /></>,
     info: <><circle cx="12" cy="12" r="9" /><path d="M12 11v6M12 7h.01" /></>,
     sparkle: <path d="M12 2.5c1.1 5.8 3.7 8.4 9.5 9.5-5.8 1.1-8.4 3.7-9.5 9.5-1.1-5.8-3.7-8.4-9.5-9.5 5.8-1.1 8.4-3.7 9.5-9.5Z" fill="currentColor" stroke="none" />,

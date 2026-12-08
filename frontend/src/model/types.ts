@@ -25,12 +25,18 @@ export interface CuWord {
     span?: CuTextSpan;
 }
 
+export interface CuLine {
+    span: CuTextSpan;
+    regions: readonly CuRegion[];
+}
+
 export interface CuPage {
     pageNumber: number;
     width?: number;
     height?: number;
     textAngle?: number;
     words?: readonly CuWord[];
+    lines?: readonly CuLine[];
 }
 
 export interface CuField {
@@ -59,6 +65,7 @@ export interface CuDetailItem {
 
 export interface CuParagraph extends CuDetailItem {
     content: string;
+    span?: CuTextSpan;
 }
 
 export interface CuTableCell extends CuDetailItem {

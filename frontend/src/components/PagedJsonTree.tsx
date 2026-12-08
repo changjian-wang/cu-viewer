@@ -14,6 +14,8 @@ import { unavailableSourcePageMessage } from "../source/source";
 import { SOURCE_POPOVER_GAP } from "../source/sourceOverlays";
 import type { JsonStringSelection } from "./JsonStringDialog";
 import { ViewerIcon } from "./ViewerIcon";
+import type { ViewerIconName } from "./ViewerIcon";
+import { ViewerColorSchemeContext } from "../interaction/viewerTheme";
 
 const STRING_SUMMARY_CHARACTERS = 240;
 const CLEAR_LOCATION = "Clear location";
@@ -46,6 +48,23 @@ interface JsonLocationScope {
 }
 
 const JsonSourceContext = createContext<(JsonSourceNavigation & { scope?: JsonLocationScope }) | null>(null);
+
+interface JsonFieldActions {
+    label: string;
+    icon?: ViewerIconName;
+    paths: Pick<ReadonlySet<string>, "has">;
+    select: (path: string) => void;
+}
+
+const JsonFieldContext = createContext<JsonFieldActions | undefined>(undefined);
+
+function JsonFieldSelect({ path, selected }: { path: string; selected: boolean }) {
+    const actions = useContext(JsonFieldContext);
+    if (!actions?.paths.has(path)) return null;
+    return <button type="button" className="cu-json-source-trigger cu-json-group-trigger"
+        aria-label={`${actions.label} at ${path}`} title={actions.label} aria-current={selected ? "location" : undefined}
+        onClick={() => actions.select(path)}><ViewerIcon name={selected ? "checkCircle" : actions.icon ?? "locate"} /></button>;
+}
 
 function JsonSourceRow({ value, path, level, label, children }: {
     value: unknown; path: string; level: number; label: ReactNode; children: ReactNode;
@@ -135,6 +154,7 @@ function JsonSpanTooltip({ text, children }: {
     if (!owner) throw new Error("Span previews require a JSON tree.");
     const id = useId();
     const anchor = useRef<HTMLSpanElement>(null);
+    const scheme = useContext(ViewerColorSchemeContext);
     const tooltip = useRef<HTMLElement>(null);
     const [open, setOpen] = useState(false);
     const [position, setPosition] = useState<{ left: number; top: number; side: "right" | "above" | "below" } | null>(null);
@@ -234,7 +254,7 @@ function JsonSpanTooltip({ text, children }: {
         onMouseEnter={show} onFocus={show} onBlur={leave}>
         {children(open ? `${id}-content` : undefined)}
         {open && anchor.current && createPortal(<aside id={id} ref={tooltip} role="tooltip" aria-label="Span preview"
-            className="cu-source-popover cu-viewer-popup cu-json-span-tooltip"
+            className="cu-source-popover cu-viewer-popup cu-json-span-tooltip" data-cu-theme={scheme}
             data-side={position?.side}
             style={{ left: position?.left, top: position?.top, visibility: position ? "visible" : "hidden" }}
             onMouseLeave={leave}>
@@ -275,7 +295,7 @@ function JsonLabel({ label, match }: { label: string; match: JsonSearchMatch | n
     return <span className="cu-json-label">{matchingText(JSON.stringify(label), match)}:</span>;
 }
 
-function JsonScalar({ value, root, path, level, label, match, onViewString }: JsonNodeProps) {
+function JsonScalar({ value, root, path, level, label, match, locatedPath, onViewString }: JsonNodeProps) {
     const hint = useMemo(() => jsonSpanPreview(root, path), [root, path, value]);
     const long = typeof value === "string" && value.length > JSON_STRING_PREVIEW_THRESHOLD;
     const text = JSON.stringify(long ? value.slice(0, textBoundary(value, STRING_SUMMARY_CHARACTERS)) : value);
@@ -284,8 +304,10 @@ function JsonScalar({ value, root, path, level, label, match, onViewString }: Js
     const valueMatch = active?.part === "value" ? active : null;
     const excerpt = long && valueMatch !== null && valueMatch.range.end >= (text?.length ?? 0);
     const key = label === undefined ? null : <JsonLabel label={label} match={active?.part === "key" ? active : null} />;
+    const located = locatedPath === path;
     const content = (descriptionId?: string) => <>
-        <span className={`cu-json-${style}`} aria-describedby={descriptionId}>
+        <JsonFieldSelect path={path} selected={located} />
+        <span className={`cu-json-${style}`} aria-describedby={descriptionId} data-json-field-located={located || undefined}>
             {matchingText(text, valueMatch, excerpt)}
         </span>
         {long && <>{!excerpt && <span aria-hidden="true">{"\u2026"}</span>}<span className="cu-json-string-actions">
@@ -295,7 +317,8 @@ function JsonScalar({ value, root, path, level, label, match, onViewString }: Js
         </span></>}
     </>;
     if (label === "source") return <JsonSourceRow value={value} path={path} level={level} label={key}>{content()}</JsonSourceRow>;
-    return <li className="cu-json-node" role="treeitem" aria-level={level} data-json-path={path} aria-description={hint}>
+    return <li className="cu-json-node" role="treeitem" aria-level={level} data-json-path={path}
+        aria-description={hint} aria-current={located ? "location" : undefined}>
         {hint === undefined ? <>{key}{content()}</> : <JsonSpanTooltip text={hint}>
             {id => <>{key}{content(id)}</>}
         </JsonSpanTooltip>}
@@ -337,6 +360,7 @@ function JsonContainer({ value, root, state, path, level, label, match, locatedP
             {label !== undefined && <JsonLabel label={label} match={match?.path === path && match.part === "key" ? match : null} />}
         </button>
         <JsonGroupLocator value={value} path={path} />
+        <JsonFieldSelect path={path} selected={located} />
         <span>{array ? "[" : "{"}{expanded ? "" : "..."}</span>
     </>;
     return <li className="cu-json-node" role="treeitem" aria-level={level} aria-expanded={expanded} data-json-path={path}
@@ -360,10 +384,12 @@ function JsonNode(props: JsonNodeProps) {
         : <JsonScalar {...props} />;
 }
 
-export function PagedJsonTree({ value, state, match, locatedPath, onViewString, sourceNavigation }: {
+export function PagedJsonTree({ value, state, match, locatedPath, onViewString, sourceNavigation, fieldActions, schema = false }: {
     value: unknown; state: JsonTreeViewState; match: JsonSearchMatch | null; onViewString: (selection: JsonStringSelection) => void;
     locatedPath?: string | undefined;
     sourceNavigation?: JsonSourceNavigation | undefined;
+    fieldActions?: JsonFieldActions | undefined;
+    schema?: boolean;
 }) {
     const root = useRef<HTMLUListElement>(null);
     const previewOwner = useRef<SpanPreviewOwner["current"]>(null);
@@ -391,10 +417,15 @@ export function PagedJsonTree({ value, state, match, locatedPath, onViewString, 
         encoding: Reflect.get(result, "stringEncoding"), version: Reflect.get(result, "apiVersion"),
     } : undefined;
     return <JsonSourceContext.Provider value={sourceNavigation ? { ...sourceNavigation, ...(scope ? { scope } : {}) } : null}>
-        <SpanPreviewContext.Provider value={previewOwner}>
+        <SpanPreviewContext.Provider value={previewOwner}><JsonFieldContext.Provider value={fieldActions}>
         {currentIndex?.error && <div className="cu-inline-error" role="alert">Source groups could not be indexed: {currentIndex.error}</div>}
-        <div className="cu-json-notice" role="status">Expand nodes to inspect the original data. Collections are paged; hover spans for their Markdown text{sourceNavigation?.contents.length ? " or source rows to locate regions" : ""}. Long strings open in a full-text viewer.</div>
-        <ul ref={root} className="cu-json-tree cu-json-paged" role="tree" aria-label="Original Analyze result JSON"
+        <div className="cu-json-notice" role="status">{schema
+            ? "Expand nodes to inspect the analyzer definition. Select a field to find its extracted value and source."
+            : <>Expand nodes to inspect the original data. Collections are paged; hover spans for their Markdown text{sourceNavigation?.contents.length
+                ? " or source rows to locate regions" : ""}. Long strings open in a full-text viewer.
+                {fieldActions && " Select an extracted value to locate its definition in Schema."}</>}</div>
+        <ul ref={root} className="cu-json-tree cu-json-paged" role="tree"
+            aria-label={schema ? "Analyzer schema JSON" : "Original Analyze result JSON"}
             onKeyDown={event => {
                 if (!(event.target instanceof HTMLElement) || !event.target.matches(".cu-json-toggle") ||
                     !["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) return;
@@ -408,5 +439,5 @@ export function PagedJsonTree({ value, state, match, locatedPath, onViewString, 
             }}>
             <JsonNode value={value} root={value} state={state} match={match} locatedPath={locatedPath} path="" level={1} onViewString={onViewString} />
         </ul>
-    </SpanPreviewContext.Provider></JsonSourceContext.Provider>;
+    </JsonFieldContext.Provider></SpanPreviewContext.Provider></JsonSourceContext.Provider>;
 }

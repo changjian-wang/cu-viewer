@@ -1,4 +1,4 @@
-import type { CuContent, CuDetailItem, CuDetailRecord, CuDetailView, CuField, CuFigure, CuPage, CuParagraph, CuParseIssue, CuRegion, CuResultModel, CuSignature, CuTable, CuTableCell, CuWord } from "./types";
+import type { CuContent, CuDetailItem, CuDetailRecord, CuDetailView, CuField, CuFigure, CuPage, CuParagraph, CuParseIssue, CuRegion, CuResultModel, CuSignature, CuTable, CuTableCell, CuTextSpan, CuWord } from "./types";
 import { GeometryError, validateRegion } from "../source/geometry";
 import { MAX_JSON_VALUES } from "./resultLimits";
 import { sourceValueMatcher } from "./sourceValueMatch";
@@ -316,13 +316,33 @@ function detailString(raw: CuDetailRecord, key: string, path: string, issues: Cu
     return undefined;
 }
 
-function parsePageWords(raw: unknown, content: CuContent, path: string, issues: CuParseIssue[]): void {
+function parseDetailSpan(raw: unknown, path: string, issues: CuParseIssue[], kind: "Line" | "Paragraph" | "Word"): CuTextSpan | undefined {
+    const span = readJsonSpan(raw);
+    if (!span && raw !== undefined && raw !== null) {
+        warn(issues, `invalid-${kind.toLowerCase()}-span`, path, `${kind} span must have a nonnegative integer offset and length.`);
+    }
+    return span;
+}
+
+function parsePageText(raw: unknown, content: CuContent, path: string, issues: CuParseIssue[]): void {
     if (raw === undefined) return;
     if (!isArray(raw)) fail("invalid-pages", path, "Pages must be an array.");
     const pages = new Map(content.pages.map(page => [page.pageNumber, page]));
     for (const [pageIndex, entry] of raw.entries()) {
         const page = content.pages[pageIndex];
-        if (!isRecord(entry) || !page) throw new Error("The parsed word page is unavailable.");
+        if (!isRecord(entry) || !page) throw new Error("The parsed text page is unavailable.");
+        const linePath = `${path}/${pageIndex}/lines`;
+        const lines = parseDetails(entry.lines, linePath, issues);
+        if (lines) page.lines = lines.flatMap(({ raw: line, index }) => {
+            const itemPath = `${linePath}/${index}`;
+            const span = parseDetailSpan(line.span, `${itemPath}/span`, issues, "Line");
+            const { regions } = parseSource(line.source, content, `${itemPath}/source`, issues, pages);
+            const local = regions.filter(region => region.pageNumber === page.pageNumber);
+            if (local.length !== regions.length) {
+                warn(issues, "source-page-mismatch", `${itemPath}/source`, "A line source must belong to its containing page.");
+            }
+            return span && local.length ? [{ span, regions: local }] : [];
+        });
         const wordPath = `${path}/${pageIndex}/words`;
         const entries = parseDetails(entry.words, wordPath, issues);
         if (entries === undefined) continue;
@@ -331,11 +351,8 @@ function parsePageWords(raw: unknown, content: CuContent, path: string, issues: 
             const text = detailString(word, "content", itemPath, issues, true);
             if (text === undefined) return [];
             const parsed: CuWord = { id: `${content.id}/pages/${pageIndex}/words/${index}`, content: text };
-            const span = readJsonSpan(word.span);
+            const span = parseDetailSpan(word.span, `${itemPath}/span`, issues, "Word");
             if (span) parsed.span = span;
-            else if (word.span !== undefined && word.span !== null) {
-                warn(issues, "invalid-word-span", `${itemPath}/span`, "Word span must have a nonnegative integer offset and length.");
-            }
             const region = parseSource(word.source, content, `${itemPath}/source`, issues, pages).regions[0];
             if (region) {
                 if (region.pageNumber === page.pageNumber) parsed.region = region;
@@ -394,7 +411,9 @@ function parseParagraphs(raw: unknown, content: CuContent, path: string, issues:
         const itemPath = `${path}/${index}`;
         const text = detailString(entry, "content", itemPath, issues, true);
         if (text === undefined) return [];
-        return [{ ...detailItem(entry, content, `paragraphs/${index}`, itemPath, `Paragraph ${index + 1}`, text, "paragraphs", issues), content: text }];
+        const span = parseDetailSpan(entry.span, `${itemPath}/span`, issues, "Paragraph");
+        return [{ ...detailItem(entry, content, `paragraphs/${index}`, itemPath, `Paragraph ${index + 1}`, text, "paragraphs", issues),
+            content: text, ...(span ? { span } : {}) }];
     });
 }
 
@@ -546,7 +565,7 @@ export function parseCuResult(input: unknown): CuResultModel {
         if (entry.kind !== "document") warn(model.issues, "unverified-content-kind", `${path}/kind`, "Fields are retained, but source geometry is only verified for document contents.");
         if (entry.unit === "inch" || entry.unit === "pixel") content.unit = entry.unit;
         else if (entry.unit !== undefined) warn(model.issues, "unverified-unit", `${path}/unit`, "Only verified inch/pixel source units can be mapped.");
-        parsePageWords(entry.pages, content, `${path}/pages`, model.issues);
+        parsePageText(entry.pages, content, `${path}/pages`, model.issues);
         const contentPath = detailString(entry, "path", path, model.issues);
         if (contentPath?.trim()) content.path = contentPath;
         const mimeType = detailString(entry, "mimeType", path, model.issues);

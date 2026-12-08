@@ -12,7 +12,7 @@ afterEach(cleanup);
 
 function toolbarProps(settings: ReviewSettings = defaultReviewSettings): Parameters<typeof SourceToolbar>[0] {
     return {
-        source: null,
+        source: null, showLegend: true,
         toolbarRef: createRef<HTMLElement>(), settings, summaryId: "source-summary",
         onSettings: vi.fn(), onControlFocus: vi.fn(),
     };
@@ -284,6 +284,21 @@ describe("responsive source-toolbar legend", () => {
         expect(document.activeElement).toBe(trigger);
         expect(trigger.getAttribute("aria-expanded")).toBe("false");
         expect(outerKeyDown).not.toHaveBeenCalled();
+        expect(props.onSettings).not.toHaveBeenCalled();
+    });
+
+    it("removes an open Legend when unavailable without reopening it or changing settings", () => {
+        const props = toolbarProps();
+        const { rerender } = render(<SourceToolbar {...props} />);
+        openLegend();
+        rerender(<SourceToolbar {...props} showLegend={false} />);
+        expect(screen.queryByRole("button", { name: "Highlighting legend" })).toBeNull();
+        expect(screen.queryByRole("dialog", { name: "Legend" })).toBeNull();
+        expect(screen.getByRole("button", { name: "Source settings" })).toBeTruthy();
+
+        rerender(<SourceToolbar {...props} />);
+        expect(screen.getByRole("button", { name: "Highlighting legend" }).getAttribute("aria-expanded")).toBe("false");
+        expect(screen.queryByRole("dialog", { name: "Legend" })).toBeNull();
         expect(props.onSettings).not.toHaveBeenCalled();
     });
 

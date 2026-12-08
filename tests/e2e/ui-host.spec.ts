@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
 import { inspectJson } from "../../frontend/src/model/resultLimits";
-import { contrast, expandField, openFieldsSettings, ready, selectContent } from "./viewerAssertions";
+import { contrast, expandField, openFieldsSettings, ready, selectContent, selectResultView } from "./viewerAssertions";
 import { reviewPdf, standardFontPdf } from "./pdfFixtures";
 
 const host = `/@fs/${resolve("tests", "e2e", "source-inputs.html").replaceAll("\\", "/")}`;
@@ -71,6 +71,209 @@ test("CLI displays Markdown in place of an unsupported source without requesting
     await expect(markdown).toBeVisible();
     await expect(page.getByRole("alert")).toHaveCount(0);
     expect(sourceRequests).toEqual([]);
+});
+
+test("CLI Legend follows each content's Fields tab, not the active result view", async ({ page }) => {
+    const document = { kind: "document", unit: "inch", pages: [{ pageNumber: 1, width: 8.5, height: 11 }],
+        markdown: "# Review document" };
+    const result = { status: "Succeeded", result: { analyzerId: "fixture-review", apiVersion: "2027-01-01", contents: [
+        { ...document, analyzerId: "prebuilt-layout", path: "layout.pdf" },
+        { ...document, path: "invoice.pdf", fields: { InvoiceId: text("INV-100") } },
+    ] } };
+    await page.route("**/frontend/app/session.json", route => route.fulfill({
+        json: { source: "./source/review.pdf", name: "review.pdf", result, schemaUrl: "./schema/" },
+    }));
+    await page.route("**/frontend/app/source/review.pdf", route => route.fulfill({ contentType: "application/pdf", body: reviewPdf() }));
+    await page.goto(cli);
+    await ready(page);
+
+    const pane = page.getByRole("region", { name: "Extraction results", exact: true });
+    const toolbar = page.getByRole("group", { name: "Source document toolbar", exact: true });
+    const fieldsTab = pane.getByRole("tab", { name: "Fields", exact: true, includeHidden: true });
+    const legend = toolbar.getByRole("button", { name: "Highlighting legend", exact: true, includeHidden: true });
+    await expect(fieldsTab).toHaveCount(0);
+    await expect(legend).toHaveCount(0);
+    await expect(toolbar.getByRole("button", { name: "Source settings", exact: true })).toBeVisible();
+
+    await selectContent(pane, 1);
+    await expect(fieldsTab).toHaveCount(1);
+    for (const view of ["Markdown", "Result", "Schema"]) {
+        await selectResultView(pane, view);
+        await expect(legend).toBeVisible();
+    }
+    await legend.click();
+    const dialog = toolbar.getByRole("dialog", { name: "Legend", exact: true });
+    await expect(dialog).toBeVisible();
+
+    await selectContent(pane, 0);
+    await expect(pane.getByRole("tab", { name: "Schema", exact: true })).toHaveAttribute("aria-selected", "true");
+    await expect(fieldsTab).toHaveCount(0);
+    await expect(legend).toHaveCount(0);
+    await expect(dialog).toHaveCount(0);
+    await selectContent(pane, 1);
+    await expect(legend).toHaveAttribute("aria-expanded", "false");
+});
+
+test("CLI Schema loads on demand and links exact nested field instances across the result and source", async ({ page }) => {
+    const name = "Item/~";
+    const id = (index: number) => `/contents/0/fields/Entries/valueArray/${index}/valueObject/Item~1~0`;
+    const valuePath = (index: number) => `/result${id(index)}/valueString`;
+    const itemPath = "/fieldSchema/fields/Entries/items/properties/Item~1~0";
+    const type = { type: "string" };
+    const row = (value: string, source?: string) => ({
+        type: "object", valueObject: { [name]: { ...text(value), ...(source ? { source } : {}) },
+            Related: { ...text("Same item"), ...(source ? { source } : {}) } },
+    });
+    const definition = {
+        analyzerId: "fixture-review", description: "Complete definition metadata",
+        fieldSchema: { fields: {
+            Entries: { type: "array", items: { type: "object", properties: { [name]: type, Related: type } } },
+            [name]: type, Omitted: type, PresentWithoutValue: type,
+        } },
+    };
+    const result = { status: "Succeeded", result: { apiVersion: "2027-01-01", analyzerId: definition.analyzerId, contents: [{
+        kind: "document", unit: "inch",
+        pages: [1, 2].map(pageNumber => ({ pageNumber, width: 8.5, height: 11 })),
+        fields: {
+            Entries: { type: "array", valueArray: [
+                row("First item without source"), row("Next item on page one", "D(1,1,2,2,0.2)"),
+                row("Last item on page two", "D(2,1,3,2,0.2)"),
+            ] },
+            [name]: text("Unrelated same name"), PresentWithoutValue: type,
+        },
+    }] } };
+    const requests: string[] = [];
+    await page.route("**/frontend/app/session.json", route => route.fulfill({
+        json: { source: "./source/review.pdf", name: "review.pdf", result, schemaUrl: "./schema/" },
+    }));
+    await page.route("**/frontend/app/source/review.pdf", route => route.fulfill({ contentType: "application/pdf", body: reviewPdf() }));
+    await page.route("**/frontend/app/schema/*", route => {
+        requests.push(`${route.request().method()} ${new URL(route.request().url()).pathname.split("/").at(-1)}`);
+        return route.fulfill({ json: definition });
+    });
+    await page.goto(cli);
+    await ready(page);
+    const pane = page.getByRole("region", { name: "Extraction results", exact: true });
+    const overlay = page.getByTestId("source-overlay").locator("polygon");
+    const lastField = pane.locator(`button[data-field-value-focus="${id(2)}"]`);
+    const selectSchemaField = (path: string) => pane.getByRole("button", { name: `Select schema field at ${path}`, exact: true });
+    const schemaNode = (path: string) => pane.locator(`[data-json-path="${path}"]`);
+    await expandField(page, "Entries");
+    await lastField.click();
+    await expect(overlay).toHaveAttribute("data-source-id", id(2));
+    await expect(pane.locator('[role="tab"]')).toHaveText(["Fields", "Info", "Result", "Schema"]);
+
+    await selectResultView(pane, "Schema");
+    await expect(pane.getByRole("tabpanel").getByRole("button")).toHaveText(["Extract schema"]);
+    expect(requests).toEqual([]);
+    await pane.getByRole("button", { name: "Extract schema", exact: true }).click();
+    await expect(schemaNode("/description")).toContainText("Complete definition metadata");
+    await expect(schemaNode(itemPath)).toHaveAttribute("aria-current", "location");
+    await expect(schemaNode(itemPath)).toBeInViewport();
+    await expect(schemaNode("/fieldSchema/fields/Item~1~0")).not.toHaveAttribute("aria-current", "location");
+    await selectSchemaField(itemPath).press("Enter");
+    await expect(pane.getByRole("tab", { name: "Schema", exact: true })).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByTestId("source-canvas")).toHaveAccessibleName("Rendered source page 2");
+    await expect(overlay).toHaveAttribute("data-source-id", id(2));
+    await selectSchemaField("/fieldSchema/fields/Entries/items/properties/Related").click();
+    await expect(overlay).toHaveAttribute("data-source-id", "/contents/0/fields/Entries/valueArray/2/valueObject/Related");
+    await selectSchemaField(itemPath).click();
+
+    await selectResultView(pane, "Result");
+    await expect(schemaNode(valuePath(2))).toHaveAttribute("aria-current", "location");
+    await expect(schemaNode(valuePath(2))).toBeInViewport();
+    await selectResultView(pane, "Fields");
+    await expect(lastField).toHaveAttribute("aria-pressed", "true");
+    await expect(lastField).toBeInViewport();
+    await selectResultView(pane, "Result");
+    const resultSearch = pane.getByRole("searchbox", { name: "Search result JSON" });
+    await resultSearch.fill("First item without source");
+    await pane.getByRole("button", { name: `Select extracted field for Schema at ${valuePath(0)}`, exact: true }).click();
+    await selectResultView(pane, "Schema");
+    await expect(schemaNode(itemPath)).toHaveAttribute("aria-current", "location");
+    await selectSchemaField(itemPath).click();
+    await expect(pane.getByText("This field has no available source region in the current preview.")).toBeVisible();
+    await expect(page.getByTestId("source-canvas")).toHaveAccessibleName("Rendered source page 2");
+    await expect(overlay).toHaveCount(0);
+
+    const toolbar = pane.getByRole("group", { name: "Schema JSON toolbar", exact: true });
+    await toolbar.getByRole("button", { name: "Collapse all", exact: true }).click();
+    await expect(schemaNode("")).toHaveAttribute("aria-expanded", "false");
+    const search = toolbar.getByRole("searchbox", { name: "Search schema JSON", exact: true });
+    await search.fill("Complete definition metadata");
+    await expect(pane.locator("mark[data-json-tree-match]")).toHaveText("Complete definition metadata");
+    await search.clear();
+    await toolbar.getByRole("button", { name: "Expand all", exact: true }).click();
+    await selectSchemaField("/fieldSchema/fields/PresentWithoutValue").click();
+    await expect(pane.getByText("No value was extracted for this field.")).toBeVisible();
+    await selectSchemaField("/fieldSchema/fields/Omitted").click();
+    await expect(pane.getByText("This schema field has no extracted instance in the current content.")).toBeVisible();
+    await expect(overlay).toHaveCount(0);
+    await selectSchemaField(itemPath).click();
+    await expect(page.getByTestId("source-canvas")).toHaveAccessibleName("Rendered source page 1");
+    await expect(overlay).toHaveAttribute("data-source-id", id(1));
+    await selectResultView(pane, "Result");
+    await expect(schemaNode(valuePath(1))).toHaveAttribute("aria-current", "location");
+    await expect(resultSearch).toHaveValue("First item without source");
+    expect(requests).toEqual(["GET 0"]);
+});
+
+test("CLI Schema keeps each content's definition separate and retries a failed lookup explicitly", async ({ page }) => {
+    const result = { apiVersion: "2027-01-01", analyzerId: "bundle", contents: [
+        { kind: "document", path: "first.pdf", markdown: "# First document" },
+        { kind: "document", path: "second.pdf", markdown: "# Second document" },
+    ] };
+    const requests: number[] = [];
+    let releaseFirst: (() => void) | undefined;
+    let markFirstStarted: (() => void) | undefined;
+    const first = new Promise<void>(resolve => { releaseFirst = resolve; });
+    const firstStarted = new Promise<void>(resolve => { markFirstStarted = resolve; });
+    await page.route("**/frontend/app/session.json", route => route.fulfill({
+        json: { source: null, name: "files.zip", result, schemaUrl: "./schema/" },
+    }));
+    await page.route("**/frontend/app/schema/*", async route => {
+        const index = Number(new URL(route.request().url()).pathname.split("/").at(-1));
+        expect(route.request().method()).toBe("GET");
+        requests.push(index);
+        if (index === 0) {
+            markFirstStarted?.();
+            await first;
+        } else if (requests.filter(value => value === 1).length === 1) {
+            await route.fulfill({ status: 404, contentType: "text/plain", body: "The configured resource did not find the analyzer." });
+            return;
+        }
+        await route.fulfill({ json: { description: index === 0 ? "First definition" : "Second definition" } });
+    });
+    await page.goto(cli);
+    const pane = page.getByRole("region", { name: "Extraction results", exact: true });
+    const extract = pane.getByRole("button", { name: "Extract schema", exact: true });
+    const tree = pane.getByRole("tree", { name: "Analyzer schema JSON", exact: true });
+    try {
+        await selectResultView(pane, "Schema");
+        expect(requests).toEqual([]);
+        await extract.click();
+        await firstStarted;
+        await expect(extract).toBeDisabled();
+        await selectContent(pane, 1);
+        await expect(extract).toBeEnabled();
+        await expect(tree).toHaveCount(0);
+        expect(requests).toEqual([0]);
+        await extract.click();
+        await expect(pane.getByRole("alert")).toHaveText("The configured resource did not find the analyzer.");
+        await expect(extract).toBeEnabled();
+        await extract.click();
+        await expect(tree).toContainText("Second definition");
+        const completed = page.waitForResponse(response => response.url().endsWith("/schema/0"));
+        releaseFirst?.();
+        await completed;
+        await expect(tree).not.toContainText("First definition");
+        await expect(tree).toContainText("Second definition");
+        await selectContent(pane, 0);
+        await expect(tree).toContainText("First definition");
+        expect(requests).toEqual([0, 1, 1]);
+    } finally {
+        releaseFirst?.();
+    }
 });
 
 test("CLI ZIP member preview follows the exact path and does not locate another member's geometry", async ({ page }) => {

@@ -129,11 +129,14 @@ export interface MarkdownSearchTable {
     readonly column: number;
 }
 
-export interface MarkdownSearchTarget {
+export interface MarkdownRevealTarget {
     readonly page: number;
     readonly block: number;
     readonly tables: readonly MarkdownSearchTable[];
     readonly cell?: { readonly id: string; readonly block: number };
+}
+
+export interface MarkdownSearchTarget extends MarkdownRevealTarget {
     readonly text: number;
     readonly offset: number;
 }
@@ -159,6 +162,7 @@ export type MarkdownRequest =
     | { readonly type: "rows"; readonly document: number; readonly request: number; readonly id: string; readonly range: MarkdownTableRange }
     | { readonly type: "search"; readonly document: number; readonly request: number; readonly query: string; readonly ordinal: number }
     | { readonly type: "searchWindow"; readonly document: number; readonly request: number; readonly query: string; readonly ids: readonly number[] }
+    | { readonly type: "sourceTarget"; readonly document: number; readonly request: number; readonly page: number; readonly range: TextRange }
     | { readonly type: "cancel"; readonly document: number; readonly request: number };
 
 export type MarkdownResponse =
@@ -169,6 +173,7 @@ export type MarkdownResponse =
     | { readonly type: "rows"; readonly document: number; readonly request: number; readonly window: MarkdownTableWindow }
     | { readonly type: "search"; readonly document: number; readonly request: number; readonly result: MarkdownSearchResult }
     | { readonly type: "searchWindow"; readonly document: number; readonly request: number; readonly matches: MarkdownSearchWindow }
+    | { readonly type: "sourceTarget"; readonly document: number; readonly request: number; readonly target: MarkdownRevealTarget | null }
     | { readonly type: "error"; readonly document: number; readonly request?: number; readonly message: string };
 
 export function markdownReference(node: Element | undefined, name: "cuMarkdownTable" | "cuMarkdownFlow" | "cuMarkdownFigure"): string | undefined {
