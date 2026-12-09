@@ -61,6 +61,7 @@ export const MARKDOWN_STATIC_CHARACTERS = 50_000;
 export const MARKDOWN_STATIC_NODES = 3_000;
 export const MARKDOWN_FRAGMENT_CHARACTERS = 4_096;
 export const MARKDOWN_FRAGMENT_NODES = 256;
+export const MARKDOWN_LATEX_ATTRIBUTE = "data-cu-markdown-latex";
 
 export interface MarkdownBlockIndex {
     readonly id: string;

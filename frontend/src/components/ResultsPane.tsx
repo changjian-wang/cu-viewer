@@ -10,7 +10,7 @@ import type { useReviewPreferences } from "../interaction/useReviewPreferences";
 import { isFieldView } from "../model/resultViews";
 import type { ResultTab, ResultView } from "../model/resultViews";
 import { indexSchemaFields, resultFieldValuePath, schemaResultInstance } from "../model/schemaFields";
-import type { AnalyzerDefinitionLoader } from "../model/schemaFields";
+import type { AnalyzerDefinitionLoader, SchemaOnlyField } from "../model/schemaFields";
 import type { LoadedSource } from "../source/source";
 import { LazyMarkdownPane } from "./LazyMarkdownPane";
 import type { MarkdownLineBreaks } from "../interaction/useMarkdownLineBreaks";
@@ -39,6 +39,8 @@ interface ResultsPaneProps {
     loadAnalyzerDefinition?: AnalyzerDefinitionLoader | undefined;
     linkedFieldRequest?: number | undefined;
     onSelectLinkedField?: (field: CuField) => void;
+    schemaOnlyField?: SchemaOnlyField | undefined;
+    onSelectSchemaOnlyField?: (field: SchemaOnlyField) => void;
     tabs: readonly ResultTab[];
     jsonContext?: object;
     jsonSourceNavigation?: JsonSourceNavigation | undefined;
@@ -68,7 +70,6 @@ interface ResultsPaneProps {
     onHover: (field: CuField, navigate?: boolean) => void;
     onLeave: (field: CuField) => void;
     onSelect: (field: CuField) => void;
-    onClear: () => void;
     workflow: ValueWorkflow;
     preferences?: ReturnType<typeof useReviewPreferences>;
     markdownLineBreaks?: MarkdownLineBreaks | undefined;
@@ -110,9 +111,8 @@ export function ResultsPane(props: ResultsPaneProps) {
         ? new Map(flattenFields(props.content.fields).map(field => [resultFieldValuePath(field), field])) : undefined,
     [loadAnalyzerDefinition, props.content]);
     const extracted = props.selected?.origin === "label" ? props.comparison?.byFieldId.get(props.selected.id)?.extracted ?? null : props.selected;
-    const [missingField, setMissingField] = useState<{ definition: unknown; contentIndex: number; path: string } | null>(null);
-    const missingPath = missingField && missingField.definition === definition && missingField.contentIndex === contentIndex && !props.selected ?
-        missingField.path : undefined;
+    const missingPath = props.schemaOnlyField && props.schemaOnlyField.definition === definition && !props.selected ?
+        props.schemaOnlyField.path : undefined;
     const schemaPath = extracted ? schemaFields?.byResult.get(extracted.path) : missingPath;
     let schemaNotice: string | undefined;
     if (props.view === "schema" && definition) {
@@ -147,11 +147,12 @@ export function ResultsPane(props: ResultsPaneProps) {
     };
     const selectSchemaField = (path: string): void => {
         const candidates = schemaFields?.byDefinition.get(path);
-        if (!candidates || !props.onSelectLinkedField) throw new Error("The selected analyzer field is not available.");
+        if (!definition || !candidates || !props.onSelectLinkedField || !props.onSelectSchemaOnlyField) {
+            throw new Error("The selected analyzer field is not available.");
+        }
         const field = schemaResultInstance(candidates, extracted, props.isPageAvailable);
-        setMissingField(field ? null : { definition, contentIndex, path });
         if (field) props.onSelectLinkedField(field);
-        else props.onClear();
+        else props.onSelectSchemaOnlyField({ definition, path });
     };
     const content = isFieldView(props.view) ? props.fieldContent ?? props.content : props.content;
     const fieldTree = (props.fieldContent ?? props.content)?.fields;
@@ -269,7 +270,6 @@ export function ResultsPane(props: ResultsPaneProps) {
             setJsonFieldReveal(next === "result" && props.selected && extracted && !extracted.detailView &&
                 (fromFields || (view === "schema" && schemaPath)) ?
                 { context: props.workflow.context, field: props.selected, path: extracted.path } : null);
-            if (view === "schema") setMissingField(null);
             if (next === "fields" && linkedFieldRequest !== undefined && linkedFieldRequest !== fieldsReveal.current) {
                 skipFieldsRestore.current = linkedFieldRequest;
             }

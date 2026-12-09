@@ -11,7 +11,7 @@ import type { LoadedSource } from "../source/source";
 import { SourceThumbnail } from "./SourceThumbnail";
 import { MarkdownLinkingContext, mappedMarkdownText, markdownTextPositions, searchableMarkdownText } from "./MarkdownLinking";
 import { MarkdownSearchReveal, MarkdownSourceReveal } from "./markdownReveal";
-import { markdownReference, sliceTextRuns } from "../markdown/model";
+import { MARKDOWN_LATEX_ATTRIBUTE, markdownReference, sliceTextRuns } from "../markdown/model";
 import type {
     MarkdownBlock, MarkdownCell, MarkdownFlowIndex, MarkdownNode, MarkdownTableIndex, MarkdownTableRange, MarkdownTableWindow,
 } from "../markdown/model";
@@ -113,19 +113,53 @@ function renderMarkdown<T extends RootContent>(nodes: readonly T[], linkSource: 
     });
 }
 
+const inlineMath = `math[${MARKDOWN_LATEX_ATTRIBUTE}]`;
+
+function clipboardRange(selection: Range): Range {
+    const copy = selection.cloneRange();
+    // Keep formulas intact when a selection boundary falls inside their MathML tokens.
+    for (const edge of ["start", "end"] as const) {
+        const boundary = edge === "start" ? selection.startContainer : selection.endContainer;
+        const math = (boundary instanceof Element ? boundary : boundary.parentElement)?.closest(inlineMath);
+        if (!math) continue;
+        const part = selection.cloneRange();
+        part.selectNodeContents(math);
+        if (edge === "start") {
+            part.setStart(boundary, selection.startOffset);
+            if (part.toString()) copy.setStartBefore(math);
+            else copy.setStartAfter(math);
+        } else {
+            part.setEnd(boundary, selection.endOffset);
+            if (part.toString()) copy.setEndAfter(math);
+            else copy.setEndBefore(math);
+        }
+    }
+    return copy;
+}
+
 function copyMarkdown(event: ClipboardEvent<HTMLElement>): void {
     const document = event.currentTarget.ownerDocument;
     const selection = document.getSelection();
     if (!selection || selection.isCollapsed || selection.rangeCount !== 1) return;
-    const range = selection.getRangeAt(0);
-    if (!event.currentTarget.contains(range.commonAncestorContainer)) return;
+    const selected = selection.getRangeAt(0);
+    if (!event.currentTarget.contains(selected.commonAncestorContainer)) return;
+    const range = clipboardRange(selected);
     const contents = range.cloneContents();
     const breaks = [...contents.querySelectorAll(".cu-markdown-soft-break")];
     const containsBreak = breaks.some(lineBreak => lineBreak.textContent);
     const mapped = contents.querySelectorAll(`${mappedMarkdownText}, ${searchableMarkdownText}`);
-    if (!containsBreak && !mapped.length) return;
+    const formulas = [...contents.querySelectorAll(inlineMath)];
+    if (!containsBreak && !mapped.length && !formulas.length) return;
 
     // Let the browser serialize block boundaries and hard breaks while preserving the selected soft breaks.
+    const mathText = formulas.map(math => {
+        const latex = math.getAttribute(MARKDOWN_LATEX_ATTRIBUTE);
+        if (latex === null) throw new Error("The copied formula has no LaTeX source.");
+        math.removeAttribute(MARKDOWN_LATEX_ATTRIBUTE);
+        const text = document.createTextNode(latex);
+        math.replaceWith(text);
+        return { math, text };
+    });
     const clipboard = document.createElement("article");
     clipboard.className = "cu-markdown cu-markdown-copy";
     clipboard.inert = true;
@@ -137,6 +171,7 @@ function copyMarkdown(event: ClipboardEvent<HTMLElement>): void {
     } finally {
         clipboard.remove();
     }
+    for (const { math, text } of mathText) text.replaceWith(math);
     for (const lineBreak of breaks) {
         if (lineBreak.textContent) lineBreak.replaceWith(document.createElement("br"));
         else lineBreak.remove();

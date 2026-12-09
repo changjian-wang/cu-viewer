@@ -72,7 +72,7 @@ function renderPane(content: CuContent, selected: CuField | null = null,
     const props = {
         result, content, contents: [content], contentIndex: 0, issues: [], error: null,
         selected, hovered: null, sourceReady: true, isPageAvailable,
-        onContentChange: vi.fn(), onHover: vi.fn(), onLeave: vi.fn(), onSelect, onClear: vi.fn(),
+        onContentChange: vi.fn(), onHover: vi.fn(), onLeave: vi.fn(), onSelect,
         ...context,
     };
     const view = render(<TestPane {...props} />);
@@ -224,7 +224,7 @@ describe("structured Fields presentation", () => {
         const table = content.tables![0]!.field, location = { table, match: matchTableFields(content, table) };
         const props = { result: {}, content, contents: [content], contentIndex: 0, issues: [], error: null,
             hovered: null, sourceReady: true, isPageAvailable: () => true,
-            onContentChange: vi.fn(), onHover: vi.fn(), onLeave: vi.fn(), onSelect: vi.fn(), onClear: vi.fn(),
+            onContentChange: vi.fn(), onHover: vi.fn(), onLeave: vi.fn(), onSelect: vi.fn(),
             onShowAllFields: vi.fn() };
         const original = JSON.stringify(content);
         const view = render(<TestPane {...props} selected={null} />);
@@ -256,7 +256,7 @@ describe("structured Fields presentation", () => {
         const table = content.tables![0]!.field, location = { table, match: matchTableFields(content, table) };
         const props = { result: {}, content, contents: [content], contentIndex: 0, issues: [], error: null,
             hovered: null, sourceReady: true, isPageAvailable: () => true,
-            onContentChange: vi.fn(), onHover: vi.fn(), onLeave: vi.fn(), onSelect: vi.fn(), onClear: vi.fn(),
+            onContentChange: vi.fn(), onHover: vi.fn(), onLeave: vi.fn(), onSelect: vi.fn(),
             onShowAllFields: vi.fn() };
         const view = render(<TestPane {...props} selected={null} />);
         fireEvent.change(screen.getByRole("searchbox"), { target: { value: "Amount" } });
@@ -280,7 +280,7 @@ describe("structured Fields presentation", () => {
         const selected = content.tables![1]!.field;
         const props = { result: {}, content, contents: [content], contentIndex: 0, issues: [], error: null,
             selected, hovered: null, sourceReady: true, isPageAvailable: () => true,
-            onContentChange: vi.fn(), onHover: vi.fn(), onLeave: vi.fn(), onSelect: vi.fn(), onClear: vi.fn(),
+            onContentChange: vi.fn(), onHover: vi.fn(), onLeave: vi.fn(), onSelect: vi.fn(),
             sourceTableSelection: true, selectionRequest: 1, tableLocation: { table: selected, match: matchTableFields(content, selected) } };
         const view = render(<TestPane {...props} />);
         expect(screen.getByRole("button", { name: "Keep" })).toBeTruthy();
@@ -304,7 +304,7 @@ describe("structured Fields presentation", () => {
         const content = parseCuResult(raw).contents[0]!;
         const props = { result: raw, content, contents: [content], contentIndex: 0, issues: [], error: null,
             hovered: null, sourceReady: true, isPageAvailable: () => true,
-            onContentChange: vi.fn(), onHover: vi.fn(), onLeave: vi.fn(), onSelect: vi.fn(), onClear: vi.fn(),
+            onContentChange: vi.fn(), onHover: vi.fn(), onLeave: vi.fn(), onSelect: vi.fn(),
             sourceTableSelection: true, selectionRequest: 1 };
         const selected = content.tables![1]!.field;
         const view = render(<TestPane {...props} selected={selected} tableLocation={{ table: selected, match: matchTableFields(content, selected) }} />);
@@ -327,7 +327,7 @@ describe("structured Fields presentation", () => {
         const { content } = structuredContent();
         render(<TestPane result={{}} content={content} contents={[content]} contentIndex={0} issues={[]} error={null}
             selected={null} hovered={null} sourceReady onContentChange={vi.fn()} isPageAvailable={() => true}
-            onHover={vi.fn()} onLeave={vi.fn()} onSelect={vi.fn()} onClear={vi.fn()} />);
+            onHover={vi.fn()} onLeave={vi.fn()} onSelect={vi.fn()} />);
         expect(screen.getByRole("button", { name: "Collapse Rows" })).toBeTruthy();
         expect(screen.getByRole("table", { name: "Rows values" })).toBeTruthy();
         expect(screen.getByRole("button", { name: "Select value of Rows / Item 1 / Label" })).toBeTruthy();

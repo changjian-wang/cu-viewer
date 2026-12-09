@@ -569,6 +569,56 @@ test("Markdown renders inline LaTeX with real scripts and keeps amounts and form
     await expect.poll(() => page.evaluate(() => CSS.highlights.get("cu-markdown-search-active")?.size ?? 0)).toBeGreaterThan(0);
 });
 
+test("Markdown copies complete inline formulas as LaTeX text and valid rich MathML", async ({ page, context }) => {
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    const markdown = "Compute **$E = mc^2$** now.\n\n" +
+        String.raw`<table><tr><td>Uses $\mathrm{H_2SO_4}$ etch</td></tr></table>`;
+    await uploadResult(page, syntheticResult(markdown), "copy-inline-math.json");
+    const pane = page.getByRole("region", { name: "Extraction results", exact: true });
+    await pane.getByRole("tab", { name: "Markdown", exact: true }).click();
+    const formula = pane.locator("p math");
+    await expect(formula).toBeVisible();
+    const clipboard = () => page.evaluate(async () => {
+        const [item] = await navigator.clipboard.read();
+        if (!item?.types.includes("text/html")) return null;
+        const html = await (await item.getType("text/html")).text();
+        const pasted = new DOMParser().parseFromString(html, "text/html");
+        const math = pasted.querySelector("math");
+        return {
+            text: await navigator.clipboard.readText(),
+            nativeMath: math?.namespaceURI === "http://www.w3.org/1998/Math/MathML",
+            bold: Boolean(math?.closest("strong")),
+            superscripts: [...(math?.querySelectorAll("msup") ?? [])].map(script => script.textContent),
+            subscripts: [...(math?.querySelectorAll("msub") ?? [])].map(script => script.textContent),
+            viewerMetadata: /data-cu-markdown-/.test(html),
+        };
+    });
+    await formula.evaluate(math => {
+        const first = math.querySelector("mi")?.firstChild;
+        const last = math.querySelector("msup mn")?.firstChild;
+        const selection = window.getSelection();
+        if (!first || !last || !selection) throw new Error("The formula text is not selectable.");
+        const range = document.createRange();
+        range.setStart(first, 0);
+        range.setEnd(last, last.textContent?.length ?? 0);
+        selection.removeAllRanges();
+        selection.addRange(range);
+    });
+    await page.keyboard.press("Control+c");
+    await expect.poll(clipboard).toEqual({
+        text: "$E = mc^2$", nativeMath: true, bold: true, superscripts: ["c2"], subscripts: [], viewerMetadata: false,
+    });
+
+    const cell = pane.getByRole("cell").filter({ has: page.locator("math") });
+    await expect(cell).toHaveText("Uses H2SO4 etch");
+    await cell.evaluate(element => window.getSelection()?.selectAllChildren(element));
+    await page.keyboard.press("Control+c");
+    await expect.poll(clipboard).toEqual({
+        text: String.raw`Uses $\mathrm{H_2SO_4}$ etch`, nativeMath: true, bold: false,
+        superscripts: [], subscripts: ["H2", "O4"], viewerMetadata: false,
+    });
+});
+
 test("Markdown soft breaks preserve phrase search and both clipboard formats", async ({ page, context }) => {
     await context.grantPermissions(["clipboard-read", "clipboard-write"]);
     await uploadResult(page, syntheticResult("**Hello\nWorld**<br>Hard end\n\nLiteral \\n text"), "soft-breaks.json");

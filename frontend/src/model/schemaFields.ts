@@ -9,6 +9,11 @@ export interface SchemaFieldIndex {
 
 export type AnalyzerDefinitionLoader = (index: number, signal: AbortSignal) => Promise<object>;
 
+export interface SchemaOnlyField {
+    readonly definition: object;
+    readonly path: string;
+}
+
 function object(value: unknown): value is Record<string, unknown> {
     return value !== null && typeof value === "object" && !Array.isArray(value);
 }

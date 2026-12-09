@@ -6,7 +6,7 @@ import rehypeRaw from "rehype-raw";
 import { defaultHandlers } from "remark-rehype";
 import { unified } from "unified";
 import type { Plugin } from "unified";
-import { markdownSourceRanges, sliceTextRuns } from "./model";
+import { MARKDOWN_LATEX_ATTRIBUTE, markdownSourceRanges, sliceTextRuns } from "./model";
 import type { MarkdownSourceBlock } from "./model";
 
 const maxInlineLength = 1024;
@@ -83,6 +83,7 @@ function renderMath(tex: string): Element | undefined {
     }
     // The TeX annotation duplicates the displayed expression in text search and selection.
     math.children = semantics.children.filter(child => child.type !== "element" || child.tagName !== "annotation");
+    math.properties[MARKDOWN_LATEX_ATTRIBUTE] = `$${tex}$`;
     delete math.position;
     return math;
 }

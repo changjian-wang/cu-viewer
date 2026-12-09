@@ -26,7 +26,7 @@ import { hasSourcePage, loadSource, unavailableSourcePageMessage } from "./sourc
 import type { CuField, CuParseIssue } from "./model/types";
 import { availableResultTabs, isFieldView } from "./model/resultViews";
 import type { ResultView } from "./model/resultViews";
-import type { AnalyzerDefinitionLoader } from "./model/schemaFields";
+import type { AnalyzerDefinitionLoader, SchemaOnlyField } from "./model/schemaFields";
 import { availableRegionPages, sourceOutlines } from "./source/sourceOverlays";
 import { useReviewPreferences } from "./interaction/useReviewPreferences";
 import { defaultReviewSettings, FIELD_REVIEW_COLORS } from "./interaction/reviewFields";
@@ -136,6 +136,7 @@ export function ResultViewer(props: Omit<ContentUnderstandingResultViewerProps, 
         boundLabels ? undefined : parsed.model?.apiVersion, boundLabels ? undefined : parsed.model?.analyzerId, reviewDefaults,
         props.reconcileSavedOrder);
     const context = useMemo(() => ({}), [sourceInput, props.result, props.labels, analysisContent, labelData.model]);
+    const [schemaOnlySelection, setSchemaOnlySelection] = useState<{ context: object; field: SchemaOnlyField } | null>(null);
     const jsonContext = useMemo(() => ({}), [props.source, props.result, props.labels]);
     const [jsonSourceState, setJsonSource] = useState<JsonSourceInteraction | null>(null);
     const jsonSource = view === "result" && jsonSourceState?.context === jsonContext ? jsonSourceState : null;
@@ -314,6 +315,7 @@ export function ResultViewer(props: Omit<ContentUnderstandingResultViewerProps, 
         pointerFieldFocus.current = null;
     };
     const selectField = (field: CuField, regionIndex?: number, origin: FieldSelectionOrigin = "results", revealSource = false): void => {
+        setSchemaOnlySelection(null);
         if (origin !== "source-table" && !(tableLocation && origin !== "json-field" &&
             ((tableLocation.focused && origin === "results") || tableFieldIds(tableLocation.match).has(field.id)))) setTableLocation(null);
         if (origin === "source-table") workflow.clear();
@@ -341,6 +343,7 @@ export function ResultViewer(props: Omit<ContentUnderstandingResultViewerProps, 
     };
     const clearSelection = (): void => {
         workflow.clear(); setReveal(null); setJsonSource(null); clearMarkdown(); setTableLocation(null); dispatch({ type: "clear" });
+        setSchemaOnlySelection(null);
     };
     const locateJsonSource = (target: JsonSourceTarget, pageNumber?: number): void => {
         let destination = pageNumber;
@@ -506,6 +509,11 @@ export function ResultViewer(props: Omit<ContentUnderstandingResultViewerProps, 
                 setJsonSource(null);
                 selectField(field, undefined, "json-field", true);
             }}
+            schemaOnlyField={schemaOnlySelection?.context === context ? schemaOnlySelection.field : undefined}
+            onSelectSchemaOnlyField={field => {
+                clearSelection();
+                setSchemaOnlySelection({ context, field });
+            }}
             markdownLineBreaks={markdownLineBreaks}
             markdownSourceNavigation={markdownNavigation}
             onMarkdownSearchSource={followMarkdownSearch}
@@ -523,7 +531,10 @@ export function ResultViewer(props: Omit<ContentUnderstandingResultViewerProps, 
             fieldContent={fieldContent} comparison={comparison} referenceMode={referenceMode} fieldReview={fieldReview}
             warning={boundLabels && parsed.error ? `Comparison unavailable: ${parsed.error}. Showing reference labels without comparison.` :
                 hasLabels && contentIndex > 0 ? "Labels are associated with the first result content. This content is not compared." : null}
-            view={view} onViewChange={next => { setView(next); setJsonSource(null); clearMarkdown(); setMarkdownSearch(null); dismissPreview(); }}
+            view={view} onViewChange={next => {
+                if (view === "schema" && next !== view) setSchemaOnlySelection(null);
+                setView(next); setJsonSource(null); clearMarkdown(); setMarkdownSearch(null); dismissPreview();
+            }}
             workflow={workflow} preferences={preferences} selectionRequest={revealRequest}
             sourceSelection={reveal?.origin === "source"} sourceTableSelection={reveal?.origin === "source-table"}
             tableLocation={tableLocation} tableScope={tableLocation?.focused ? tableLocation : null}
@@ -539,7 +550,6 @@ export function ResultViewer(props: Omit<ContentUnderstandingResultViewerProps, 
             onHover={(field, navigate) => previewField(field, undefined, navigate === false ? "focus" : "pointer")} onDismissPreview={dismissPreview}
             onLeave={leavePreview}
             onSelect={selectField}
-            onClear={clearSelection}
         />
     </div></ViewerColorSchemeContext.Provider>;
 }
