@@ -3,4 +3,8 @@ assets/heif/heic_decoder_bg.wasm binary
 tests/fixtures/images/**/*.heic binary
 tests/fixtures/large-bank-statement.pdf binary
 tests/fixtures/large-bank-statement.pdf.result.json text eol=lf
+tests/fixtures/embedded-simple-pdf-nested.zip.result.json -text
+tests/fixtures/business-documents/*.result.json -text
+tests/fixtures/office/*.docx binary
+tests/fixtures/office/*.result.json -text
 *.sh text eol=lf

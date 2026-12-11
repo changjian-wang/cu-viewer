@@ -1,0 +1,112 @@
+{
+  "id": "76cea9a4-e5a7-421d-be91-1dfe46da9fbe",
+  "status": "Succeeded",
+  "result": {
+    "analyzerId": "prebuilt-layout",
+    "apiVersion": "2027-01-01",
+    "createdAt": "2026-12-03T05:13:21Z",
+    "stringEncoding": "codePoint",
+    "warnings": [],
+    "contents": [
+      {
+        "path": "input1",
+        "markdown": "",
+        "kind": "document",
+        "startPageNumber": 1,
+        "endPageNumber": 1,
+        "metadata": {
+          "contentType": "application/zip"
+        },
+        "styles": [],
+        "embeddedFiles": [
+          {
+            "id": "1",
+            "path": "one-page.pdf",
+            "mimeType": "application/pdf",
+            "status": "Succeeded",
+            "contentIndex": 1
+          },
+          {
+            "id": "2",
+            "path": "two-files.zip",
+            "mimeType": "application/zip",
+            "status": "Succeeded",
+            "contentIndex": 2
+          }
+        ],
+        "analyzerId": "prebuilt-layout",
+        "mimeType": "application/zip"
+      },
+      {
+        "path": "input1/one-page.pdf",
+        "markdown": "One-page embedded PDF\nPage 1\n",
+        "kind": "document",
+        "startPageNumber": 1,
+        "endPageNumber": 1,
+        "metadata": {
+          "contentType": "application/pdf",
+          "pageCount": "1"
+        },
+        "styles": [],
+        "mimeType": "application/pdf"
+      },
+      {
+        "path": "input1/two-files.zip",
+        "markdown": "",
+        "kind": "document",
+        "startPageNumber": 1,
+        "endPageNumber": 1,
+        "metadata": {
+          "contentType": "application/zip"
+        },
+        "styles": [],
+        "embeddedFiles": [
+          {
+            "id": "1",
+            "path": "two-page.pdf",
+            "mimeType": "application/pdf",
+            "status": "Succeeded",
+            "contentIndex": 3
+          },
+          {
+            "id": "2",
+            "path": "three-page.pdf",
+            "mimeType": "application/pdf",
+            "status": "Succeeded",
+            "contentIndex": 4
+          }
+        ],
+        "mimeType": "application/zip"
+      },
+      {
+        "path": "input1/two-files.zip/two-page.pdf",
+        "markdown": "Two-page embedded PDF\nPage 1\n\n\u003c!-- PageBreak --\u003e\n\nTwo-page embedded PDF\nPage 2\n",
+        "kind": "document",
+        "startPageNumber": 1,
+        "endPageNumber": 1,
+        "metadata": {
+          "contentType": "application/pdf",
+          "pageCount": "2"
+        },
+        "styles": [],
+        "mimeType": "application/pdf"
+      },
+      {
+        "path": "input1/two-files.zip/three-page.pdf",
+        "markdown": "Three-page embedded PDF\nPage 1\n\n\u003c!-- PageBreak --\u003e\n\nThree-page embedded PDF\nPage 2\n\n\u003c!-- PageBreak --\u003e\n\nThree-page embedded PDF\nPage 3\n",
+        "kind": "document",
+        "startPageNumber": 1,
+        "endPageNumber": 1,
+        "metadata": {
+          "contentType": "application/pdf",
+          "pageCount": "3"
+        },
+        "styles": [],
+        "mimeType": "application/pdf"
+      }
+    ]
+  },
+  "usage": {
+    "documentPagesMinimal": 5
+  }
+}

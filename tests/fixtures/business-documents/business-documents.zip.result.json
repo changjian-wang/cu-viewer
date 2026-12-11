@@ -1,0 +1,118 @@
+{
+  "id": "f3ff6e70-5fde-4770-86c6-b3f80f4fea9e",
+  "status": "Succeeded",
+  "result": {
+    "analyzerId": "prebuilt-layout",
+    "apiVersion": "2027-01-01",
+    "createdAt": "2026-12-03T07:01:24Z",
+    "stringEncoding": "codePoint",
+    "warnings": [],
+    "contents": [
+      {
+        "path": "input1",
+        "markdown": "",
+        "kind": "document",
+        "startPageNumber": 1,
+        "endPageNumber": 1,
+        "metadata": {
+          "contentType": "application/zip"
+        },
+        "styles": [],
+        "embeddedFiles": [
+          {
+            "id": "1",
+            "path": "invoice.pdf",
+            "mimeType": "application/pdf",
+            "status": "Succeeded",
+            "contentIndex": 1
+          },
+          {
+            "id": "2",
+            "path": "statements/account-statement.pdf",
+            "mimeType": "application/pdf",
+            "status": "Succeeded",
+            "contentIndex": 2
+          },
+          {
+            "id": "3",
+            "path": "supporting-documents.zip",
+            "mimeType": "application/zip",
+            "status": "Succeeded",
+            "contentIndex": 3
+          }
+        ],
+        "analyzerId": "prebuilt-layout",
+        "mimeType": "application/zip"
+      },
+      {
+        "path": "input1/invoice.pdf",
+        "markdown": "\u003ctable\u003e\n\u003ctr\u003e\n\u003ctd\u003eAster Harbor ComponentsMachined assemblies \u0026amp; production tooling ACCOUNTS RECEIVABLE billing@asterharbor.example\u003c/td\u003e\n\u003c/tr\u003e\n\u003c/table\u003e\n\n# Invoice\n\n\u003ctable\u003e\n\u003ctr\u003e\n\u003ctd\u003eSV-CAL\u003c/td\u003e\n\u003ctd\u003ePacking, calibration and shipment\u003c/td\u003e\n\u003ctd\u003e1\u003c/td\u003e\n\u003ctd\u003e$112.00\u003c/td\u003e\n\u003ctd\u003e$112.00\u003c/td\u003e\n\u003c/tr\u003e\n\u003c/table\u003e\n\nSubtotal $3,106.00 Sales tax (8.00%) $248.48 Invoice total $3,354.48 Deposit applied -$500.00\n\nBalance due $2,854.48\nDelivery reference SH-61840.\n\nPacking slip and dimensional inspection records accompany the shipment. Use the invoice number when reconciling this order.\nFictional business sample for software testing. Not a request for payment.\n",
+        "kind": "document",
+        "startPageNumber": 1,
+        "endPageNumber": 1,
+        "metadata": {
+          "pageCount": "1",
+          "contentType": "application/pdf",
+          "createdAt": "2026-12-03T07:00:08Z",
+          "title": "Invoice AHC-2026-1048 | Aster Harbor Components"
+        },
+        "styles": [],
+        "mimeType": "application/pdf"
+      },
+      {
+        "path": "input1/statements/account-statement.pdf",
+        "markdown": "\u003ctable\u003e\n\u003ctr\u003e\n\u003ctd\u003eAster Harbor ComponentsAccounts receivable · Monthly reconciliation STATEMENT REFERENCE ST-CQI-2026-11\u003c/td\u003e\n\u003c/tr\u003e\n\u003c/table\u003e\n\n# Account activity statement\n\n\u003ctable\u003e\n\u003ctr\u003e\n\u003ctd\u003eNov 10\u003c/td\u003e\n\u003ctd\u003eAHC-2026-1067\u003c/td\u003e\n\u003ctd\u003eLinear rail assembly\u003c/td\u003e\n\u003ctd\u003e$2,170.85\u003c/td\u003e\n\u003ctd\u003e-\u003c/td\u003e\n\u003ctd\u003e$18,021.56\u003c/td\u003e\n\u003c/tr\u003e\n\u003c/table\u003e\n\n\u003c!-- PageBreak --\u003e\n\n\u003ctable\u003e\n\u003ctr\u003e\n\u003ctd\u003eNov 18\u003c/td\u003e\n\u003ctd\u003eAHC-2026-1121\u003c/td\u003e\n\u003ctd\u003eMachining services, batch 28\u003c/td\u003e\n\u003ctd\u003e$2,439.90\u003c/td\u003e\n\u003ctd\u003e-\u003c/td\u003e\n\u003ctd\u003e$19,424.87\u003c/td\u003e\n\u003c/tr\u003e\n\u003ctr\u003e\n\u003ctd\u003eNov 18\u003c/td\u003e\n\u003ctd\u003eAHC-2026-1123\u003c/td\u003e\n\u003ctd\u003eFinal tolerance certification\u003c/td\u003e\n\u003ctd\u003e$316.00\u003c/td\u003e\n\u003ctd\u003e-\u003c/td\u003e\n\u003ctd\u003e$19,740.87\u003c/td\u003e\n\u003c/tr\u003e\n\u003c/table\u003e\n\nNov 18\n\nPMT-10736\n\nReceipt against invoice 1037\n\n-\n\n$1,848.96\n\n$17,891.91\n\n\u003ctable\u003e\n\u003ctr\u003e\n\u003ctd\u003eNov 19\u003c/td\u003e\n\u003ctd\u003eAHC-2026-1132\u003c/td\u003e\n\u003ctd\u003eIndexing stop assembly\u003c/td\u003e\n\u003ctd\u003e$1,692.50\u003c/td\u003e\n\u003ctd\u003e-\u003c/td\u003e\n\u003ctd\u003e$19,584.41\u003c/td\u003e\n\u003c/tr\u003e\n\u003c/table\u003e\n\nNov 19\n\nCM-2026-037\n\nProtective cover adjustment\n\n-\n\n$247.50\n\n$19,336.91\n\n\u003ctable\u003e\n\u003ctr\u003e\n\u003ctd\u003eNov 19\u003c/td\u003e\n\u003ctd\u003ePMT-10745\u003c/td\u003e\n\u003ctd\u003eElectronic receipt\u003c/td\u003e\n\u003ctd\u003e-\u003c/td\u003e\n\u003ctd\u003e$1,855.00\u003c/td\u003e\n\u003ctd\u003e$17,481.91\u003c/td\u003e\n\u003c/tr\u003e\n\u003c/table\u003e\n\nNov 20\n\nAHC-2026-1140\n\nIsolation pad assemblies\n\n$1,254.10\n\n-\n\n$18,736.01\n\n\u003ctable\u003e\n\u003ctr\u003e\n\u003ctd\u003eNov 20\u003c/td\u003e\n\u003ctd\u003eAHC-2026-1142\u003c/td\u003e\n\u003ctd\u003eUrgent handling charge\u003c/td\u003e\n\u003ctd\u003e$78.00\u003c/td\u003e\n\u003ctd\u003e-\u003c/td\u003e\n\u003ctd\u003e$18,814.01\u003c/td\u003e\n\u003c/tr\u003e\n\u003c/table\u003e\n\nNov 20\n\nPMT-10749\n\nScheduled weekly receipt\n\n-\n\n$1,657.50\n\n$17,156.51\n\n\u003ctable\u003e\n\u003ctr\u003e\n\u003ctd\u003eNov 23\u003c/td\u003e\n\u003ctd\u003eAHC-2026-1156\u003c/td\u003e\n\u003ctd\u003eGuard fixtures, line 2\u003c/td\u003e\n\u003ctd\u003e$1,999.60\u003c/td\u003e\n\u003ctd\u003e-\u003c/td\u003e\n\u003ctd\u003e$19,156.11\u003c/td\u003e\n\u003c/tr\u003e\n\u003c/table\u003e\n\nNov 23\n\nCM-2026-042\n\nReturned transit packaging\n\n-\n\n$118.75\n\n$19,037.36\n\n\u003ctable\u003e\n\u003ctr\u003e\n\u003ctd\u003eNov 23\u003c/td\u003e\n\u003ctd\u003ePMT-10756\u003c/td\u003e\n\u003ctd\u003eReceipt against invoice 1059\u003c/td\u003e\n\u003ctd\u003e-\u003c/td\u003e\n\u003ctd\u003e$1,971.20\u003c/td\u003e\n\u003ctd\u003e$17,066.16\u003c/td\u003e\n\u003c/tr\u003e\n\u003c/table\u003e\n\nNov 24\n\nAHC-2026-1161\n\nEnclosure latch kits\n\n$1,657.85\n\n-\n\n$18,724.01\n\n\u003ctable\u003e\n\u003ctr\u003e\n\u003ctd\u003eNov 24\u003c/td\u003e\n\u003ctd\u003eAHC-2026-1163\u003c/td\u003e\n\u003ctd\u003eSurface finish inspection\u003c/td\u003e\n\u003ctd\u003e$289.70\u003c/td\u003e\n\u003ctd\u003e-\u003c/td\u003e\n\u003ctd\u003e$19,013.71\u003c/td\u003e\n\u003c/tr\u003e\n\u003c/table\u003e\n\n\u003c!-- PageBreak --\u003e\n\n\u003ctable\u003e\n\u003ctr\u003e\n\u003ctd\u003eNov 24\u003c/td\u003e\n\u003ctd\u003ePMT-10761\u003c/td\u003e\n\u003ctd\u003eCustomer installment\u003c/td\u003e\n\u003ctd\u003e-\u003c/td\u003e\n\u003ctd\u003e$1,465.50\u003c/td\u003e\n\u003ctd\u003e$17,548.21\u003c/td\u003e\n\u003c/tr\u003e\n\u003ctr\u003e\n\u003ctd\u003eNov 25\u003c/td\u003e\n\u003ctd\u003eAHC-2026-1170\u003c/td\u003e\n\u003ctd\u003eCleanroom fixture batch\u003c/td\u003e\n\u003ctd\u003e$2,397.70\u003c/td\u003e\n\u003ctd\u003e-\u003c/td\u003e\n\u003ctd\u003e$19,945.91\u003c/td\u003e\n\u003c/tr\u003e\n\u003c/table\u003e\n\nNov 25\n\nCM-2026-046\n\nStock rotation credit\n\n-\n\n$121.00\n\n$19,824.91\n\n\u003ctable\u003e\n\u003ctr\u003e\n\u003ctd\u003eNov 25\u003c/td\u003e\n\u003ctd\u003ePMT-10770\u003c/td\u003e\n\u003ctd\u003eReceipt against invoice 1074\u003c/td\u003e\n\u003ctd\u003e-\u003c/td\u003e\n\u003ctd\u003e$1,522.25\u003c/td\u003e\n\u003ctd\u003e$18,302.66\u003c/td\u003e\n\u003c/tr\u003e\n\u003c/table\u003e\n\nNov 26\n\nAHC-2026-1183\n\nMounting channel support\n\n$1,857.60\n\n-\n\n$20,160.26\n\n\u003ctable\u003e\n\u003ctr\u003e\n\u003ctd\u003eNov 26\u003c/td\u003e\n\u003ctd\u003eAHC-2026-1185\u003c/td\u003e\n\u003ctd\u003eDrawing verification service\u003c/td\u003e\n\u003ctd\u003e$447.60\u003c/td\u003e\n\u003ctd\u003e-\u003c/td\u003e\n\u003ctd\u003e$20,607.86\u003c/td\u003e\n\u003c/tr\u003e\n\u003c/table\u003e\n\nNov 26\n\nPMT-10776\n\nReceipt against invoice 1081\n\n-\n\n$1,778.60\n\n$18,829.26\n\n\u003ctable\u003e\n\u003ctr\u003e\n\u003ctd\u003eNov 27\u003c/td\u003e\n\u003ctd\u003eAHC-2026-1190\u003c/td\u003e\n\u003ctd\u003eRepeat order, fixture spacers\u003c/td\u003e\n\u003ctd\u003e$1,245.00\u003c/td\u003e\n\u003ctd\u003e-\u003c/td\u003e\n\u003ctd\u003e$20,074.26\u003c/td\u003e\n\u003c/tr\u003e\n\u003c/table\u003e\n\nNov 27\n\nCM-2026-050\n\nCombined shipment credit\n\n-\n\n$154.25\n\n$19,920.01\n\n\u003ctable\u003e\n\u003ctr\u003e\n\u003ctd\u003eNov 27\u003c/td\u003e\n\u003ctd\u003ePMT-10781\u003c/td\u003e\n\u003ctd\u003eScheduled weekly receipt\u003c/td\u003e\n\u003ctd\u003e-\u003c/td\u003e\n\u003ctd\u003e$1,843.25\u003c/td\u003e\n\u003ctd\u003e$18,076.76\u003c/td\u003e\n\u003c/tr\u003e\n\u003c/table\u003e\n\nNov 30\n\nAHC-2026-1206\n\nAnnual tooling maintenance\n\n$2,721.00\n\n-\n\n$20,797.76\n\n\u003ctable\u003e\n\u003ctr\u003e\n\u003ctd\u003eNov 30\u003c/td\u003e\n\u003ctd\u003eCM-2026-054\u003c/td\u003e\n\u003ctd\u003eService contract adjustment\u003c/td\u003e\n\u003ctd\u003e-\u003c/td\u003e\n\u003ctd\u003e$328.00\u003c/td\u003e\n\u003ctd\u003e$20,469.76\u003c/td\u003e\n\u003c/tr\u003e\n\u003c/table\u003e\n\nNov 30\n\nPMT-10794\n\nMonth-end customer receipt\n\n-\n\n$2,186.00\n\n$18,283.76\n\nClosing balance:\n\n$18,283.76 Total charges: $45,630.29 · Total credits: $41,555.18\nFictional business sample for software testing. No payment or banking details are real.\n",
+        "kind": "document",
+        "startPageNumber": 1,
+        "endPageNumber": 1,
+        "metadata": {
+          "pageCount": "3",
+          "contentType": "application/pdf",
+          "createdAt": "2026-12-03T07:00:09Z",
+          "title": "Account activity statement | Cedar Quay Instruments"
+        },
+        "styles": [],
+        "mimeType": "application/pdf"
+      },
+      {
+        "path": "input1/supporting-documents.zip",
+        "markdown": "",
+        "kind": "document",
+        "startPageNumber": 1,
+        "endPageNumber": 1,
+        "metadata": {
+          "contentType": "application/zip"
+        },
+        "styles": [],
+        "embeddedFiles": [
+          {
+            "id": "1",
+            "path": "reports/operations-review.pdf",
+            "mimeType": "application/pdf",
+            "status": "Succeeded",
+            "contentIndex": 4
+          }
+        ],
+        "mimeType": "application/zip"
+      },
+      {
+        "path": "input1/supporting-documents.zip/reports/operations-review.pdf",
+        "markdown": "Aster Harbor Components\n\nDistribution operations · Monthly service review REPORTING PERIOD 01–30 Nov 2026 Ref. OPS-NOV-026\n\n# November operations review\n\nFulfillment, inventory controls and December readiness\n\n## 1. Executive summary\n\nDispatch performance improved during November as the team moved inspection queues upstream and introduced a separate cutoff for high-volume orders. **On-time dispatch reached 96.8%**, above the 96% operating target for the first time this quarter. Delays remain concentrated in the final carrier pickup on Thursdays.\n\n96.8%\n\nOn-time dispatch\n\n1,036\n\nShipments released\n\n1.6%\n\nReturn rate\n\nOf 1,036 released shipments, 1,003 left within the promised window. Twenty-two of the 33 late shipments were held for revised pick lists or dimensional checks. The remaining exceptions were carrier handoffs, concentrated in two weekly pickups.\n\n## 2. Fulfillment and dispatch\n\n### 2.1 Receiving variance and allocation\n\nIncoming receipts were recorded against 247 purchase order lines. Fourteen required a manual quantity reconciliation, primarily on mixed pallets combining mounting assemblies and replacement components. The stock control team moved the adjustment review to the start of the afternoon shift to keep discrepancies from disrupting the final dispatch wave.\n\nThe highest rework volume came from fixture plates with incomplete lot tags. A temporary two-person check remains in place for lots containing more than 40 parts. *Smaller lots continue through standard singleoperator checks.* This approach kept the inspection queue below one shift of backlog during the last ten working days.\n\nControl priority:\n\ninventory discrepancies must be resolved before the evening allocation run. Orders should not be released against temporary counts.\n\n\u003c!-- PageBreak --\u003e\n\n### 2.2 Carrier handoff and recovery\n\n\u003ctable\u003e\n\u003ctr\u003e\n\u003ctd\u003e30 Nov\u003c/td\u003e\n\u003ctd\u003e313\u003c/td\u003e\n\u003ctd\u003e9\u003c/td\u003e\n\u003ctd\u003eCarrier handoff\u003c/td\u003e\n\u003c/tr\u003e\n\u003c/table\u003e\n\n## 3. Quality and returns\n\n\u003ctable\u003e\n\u003ctr\u003e\n\u003ctd\u003eMost returns were associated with packaging damage, not dimensional nonconformance. The revised divider was used on two trial routes with no damaged enclosures reported. Broader rollout is blocked until the packaging team verifies the spacer modification on mixed pallets.\u003c/td\u003e\n\u003c/tr\u003e\n\u003c/table\u003e\n\n## 4. December actions\n\n\u003ctable\u003e\n\u003ctr\u003e\n\u003ctd\u003eInventory control\u003c/td\u003e\n\u003ctd\u003eCheck 30 lot tags across three receiving batches.\u003c/td\u003e\n\u003ctd\u003e09 Dec\u003c/td\u003e\n\u003c/tr\u003e\n\u003ctr\u003e\n\u003ctd\u003ePackaging lead\u003c/td\u003e\n\u003ctd\u003eValidate divider spacing on mixed enclosure pallets.\u003c/td\u003e\n\u003ctd\u003e11 Dec\u003c/td\u003e\n\u003c/tr\u003e\n\u003c/table\u003e\n\nFictional business sample for software testing. Figures do not represent a real company.\n",
+        "kind": "document",
+        "startPageNumber": 1,
+        "endPageNumber": 1,
+        "metadata": {
+          "pageCount": "2",
+          "contentType": "application/pdf",
+          "createdAt": "2026-12-03T07:00:09Z",
+          "title": "November operations review | Aster Harbor Components"
+        },
+        "styles": [],
+        "mimeType": "application/pdf"
+      }
+    ]
+  },
+  "usage": {
+    "documentPagesMinimal": 6
+  }
+}

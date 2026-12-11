@@ -123,6 +123,9 @@
       "provenance": "Task owner supplied and approved the archive as a local test fixture; copied byte-for-byte."
     },
     "verifiedResult": {
+      "path": "embedded-simple-pdf-nested.zip.result.json",
+      "bytes": 3123,
+      "sha256": "145a6b046252cdf26e82e19e872166c6bf34cdcb838043eba9b8de3888bc72b8",
       "apiVersion": "2027-01-01",
       "analyzerId": "prebuilt-layout",
       "contentPaths": [
@@ -161,10 +164,20 @@
         "path": "business-documents/operations-review.pdf",
         "archivePath": "supporting-documents.zip/reports/operations-review.pdf",
         "pageCount": 2,
-        "sha256": "7822e18659e12ee5c51168d218e825785997304611bd8ff6f584bdfdd0a65287"
+        "sha256": "7822e18659e12ee5c51168d218e825785997304611bd8ff6f584bdfdd0a65287",
+        "savedResult": {
+          "path": "business-documents/operations-review.pdf.result.json",
+          "bytes": 210774,
+          "sha256": "1b99cb947a34c4383bf07de3fe210445822b3f8c2bc347828e9e7ab60149a651",
+          "apiVersion": "2027-01-01",
+          "analyzerId": "prebuilt-layout"
+        }
       }
     ],
     "verifiedResult": {
+      "path": "business-documents/business-documents.zip.result.json",
+      "bytes": 13788,
+      "sha256": "3a29b3e39ad2b1fa5d1651deb37efa1e7ba752329970525850efa2cbb8ddabef",
       "tool": "azd ai cu-pr",
       "apiVersion": "2027-01-01",
       "analyzerId": "prebuilt-layout",
@@ -182,6 +195,26 @@
         "input1/supporting-documents.zip",
         "input1/supporting-documents.zip/reports/operations-review.pdf"
       ]
+    }
+  },
+  "docxFallbackFixture": {
+    "purpose": "Verify that a saved DOCX analysis shows Markdown when the source preview is unavailable.",
+    "source": {
+      "path": "office/word-accessibility-checklist.docx",
+      "upstream": "https://www.section508.gov/~assets/files/msword2016-printable-accessiblility-checklist.docx",
+      "repository": "https://github.com/GSA/Assets.Section508.gov",
+      "commit": "c1d8f46b9cca483e744772229b91bbfcb8665381",
+      "upstreamPath": "assets/files/MSWord2016-Printable-Accessiblility-Checklist.docx",
+      "license": "CC0-1.0",
+      "bytes": 19696,
+      "sha256": "943fba7431ccc815e8a997937baaa2768bdf0baee318ce077e9cba8a8b028475"
+    },
+    "savedResult": {
+      "path": "office/word-accessibility-checklist.docx.result.json",
+      "bytes": 9439,
+      "sha256": "6c312ee6a898b77d54616249b5b454873d183b5b48254389e3e47c20e447d252",
+      "apiVersion": "2027-01-01",
+      "analyzerId": "prebuilt-layout"
     }
   },
   "imageFixtures": {

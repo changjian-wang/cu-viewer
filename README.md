@@ -145,6 +145,12 @@ Go 的 `analyze --view` 沿用正常的分析和认证流程，Viewer 查看阶�
 
 对具有明确文字线索的单页英文收据和发票，**Change analyzer** 会在下拉框上方显示推荐。推荐只读取本机已有的 OCR 或 Markdown，只列当前资源中可用且不同于当前结果的分析器。点 **Use recommendation** 只填入下拉框，不会发起分析。
 
+安装新版 `cu-pr` 后，从本仓库根目录运行下面的命令，可在左栏一起打开十份验收样例：普通 PDF、PNG 票据、长 PDF、单页和多页标签对照、两种 ZIP、跨页报告、DOCX 和 HEIC。ZIP 在左栏各占一项，通过 **contents** 切换包内文件。DOCX 验证无法预览原件时的 Markdown 显示。`synthetic-heic.heic` 使用合成坐标，仅验证解码和定位，不是服务分析结果。其他样例回放原始保存结果；脚本不登录、不提交分析，按 `Ctrl+C` 结束。正常使用 Viewer 不会自动加载测试样例。
+
+```powershell name="离线验收 cu-pr Viewer"
+pwsh -NoProfile -File .\scripts\open-cu-pr-samples.ps1
+```
+
 能否分析由所选分析器和 API 版本决定，参见 [CU 支持的格式和限制](https://learn.microsoft.com/azure/ai-services/content-understanding/service-limits)。PDF 和支持的图片照常预览；其他可分析文件仍打开完整结果。对于 ZIP，`contents` 按完整路径预览外层 PDF／支持的图片，以及一层嵌套 ZIP 里的 PDF。目录路径可以保留，不打开更深层 ZIP，也不向磁盘解压；没有可用预览的条目仍可查看结果。分析失败仍正常报错。
 
 当前条目没有原件预览时，Viewer 在左侧顶部用深灰底、橙色文字显示 `Source preview unavailable. Showing Markdown.`，明确下方是分析结果的 Markdown，而非原件。未返回非空 Markdown 时，横幅只提示原件无法预览，下方显示 `No Markdown returned`。此时不显示原件工具栏，右侧不重复提供 **Markdown** 标签，**Info**、**Result** 等适用标签仍可用。
