@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useRef } from "react";
 import type { RefObject } from "react";
-import { appearance, FIELD_REVIEW_COLORS } from "../interaction/reviewFields";
+import { appearance, FIELD_VALUE_COLORS } from "../interaction/reviewFields";
 import type { ReviewSettings } from "../interaction/reviewFields";
 import { usePanelDismiss } from "../interaction/usePanelDismiss";
 import { ViewerIcon } from "./ViewerIcon";
@@ -14,27 +14,27 @@ function LegendItems({ settings, onChange, labelMode, fieldReview, comparisonAva
 }) {
     const id = useId();
     const plainValues = compactLegend && fieldReview && !labelMode && !comparisonAvailable;
-    const defaultFill = plainValues ? `var(--cu-default-review-fill, ${FIELD_REVIEW_COLORS.default})` : FIELD_REVIEW_COLORS.default;
+    const defaultFill = plainValues ? `var(--cu-default-field-fill, ${FIELD_VALUE_COLORS.default})` : FIELD_VALUE_COLORS.default;
     const switches: ("showFields" | "showTables" | "highlightLow")[] =
         labelMode ? ["showFields", "showTables"] : ["showFields", "showTables", "highlightLow"];
     if (fieldReview) return <ul className="cu-legend-items cu-field-review-legend" aria-label="Highlighting legend entries">
         {(comparisonAvailable ? [
-            ["matched", "Matches label", FIELD_REVIEW_COLORS.matched],
-            ["error", "Different or extra extracted value", FIELD_REVIEW_COLORS.error],
-            ["partial", "Some child values differ", FIELD_REVIEW_COLORS.partial],
+            ["matched", "Matches label", FIELD_VALUE_COLORS.matched],
+            ["error", "Different or extra extracted value", FIELD_VALUE_COLORS.error],
+            ["partial", "Some child values differ", FIELD_VALUE_COLORS.partial],
         ] : plainValues ? [
             ["values", "Field or array value", defaultFill],
         ] : [
-            ["default", labelMode ? "Reference field or object label" : "Default field or object value", FIELD_REVIEW_COLORS.default],
-            ["array", labelMode ? "Reference array label" : "Default array value", FIELD_REVIEW_COLORS.array],
+            ["default", labelMode ? "Reference field or object label" : "Default field or object value", FIELD_VALUE_COLORS.default],
+            ["array", labelMode ? "Reference array label" : "Default array value", FIELD_VALUE_COLORS.array],
         ]).map(([key, name, background]) => <li className="cu-legend-group" key={key}>
             <div className="cu-legend-item" data-legend-category={key}><span className="cu-legend-swatch" aria-hidden="true" style={{ background }} />
                 <span className="cu-legend-label"><span className="cu-legend-name">{name}</span></span></div></li>)}
         {!labelMode && <li className="cu-legend-group">
             <div className="cu-legend-item" data-legend-category="low-outline">
                 <span className="cu-legend-outline-swatch" aria-hidden="true"
-                    style={{ background: comparisonAvailable ? FIELD_REVIEW_COLORS.matched : defaultFill,
-                        borderColor: FIELD_REVIEW_COLORS.lowStroke }}>123</span>
+                    style={{ background: comparisonAvailable ? FIELD_VALUE_COLORS.matched : defaultFill,
+                        borderColor: FIELD_VALUE_COLORS.lowStroke }}>123</span>
                 <span className="cu-legend-label"><span className="cu-legend-name">Low confidence</span>
                     <span className="cu-legend-description">{comparisonAvailable ?
                         "Confidence below threshold; matching color is unchanged." :
@@ -74,11 +74,13 @@ function LegendItems({ settings, onChange, labelMode, fieldReview, comparisonAva
                 {entries.map(([category, table, confidence, name, description]) => {
                     const style = appearance({ confidence }, table,
                         { ...settings, threshold: 0.7, highlightLow: true }, labelMode);
+                    const categoryFill = style.low ? "error" : table ? "array" : "matched";
                     const explanation = !labelMode && !settings.highlightLow && (category === "field" || category === "table") ?
                         "All scored values while low-confidence highlight is off" : description;
                     return <div key={category} className="cu-legend-item" data-legend-category={category}
                         title={`${name} - ${explanation}`}>
-                        <span className="cu-legend-swatch" aria-hidden="true" style={{ background: style.background }} />
+                        <span className="cu-legend-swatch" aria-hidden="true"
+                            style={{ background: `var(--cu-field-${categoryFill}-fill, ${style.background})` }} />
                         <div className="cu-legend-label"><span className="cu-legend-name">{name}</span>
                             {explanation && <span className="cu-legend-description">{explanation}</span>}</div>
                     </div>;

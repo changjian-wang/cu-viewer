@@ -39,6 +39,7 @@ describe("source filename icons", () => {
 
     it.each([
         ["filePdf", ["pdf"]],
+        ["archive", ["zip"]],
         ["fileImage", ["tiff", "jpg", "jpeg", "jpe", "png", "bmp", "heif", "heic"]],
         ["fileDocument", ["doc", "docx", "docm", "odt", "rtf"]],
         ["fileSpreadsheet", ["xls", "xlsx", "xlsm", "ods", "csv", "tsv"]],

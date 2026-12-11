@@ -9,7 +9,7 @@ export const RESULT_TABS = [
     { id: "signatures", label: "Signatures" },
     { id: "info", label: "Info" },
     { id: "result", label: "Result" },
-    { id: "schema", label: "Schema" },
+    { id: "schema", label: "Config" },
 ] as const;
 
 export type ResultTab = typeof RESULT_TABS[number];

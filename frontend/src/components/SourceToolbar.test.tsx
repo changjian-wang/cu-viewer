@@ -122,8 +122,10 @@ describe("direct document controls without overflow", () => {
     });
 });
 
-const palette = ["rgb(232, 245, 233)", "rgb(232, 241, 255)", "rgb(252, 232, 230)",
-    "rgb(246, 197, 204)"];
+const palette = [
+    "var(--cu-field-matched-fill, #E8F5E9)", "var(--cu-field-array-fill, #E8F1FF)",
+    "var(--cu-field-error-fill, #FCE8E6)", "var(--cu-field-error-fill, #F6C5CC)",
+];
 
 function openLegend() {
     const trigger = screen.getByRole("button", { name: "Highlighting legend" });
@@ -208,7 +210,7 @@ describe("responsive source-toolbar legend", () => {
         fireEvent.click(fields);
         expect(document.activeElement).toBe(fields);
         expect(within(panel).getByRole<HTMLInputElement>("switch", { name: "Show field highlights" }).checked).toBe(false);
-        expect([...panel.querySelectorAll<HTMLElement>(".cu-legend-swatch")].map(swatch => swatch.style.backgroundColor)).toEqual(palette);
+        expect([...panel.querySelectorAll<HTMLElement>(".cu-legend-swatch")].map(swatch => swatch.style.background)).toEqual(palette);
         fireEvent.click(fields);
         expect(within(panel).getByRole<HTMLInputElement>("switch", { name: "Show field highlights" }).checked).toBe(true);
         fireEvent.keyDown(fields, { key: "Escape" });
@@ -235,7 +237,7 @@ describe("responsive source-toolbar legend", () => {
     it.each([0, 0.341, 1])("retains all four legend colors at threshold %s with visibility flags off", threshold => {
         const { props } = setup({ ...defaultReviewSettings, threshold, showFields: false, showTables: false, highlightLow: false });
         const { panel } = openLegend();
-        const colors = [...panel.querySelectorAll<HTMLElement>(".cu-legend-swatch")].map(swatch => swatch.style.backgroundColor);
+        const colors = [...panel.querySelectorAll<HTMLElement>(".cu-legend-swatch")].map(swatch => swatch.style.background);
         expect(colors).toEqual(palette);
         expect(within(panel).getAllByText("All scored values while low-confidence highlight is off")).toHaveLength(2);
         expect(within(panel).queryByText("At or above threshold")).toBeNull();

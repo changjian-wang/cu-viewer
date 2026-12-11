@@ -3,7 +3,7 @@ import type { KeyboardEvent, ReactNode } from "react";
 import { displayValue, fieldDisplayName, fieldLabel } from "../interaction/interaction";
 import { fieldValueFocusTarget, focusFieldRowOnClick, navigateFieldOnArrow, revealFieldTarget } from "../interaction/fieldNavigation";
 import { useFieldDragAutoScroll } from "../interaction/useFieldDragAutoScroll";
-import { collapsedValue, FIELD_REVIEW_COLORS, fieldEntries, inlineArrayProjection, moveField, orderedFields, orderedVisibleFields, SOURCE_REVIEW_DESCRIPTION } from "../interaction/reviewFields";
+import { collapsedValue, FIELD_VALUE_COLORS, fieldEntries, inlineArrayProjection, moveField, orderedFields, orderedVisibleFields, SOURCE_REVIEW_DESCRIPTION } from "../interaction/reviewFields";
 import { comparisonOriginal, isComparisonError } from "../model/fieldComparison";
 import type { ComparisonFilter, FieldComparison } from "../model/fieldComparison";
 import type { FieldsPaneProps } from "./FieldsPane";
@@ -278,11 +278,11 @@ export function ComparisonFieldsPane(props: FieldsPaneProps & { comparison: Fiel
             <div className="cu-fields-toolbar-actions">
                 {comparable && <div className="cu-comparison-filters">
                     <button type="button" className="cu-match-filter" aria-label={`Show matching fields (${comparison.matched} ${comparison.matched === 1 ? "value" : "values"})`}
-                        style={{ background: FIELD_REVIEW_COLORS.matched }}
+                        style={{ background: FIELD_VALUE_COLORS.matched }}
                         aria-pressed={filter === "matched"} title="Matching leaf values in this content; array cells count individually."
                         onClick={() => toggleFilter("matched")}><ViewerIcon name="checkCircle" />{comparison.matched}</button>
                     <button type="button" className="cu-error-filter" aria-label={`Show incorrect fields (${comparison.errors} ${comparison.errors === 1 ? "value" : "values"})`}
-                        style={{ background: FIELD_REVIEW_COLORS.error }}
+                        style={{ background: FIELD_VALUE_COLORS.error }}
                         aria-pressed={filter === "errors"} title="Incorrect leaf values in this content; arrays with any error stay together."
                         onClick={() => toggleFilter("errors")}><ViewerIcon name="close" />{comparison.errors}</button>
                 </div>}

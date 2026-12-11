@@ -29,7 +29,7 @@ import type { ResultView } from "./model/resultViews";
 import type { AnalyzerDefinitionLoader, SchemaOnlyField } from "./model/schemaFields";
 import { availableRegionPages, sourceOutlines } from "./source/sourceOverlays";
 import { useReviewPreferences } from "./interaction/useReviewPreferences";
-import { defaultReviewSettings, FIELD_REVIEW_COLORS } from "./interaction/reviewFields";
+import { defaultReviewSettings, FIELD_REVIEW_COLORS, FIELD_VALUE_COLORS } from "./interaction/reviewFields";
 import { useValueWorkflow } from "./interaction/useValueWorkflow";
 import { matchTableFields, tableFieldIds } from "./interaction/tableFields";
 import type { TableFieldLocation } from "./interaction/tableFields";
@@ -57,6 +57,7 @@ export function ResultViewer(props: Omit<ContentUnderstandingResultViewerProps, 
     reconcileSavedOrder?: boolean;
     markdownLineBreaks?: MarkdownLineBreaks;
     theme?: ViewerThemePreference;
+    showThemeSetting?: boolean;
     loadAnalyzerDefinition?: AnalyzerDefinitionLoader | undefined;
 }) {
     const { scheme, preference: theme } = useViewerTheme(props.theme);
@@ -422,6 +423,7 @@ export function ResultViewer(props: Omit<ContentUnderstandingResultViewerProps, 
     const layout: CSSProperties & {
         "--cu-pane-ratio": number;
         "--cu-default-review-fill": string;
+        "--cu-default-field-fill": string;
         "--cu-source-review-value": string;
         "--cu-hover-stroke"?: string;
         "--cu-selected-stroke"?: string;
@@ -429,6 +431,7 @@ export function ResultViewer(props: Omit<ContentUnderstandingResultViewerProps, 
         "--cu-pane-ratio": preferences.settings.paneRatio,
         // Reset each instance so labeled or nested viewers cannot inherit the green override.
         "--cu-default-review-fill": unlabeledPdfFields ? FIELD_REVIEW_COLORS.matched : "initial",
+        "--cu-default-field-fill": unlabeledPdfFields ? FIELD_VALUE_COLORS.matched : "initial",
         "--cu-source-review-value": FIELD_REVIEW_COLORS.sourceReviewValue,
         ...(fieldReview ? {
             "--cu-hover-stroke": FIELD_REVIEW_COLORS.hoverStroke,
@@ -452,7 +455,7 @@ export function ResultViewer(props: Omit<ContentUnderstandingResultViewerProps, 
         {previewUnavailable ? <section className="cu-source-pane" aria-label="Source document">
             <div className="cu-source-unavailable"><span role="status">
                 Source preview unavailable.{analysisContent?.markdown?.trim() ? " Showing Markdown." : ""}
-            </span><ViewerThemeSetting preference={theme} /></div>
+            </span>{props.showThemeSetting !== false && <ViewerThemeSetting preference={theme} />}</div>
             <LazyMarkdownPane key={analysisContent?.id} markdown={analysisContent?.markdown} content={analysisContent}
                 lineBreaks={markdownLineBreaks} />
         </section> : <SourcePane
@@ -486,7 +489,7 @@ export function ResultViewer(props: Omit<ContentUnderstandingResultViewerProps, 
             onLeave={leavePreview} onSelect={(field, index) => selectField(field, index, "source")} onClear={clearSelection}
             onSelectTable={selectTable}
             settings={preferences.settings} onSettings={preferences.changeSettings}
-            theme={theme}
+            theme={props.showThemeSetting === false ? undefined : theme}
             onPage={pageNumber => {
                 setReveal(current => current?.origin === "json-field" ? { ...current, revealSource: false } : null);
                 setMarkdownSourceHover(null);

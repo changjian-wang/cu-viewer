@@ -126,7 +126,7 @@ export function ResultsPane(props: ResultsPaneProps) {
             }
         }
     }
-    const extractSchema = (): void => {
+    const fetchAnalyzerConfig = (): void => {
         const current = schemaEntries.get(contentIndex);
         if (!loadAnalyzerDefinition || current?.status === "loading" || current?.status === "ready") return;
         const controller = new AbortController();
@@ -392,7 +392,7 @@ export function ResultsPane(props: ResultsPaneProps) {
                             jsonFieldReveal.path : undefined}
                     fieldRequest={linkedFieldRequest}
                     fieldActions={resultFields && props.onSelectLinkedField ? {
-                        label: "Select extracted field for Schema", icon: "link", paths: resultFields, select: path => {
+                        label: "Select extracted field for Config", icon: "link", paths: resultFields, select: path => {
                             const field = resultFields.get(path);
                             if (!field) throw new Error("The selected extracted field is not available.");
                             props.onSelectLinkedField?.(field);
@@ -401,7 +401,7 @@ export function ResultsPane(props: ResultsPaneProps) {
             </Suspense>}
             {view === "schema" && (schema?.status === "ready" ? <>
                 {schemaNotice && <div className="cu-json-location-status" role="status">{schemaNotice}</div>}
-                <Suspense fallback={<div className="cu-state" role="status">Loading Schema view…</div>}>
+                <Suspense fallback={<div className="cu-state" role="status">Loading Config view…</div>}>
                     <JsonPane key={contentIndex} value={schema.definition} viewState={schema.viewState} schema
                         fieldPath={schemaPath} fieldRequest={linkedFieldRequest}
                         fieldActions={schemaFields ? { label: "Select schema field", paths: schemaFields.byDefinition,
@@ -409,8 +409,10 @@ export function ResultsPane(props: ResultsPaneProps) {
                 </Suspense>
             </> : <div className="cu-state">
                 {schema?.status === "error" && <p role="alert">{schema.message}</p>}
-                {schema?.status === "loading" && <p role="status">Loading analyzer definition…</p>}
-                <button type="button" onClick={extractSchema} disabled={schema?.status === "loading"}>Extract schema</button>
+                {schema?.status === "loading" && <p role="status">Loading analyzer configuration…</p>}
+                <button type="button" onClick={fetchAnalyzerConfig} disabled={schema?.status === "loading"}>
+                    {props.content?.fields.length ? "Extract schema" : "Get Analyzer Configuration"}
+                </button>
             </div>)}
             {view && !isFieldView(view) && view !== "markdown" && view !== "result" && view !== "schema" && <Suspense
                 fallback={<div className="cu-state" role="status">Loading {activeTab?.label} view…</div>}>

@@ -71,7 +71,7 @@ interface SourcePaneProps {
     onRenderReady: (ready: boolean) => void;
     settings: ReviewSettings;
     onSettings: (settings: ReviewSettings) => void;
-    theme: ViewerThemePreference;
+    theme: ViewerThemePreference | undefined;
 }
 
 interface ProjectedOutline extends SourceOutline { polygon: CuPoint[] }

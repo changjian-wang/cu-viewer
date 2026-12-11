@@ -65,7 +65,7 @@ test("unlabeled PDFs keep green defaults and source-review fills independent of 
     await expect(popup.locator(".cu-popover-heading")).toHaveCSS("background-color", "rgb(229, 218, 255)");
     await expect(popup.locator(".cu-popover-heading")).toHaveCSS("color", "rgb(76, 29, 149)");
     expect(await popup.evaluate(element => getComputedStyle(element, "::before").backgroundColor)).toBe("rgb(229, 218, 255)");
-    await expect(popup.locator(".cu-flyover-value dd")).toHaveCSS("background-color", sourceReview);
+    await expect(popup.locator(".cu-flyover-value dd")).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
     await expect(popup.locator(".cu-flyover-value dd")).toHaveCSS("box-shadow", "none");
     await expect(popup.locator(".cu-flyover-value dd")).toHaveCSS("border-top-width", "0px");
     await expect(popup).not.toHaveClass(/cu-source-comparison-popover/);
@@ -107,7 +107,7 @@ test("unlabeled PDFs keep green defaults and source-review fills independent of 
     await expect(edge).not.toHaveAttribute("data-low-confidence");
     await legend.getByRole("button", { name: "Close legend", exact: true }).click();
     await row(page, low).locator(".cu-field-name").hover();
-    await expect(popup.locator(".cu-flyover-value dd")).toHaveCSS("background-color", sourceReview);
+    await expect(popup.locator(".cu-flyover-value dd")).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
     await expect(popup.locator(".cu-flyover-confidence")).toHaveCSS("background-color", "rgb(255, 218, 221)");
 
     await page.getByRole("button", { name: "Receipt PNG", exact: true }).click();

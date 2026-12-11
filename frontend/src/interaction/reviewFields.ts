@@ -23,41 +23,53 @@ export const defaultReviewSettings: Readonly<ReviewSettings> = {
 
 export const FIELD_REVIEW_COLORS = {
     default: "#ECF3FC", array: "#DEE9FA", matched: "#DCFBD7", error: "#FFDADD", missing: "#F8C0C8", partial: "#FBE2C1",
-    sourceReviewValue: "#CBEAF1",
+    sourceReviewValue: "#CBEAF1", text: "#243447",
     lowStroke: "#B43C4B99", confidenceBadgeBackground: "#FFDADD", confidenceBadgeText: "#9B1C1C",
     hoverStroke: "#8063B5", selectedStroke: "#5B21B6",
 } as const;
 
+// Field UI can change theme without recoloring highlights drawn on the source document.
+export const FIELD_VALUE_COLORS = {
+    default: `var(--cu-field-default-fill, ${FIELD_REVIEW_COLORS.default})`,
+    array: `var(--cu-field-array-fill, ${FIELD_REVIEW_COLORS.array})`,
+    matched: `var(--cu-field-matched-fill, ${FIELD_REVIEW_COLORS.matched})`,
+    error: `var(--cu-field-error-fill, ${FIELD_REVIEW_COLORS.error})`,
+    missing: `var(--cu-field-missing-fill, ${FIELD_REVIEW_COLORS.missing})`,
+    partial: `var(--cu-field-partial-fill, ${FIELD_REVIEW_COLORS.partial})`,
+    sourceReviewValue: `var(--cu-field-source-review-fill, ${FIELD_REVIEW_COLORS.sourceReviewValue})`,
+    text: `var(--cu-field-value-text, ${FIELD_REVIEW_COLORS.text})`,
+    lowStroke: `var(--cu-field-low-stroke, ${FIELD_REVIEW_COLORS.lowStroke})`,
+};
+
 export const SOURCE_REVIEW_DESCRIPTION = "No direct match in the source text; review this value.";
 
 export function fieldAppearance(field: Pick<CuField, "confidence" | "hasValue"> | undefined, settings: ReviewSettings,
-    status: ComparisonStatus = "uncompared", table = false) {
+    status: ComparisonStatus = "uncompared", table = false, colors: typeof FIELD_VALUE_COLORS = FIELD_REVIEW_COLORS) {
     const low = field?.hasValue === true && field.confidence !== undefined && field.confidence < settings.threshold && settings.highlightLow;
     return {
-        low, color: "#243447",
-        background: status === "matched" ? FIELD_REVIEW_COLORS.matched : status === "missing" ? FIELD_REVIEW_COLORS.missing :
-            isComparisonError(status) ? FIELD_REVIEW_COLORS.error : !field?.hasValue ? "transparent" :
-                table ? FIELD_REVIEW_COLORS.array : FIELD_REVIEW_COLORS.default,
-        boxShadow: low ? `inset 0 0 0 1px ${FIELD_REVIEW_COLORS.lowStroke}` : undefined,
+        low, color: colors.text,
+        background: status === "matched" ? colors.matched : status === "missing" ? colors.missing :
+            isComparisonError(status) ? colors.error : !field?.hasValue ? "transparent" : table ? colors.array : colors.default,
+        boxShadow: low ? `inset 0 0 0 1px ${colors.lowStroke}` : undefined,
     };
 }
 
 export function standaloneFieldAppearance(field: CuField, settings: ReviewSettings, labelMode = false) {
-    const appearance = fieldAppearance(field, settings, "uncompared", isTableValue(field));
+    const appearance = fieldAppearance(field, settings, "uncompared", isTableValue(field), FIELD_VALUE_COLORS);
     return {
         ...appearance,
-        background: !labelMode && field.needsSourceReview ? FIELD_REVIEW_COLORS.sourceReviewValue :
-            field.hasValue ? `var(--cu-default-review-fill, ${appearance.background})` : appearance.background,
+        background: !labelMode && field.needsSourceReview ? FIELD_VALUE_COLORS.sourceReviewValue :
+            field.hasValue ? `var(--cu-default-field-fill, ${appearance.background})` : appearance.background,
     };
 }
 
 export function comparedExtractedAppearance(node: FieldComparisonNode, settings: ReviewSettings) {
-    const appearance = fieldAppearance(node.extracted, settings, node.status, isTableValue(node.field));
+    const appearance = fieldAppearance(node.extracted, settings, node.status, isTableValue(node.field), FIELD_VALUE_COLORS);
     const partial = node.field.type === "object" && node.children.length > 0 && node.matched > 0 && node.errors > 0;
     return {
         ...appearance,
-        background: node.extracted?.needsSourceReview ? FIELD_REVIEW_COLORS.sourceReviewValue :
-            partial ? FIELD_REVIEW_COLORS.partial : appearance.background,
+        background: node.extracted?.needsSourceReview ? FIELD_VALUE_COLORS.sourceReviewValue :
+            partial ? FIELD_VALUE_COLORS.partial : appearance.background,
     };
 }
 

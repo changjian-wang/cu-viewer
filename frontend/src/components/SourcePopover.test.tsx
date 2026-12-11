@@ -68,7 +68,7 @@ describe("Studio source preview content", () => {
     it("keeps the standalone value background when a labeled PDF's content is not compared", () => {
         setup(field, undefined, undefined, { fieldReview: true });
         const value = screen.getByRole("tooltip").querySelector<HTMLElement>(".cu-flyover-value dd")!;
-        expect(value.style.background).toBe("var(--cu-default-review-fill, #ECF3FC)");
+        expect(value.style.background).toBe("var(--cu-default-field-fill, var(--cu-field-default-fill, #ECF3FC))");
     });
 
     it("colors only the extracted comparison value and keeps the confidence badge beside it", () => {
@@ -85,7 +85,7 @@ describe("Studio source preview content", () => {
         expect(labelValue.style.boxShadow).toBe("");
         expect(labelValue.style.border).toBe("");
         expect(extractedValue.textContent).toBe("0");
-        expect(extractedValue.style.background).toBe("rgb(220, 251, 215)");
+        expect(extractedValue.style.background).toBe("var(--cu-field-matched-fill, #DCFBD7)");
         expect(extractedValue.style.boxShadow).toBe("");
         expect(extractedValue.style.border).toBe("");
         expect(popup.querySelector<HTMLElement>(".cu-popover-heading")!.style.background).toBe("");

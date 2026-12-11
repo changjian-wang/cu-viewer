@@ -1,5 +1,5 @@
 import { displayValue, fieldLabel, fieldRegions, missingValueText } from "../interaction/interaction";
-import { collapsedReturnedValue, comparedExtractedAppearance, extractedValueTitle, fieldAppearance, isTableValue, SOURCE_REVIEW_DESCRIPTION } from "../interaction/reviewFields";
+import { collapsedReturnedValue, comparedExtractedAppearance, extractedValueTitle, fieldAppearance, FIELD_VALUE_COLORS, isTableValue, SOURCE_REVIEW_DESCRIPTION } from "../interaction/reviewFields";
 import { comparisonStatusText } from "../model/fieldComparison";
 import type { FieldComparisonNode } from "../model/fieldComparison";
 import type { FieldsPaneProps } from "./FieldsPane";
@@ -13,7 +13,7 @@ export function ComparisonValue({ node, side, props, arrayCell = false }: {
     const status = comparisonStatusText(node.status);
     const appearance = side === "extracted" ? comparedExtractedAppearance(node, props.settings) :
         !props.comparison?.comparable ? fieldAppearance({ hasValue: field?.hasValue ?? false },
-            props.settings, node.status, isTableValue(node.field)) : undefined;
+            props.settings, node.status, isTableValue(node.field), FIELD_VALUE_COLORS) : undefined;
     const needsReview = side === "extracted" && field?.needsSourceReview;
     const style = appearance ? {
         background: appearance.background,

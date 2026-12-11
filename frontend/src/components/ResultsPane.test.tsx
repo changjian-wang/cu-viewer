@@ -563,6 +563,8 @@ describe("structured Fields presentation", () => {
         expect(screen.queryByRole("group", { name: "Markdown pagination" })).toBeNull();
 
         fireEvent.keyDown(screen.getByRole("tab", { name: "Markdown" }), { key: "ArrowRight" });
+        expect(screen.getByRole("tab", { name: "Info" }).getAttribute("aria-selected")).toBe("true");
+        fireEvent.keyDown(screen.getByRole("tab", { name: "Info" }), { key: "ArrowRight" });
         expect(await screen.findByRole("tree", { name: "Original Analyze result JSON" }, { timeout: 5000 })).toBeTruthy();
         expect(screen.getByText(/rawOnly/)).toBeTruthy();
 
@@ -627,7 +629,8 @@ describe("structured Fields presentation", () => {
     it("does not show a Fields tab for contents with no fields", async () => {
         const content: CuContent = { id: "/contents/0", kind: "document", pages: [], fields: [], markdown: " \n" };
         renderPane(content);
-        expect(screen.getAllByRole("tab").map(tab => tab.textContent)).toEqual(["Result"]);
+        expect(screen.getAllByRole("tab").map(tab => tab.textContent)).toEqual(["Info", "Result"]);
+        fireEvent.click(screen.getByRole("tab", { name: "Result" }));
         expect(await screen.findByRole("tree", { name: "Original Analyze result JSON" })).toBeTruthy();
         expect(screen.queryByRole("switch", { name: "Hide missing fields" })).toBeNull();
     });

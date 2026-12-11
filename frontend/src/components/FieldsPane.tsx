@@ -238,7 +238,8 @@ function StandardFieldsPane(props: FieldsPaneProps) {
         const style = appearance(field, inline || isTableValue(field), settings, props.labelMode);
         return <span className={`cu-value-chip${!field.hasValue ? " is-missing" : ""}`}
             style={!props.fieldReview && style.low ? {
-                background: field.needsSourceReview ? undefined : style.background, color: style.color,
+                background: field.needsSourceReview ? undefined : `var(--cu-field-error-fill, ${style.background})`,
+                color: `var(--cu-field-value-text, ${style.color})`,
             } : undefined}
             title={valueTitle(field)}>{displayValue(field)}</span>;
     };

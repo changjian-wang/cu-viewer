@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { createPdfSource } from "./pdfSource";
+import { createPdfSource, readPdfRecommendationBatches } from "./pdfSource";
+import type { PdfRecommendationBatch } from "./pdfSource";
 
 const mocked = vi.hoisted(() => ({ getDocument: vi.fn(), workerOptions: { workerSrc: "" } }));
 vi.mock("pdfjs-dist", () => ({ getDocument: mocked.getDocument, GlobalWorkerOptions: mocked.workerOptions }));
@@ -104,6 +105,61 @@ describe("prototype PDF source lifecycle", () => {
             message: "Password-protected PDF input is not supported in this prototype.",
             cause: original,
         });
+        expect(destroy).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe("PDF text for analyzer recommendations", () => {
+    it("keeps all 41 pages in order, including empty pages, in bounded batches", async () => {
+        const getPage = vi.fn((number: number) => Promise.resolve({
+            cleanup: vi.fn(),
+            getTextContent: () => Promise.resolve({
+                items: number === 2 ? [] : [
+                    { str: `Page ${number}`, hasEOL: true }, { str: "Total", hasEOL: false }, { str: "$4.00", hasEOL: true },
+                ],
+            }),
+        }));
+        const destroy = vi.fn().mockResolvedValue(undefined);
+        const inspect = vi.fn<(batch: PdfRecommendationBatch) => Promise<void>>().mockResolvedValue(undefined);
+        mocked.getDocument.mockReturnValue({ promise: Promise.resolve({ numPages: 41, getPage }), destroy });
+        const summary = await readPdfRecommendationBatches(
+            new URL("http://localhost/source.pdf"), new AbortController().signal, inspect,
+        );
+        expect(summary).toEqual({ pageCount: 41, scan: false });
+        expect(inspect.mock.calls.map(([batch]) => [batch.texts.length, batch.checked])).toEqual([[20, 20], [20, 40], [1, 41]]);
+        expect(inspect.mock.calls.flatMap(([batch]) => batch.texts)).toEqual(
+            Array.from({ length: 41 }, (_, index) => index === 1 ? "" : `Page ${index + 1}\nTotal $4.00`),
+        );
+        expect(destroy).toHaveBeenCalledTimes(1);
+    });
+
+    it("flushes at the UTF-8 byte limit and leaves an individually oversized page unclassified", async () => {
+        const texts = ["\u00e9".repeat(32768), "Page 2", "\u00e9".repeat(32769), "Page 4"];
+        const getPage = vi.fn((number: number) => Promise.resolve({
+            cleanup: vi.fn(),
+            getTextContent: () => Promise.resolve({ items: [{ str: texts[number - 1], hasEOL: true }] }),
+        }));
+        const destroy = vi.fn().mockResolvedValue(undefined);
+        const inspect = vi.fn<(batch: PdfRecommendationBatch) => Promise<void>>().mockResolvedValue(undefined);
+        mocked.getDocument.mockReturnValue({ promise: Promise.resolve({ numPages: 4, getPage }), destroy });
+        await readPdfRecommendationBatches(new URL("http://localhost/source.pdf"), new AbortController().signal, inspect);
+        expect(inspect.mock.calls.map(([batch]) => [batch.checked, batch.texts])).toEqual([
+            [1, [texts[0]]], [4, ["Page 2", "", "Page 4"]],
+        ]);
+        expect(destroy).toHaveBeenCalledTimes(1);
+    });
+
+    it("stops reading subsequent pages after a batch is cancelled", async () => {
+        const getPage = vi.fn().mockResolvedValue({ cleanup: vi.fn(),
+            getTextContent: () => Promise.resolve({ items: [{ str: "Example", hasEOL: true }] }) });
+        const destroy = vi.fn().mockResolvedValue(undefined);
+        mocked.getDocument.mockReturnValue({ promise: Promise.resolve({ numPages: 41, getPage }), destroy });
+        const controller = new AbortController();
+        await expect(readPdfRecommendationBatches(new URL("http://localhost/source.pdf"), controller.signal, () => {
+            controller.abort();
+            return Promise.resolve();
+        })).rejects.toMatchObject({ name: "AbortError" });
+        expect(getPage).toHaveBeenCalledTimes(20);
         expect(destroy).toHaveBeenCalledTimes(1);
     });
 });

@@ -167,8 +167,8 @@ export function JsonPane({ value, viewState, sourceNavigation, fieldPath, fieldR
     };
     const searchStatus = search?.error ? "Search failed" : index ? "No matches" : "Searching...";
     const toolbar = <footer className="cu-fields-review-footer cu-aligned-search-footer cu-json-toolbar" role="group"
-        aria-label={schema ? "Schema JSON toolbar" : "Result JSON toolbar"}>
-        <label className="cu-search-box"><ViewerIcon name="search" /><input type="search" aria-label={schema ? "Search schema JSON" : "Search result JSON"}
+        aria-label={schema ? "Config JSON toolbar" : "Result JSON toolbar"}>
+        <label className="cu-search-box"><ViewerIcon name="search" /><input type="search" aria-label={schema ? "Search analyzer configuration JSON" : "Search result JSON"}
             placeholder="Search JSON..." title="Find literal text in original JSON keys and values."
             value={query} disabled={!ready} onChange={event => changeQuery(event.target.value)}
             onKeyDown={event => {

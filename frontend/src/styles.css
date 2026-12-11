@@ -130,10 +130,11 @@
 .cu-contents-disclosure { width: 22px; height: 25px; border-radius: 4px; color: #4b6076; }
 .cu-contents-row[aria-expanded] > .cu-contents-disclosure:hover { background: #dce8f4; }
 .cu-contents-disclosure .cu-icon { width: 15px; height: 15px; }
-.cu-contents-entry-icon { width: 22px; margin-inline-end: 4px; color: #34648f; }
-.cu-contents-entry-icon[data-icon="folder"] { color: #916018; }
-.cu-contents-entry-icon[data-icon="archive"] { color: #6b548e; }
-.cu-contents-entry-icon[data-icon="filePdf"] { color: #aa3d49; }
+.cu-contents-entry-icon { width: 22px; margin-inline-end: 4px; --cu-contents-icon-light: #34648f; --cu-contents-icon-dark: #97c7ff;
+    color: var(--cu-contents-icon-color, var(--cu-contents-icon-light)); }
+.cu-contents-entry-icon[data-icon="folder"] { --cu-contents-icon-light: #916018; }
+.cu-contents-entry-icon[data-icon="archive"] { --cu-contents-icon-light: #6b548e; }
+.cu-contents-entry-icon[data-icon="filePdf"] { --cu-contents-icon-light: #aa3d49; }
 .cu-contents-entry-icon .cu-icon { width: 16px; height: 16px; }
 .cu-contents-result-only { margin-inline-start: 6px; }
 .cu-contents-index { margin-inline-start: 6px; min-width: 24px; text-align: center; font-variant-numeric: tabular-nums; background: transparent; padding-inline: 3px; }
@@ -770,6 +771,10 @@
     --cu-search-bg: #484022; --cu-search-active-bg: #5c481e; --cu-search-active-stroke: #ffd278;
     --cu-warning-bg: #412f1c; --cu-warning-text: #ffd08d;
     --cu-error-bg: #44252e; --cu-error-text: #ffadb7;
+    --cu-field-value-text: var(--cu-text);
+    --cu-field-default-fill: #2b3b51; --cu-field-array-fill: #343f57; --cu-field-matched-fill: #2b4438;
+    --cu-field-error-fill: #50333c; --cu-field-missing-fill: #493245; --cu-field-partial-fill: #4c3f31;
+    --cu-field-source-review-fill: #294553; --cu-field-low-stroke: #ed8795;
     color: var(--cu-text);
 }
 .cu-viewer[data-cu-theme="dark"] {
@@ -851,10 +856,11 @@
     .cu-cell-content[style] > .cu-cell-value, .cu-field-value-content[style] > .cu-field-value) { color: inherit; }
 .cu-viewer[data-cu-theme="dark"] .cu-source-review-icon { color: #8fcef0; }
 .cu-viewer[data-cu-theme="dark"] .cu-flyover-comparison [data-comparison-side="extracted"] .cu-flyover-comparison-value[style],
-.cu-viewer[data-cu-theme="dark"] .cu-flyover-value dd[style] { color: #243447; }
-.cu-viewer[data-cu-theme="dark"] :is(.cu-legend-outline-swatch, .cu-comparison-filters > button) { color-scheme: light; }
+.cu-viewer[data-cu-theme="dark"] .cu-flyover-value dd[style],
+.cu-viewer[data-cu-theme="dark"] :is(.cu-legend-outline-swatch, .cu-comparison-filters > button) { color: var(--cu-field-value-text); }
+.cu-viewer[data-cu-theme="dark"] .cu-comparison-filters > button[aria-pressed="true"] { border-color: var(--cu-focus); }
 .cu-viewer[data-cu-theme="dark"] :is(.cu-comparison-value.is-missing[style] .cu-value-chip.is-missing,
-    .cu-comparison-value[style] .cu-summary-placeholder) { color: #243447; }
+    .cu-comparison-value[style] .cu-summary-placeholder) { color: var(--cu-muted); }
 .cu-viewer[data-cu-theme="dark"] :is(.cu-state p, .cu-pan-hint, .cu-source-heading span, .cu-result-tablist > button, .cu-result-tab-more,
     .cu-confidence, .cu-summary-value, .cu-value-chip.is-missing, .cu-field-value.is-missing, .cu-text-button, .cu-fields-status,
     .cu-contents-label, .cu-contents-index, .cu-contents-heading, .cu-contents-disclosure, .cu-file-icon, .cu-hidden-child-note,
@@ -868,7 +874,8 @@
 .cu-viewer[data-cu-theme="dark"] .cu-search-box input::placeholder { color: var(--cu-muted); }
 .cu-viewer[data-cu-theme="dark"] :is(.cu-markdown a, .cu-json-label, .cu-json-number, .cu-json-boolean, .cu-json-syntax-tag,
     .cu-json-string-actions button, .cu-result-tablist > .is-active, .cu-detail-heading, .cu-contents-check,
-    .cu-contents-entry-icon, .cu-contents-caret) { color: var(--cu-link); }
+    .cu-contents-caret) { color: var(--cu-link); }
+.cu-viewer[data-cu-theme="dark"] .cu-contents-entry-icon { --cu-contents-icon-color: var(--cu-contents-icon-dark); }
 .cu-viewer[data-cu-theme="dark"] .cu-result-tablist > .is-active { background: var(--cu-surface); }
 .cu-viewer[data-cu-theme="dark"] .cu-result-tablist > .is-active::after { background: var(--cu-link); }
 .cu-viewer[data-cu-theme="dark"] .cu-json-string { color: #a6dfad; }

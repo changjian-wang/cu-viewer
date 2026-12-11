@@ -55,15 +55,15 @@ afterEach(() => {
 
 describe("responsive result tabs", () => {
     it("shows all tabs at the exact fit threshold and reserves the menu width below it", () => {
-        availableWidth = 584;
+        availableWidth = 668;
         render(<TestTabs />);
         expect(screen.getAllByRole("tab").map(tab => tab.textContent)).toEqual(RESULT_TABS.map(tab => tab.label));
         expect(screen.queryByRole("button", { name: "More result views" })).toBeNull();
-        resize(583);
-        expect(screen.getAllByRole("tab")).toHaveLength(6);
+        resize(667);
+        expect(screen.getAllByRole("tab")).toHaveLength(7);
         expect(screen.getByRole("button", { name: "More result views" }).getAttribute("aria-expanded")).toBe("false");
         fireEvent.click(screen.getByRole("button", { name: "More result views" }));
-        expect(screen.getAllByRole("menuitem").map(item => item.textContent)).toEqual(["Result"]);
+        expect(screen.getAllByRole("menuitem").map(item => item.textContent)).toEqual(["Config"]);
     });
 
     it("lists only overflow tabs in order and promotes a selected item without losing panel links", () => {
@@ -73,7 +73,7 @@ describe("responsive result tabs", () => {
         fireEvent.click(more);
         expect(more.getAttribute("aria-expanded")).toBe("true");
         expect(screen.getAllByRole("menuitem").map(item => item.textContent))
-            .toEqual(["Figures", "Signatures", "Info", "Result"]);
+            .toEqual(["Figures", "Signatures", "Info", "Result", "Config"]);
         expect(document.activeElement).toBe(screen.getByRole("menuitem", { name: "Figures" }));
         fireEvent.click(screen.getByRole("menuitem", { name: "Info" }));
         expect(screen.queryByRole("menu")).toBeNull();
@@ -85,19 +85,19 @@ describe("responsive result tabs", () => {
         expect(screen.getByRole("tabpanel").getAttribute("aria-labelledby")).toBe(metadata.id);
         fireEvent.click(more);
         expect(screen.getAllByRole("menuitem").map(item => item.textContent))
-            .toEqual(["Paragraphs", "Figures", "Signatures", "Result"]);
+            .toEqual(["Paragraphs", "Figures", "Signatures", "Result", "Config"]);
     });
 
     it("keeps every view reachable through arrows, Home and End with a single tab stop", () => {
         render(<TestTabs />);
         fireEvent.keyDown(screen.getByRole("tab", { name: "Fields" }), { key: "End" });
-        expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Result" }));
+        expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Config" }));
         expect(screen.getAllByRole("tab").filter(tab => tab.tabIndex === 0)).toHaveLength(1);
-        fireEvent.keyDown(screen.getByRole("tab", { name: "Result" }), { key: "Home" });
+        fireEvent.keyDown(screen.getByRole("tab", { name: "Config" }), { key: "Home" });
         expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Fields" }));
         fireEvent.keyDown(screen.getByRole("tab", { name: "Fields" }), { key: "ArrowLeft" });
-        expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Result" }));
-        fireEvent.keyDown(screen.getByRole("tab", { name: "Result" }), { key: "ArrowRight" });
+        expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Config" }));
+        fireEvent.keyDown(screen.getByRole("tab", { name: "Config" }), { key: "ArrowRight" });
         expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Fields" }));
     });
 
@@ -110,17 +110,17 @@ describe("responsive result tabs", () => {
         fireEvent.keyDown(figures, { key: "ArrowDown" });
         expect(document.activeElement).toBe(screen.getByRole("menuitem", { name: "Signatures" }));
         fireEvent.keyDown(document.activeElement!, { key: "End" });
-        expect(document.activeElement).toBe(screen.getByRole("menuitem", { name: "Result" }));
+        expect(document.activeElement).toBe(screen.getByRole("menuitem", { name: "Config" }));
         fireEvent.keyDown(document.activeElement!, { key: "Home" });
         expect(document.activeElement).toBe(figures);
         fireEvent.keyDown(figures, { key: "ArrowUp" });
-        expect(document.activeElement).toBe(screen.getByRole("menuitem", { name: "Result" }));
+        expect(document.activeElement).toBe(screen.getByRole("menuitem", { name: "Config" }));
         expect(screen.getByRole("tab", { name: "Fields" }).getAttribute("aria-selected")).toBe("true");
         fireEvent.keyDown(document.activeElement!, { key: "Escape" });
         expect(screen.queryByRole("menu")).toBeNull();
         expect(document.activeElement).toBe(more);
         fireEvent.keyDown(more, { key: "ArrowUp" });
-        expect(document.activeElement).toBe(screen.getByRole("menuitem", { name: "Result" }));
+        expect(document.activeElement).toBe(screen.getByRole("menuitem", { name: "Config" }));
         act(() => more.focus());
         fireEvent.keyDown(more, { key: "ArrowDown" });
         expect(document.activeElement).toBe(screen.getByRole("menuitem", { name: "Figures" }));
@@ -154,7 +154,7 @@ describe("responsive result tabs", () => {
         resize(668);
         expect(screen.queryByRole("menu")).toBeNull();
         expect(screen.queryByRole("button", { name: "More result views" })).toBeNull();
-        expect(screen.getAllByRole("tab")).toHaveLength(7);
+        expect(screen.getAllByRole("tab")).toHaveLength(RESULT_TABS.length);
         expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Info" }));
         expect(screen.getByRole("tabpanel").textContent).toBe("info");
     });

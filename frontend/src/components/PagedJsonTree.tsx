@@ -425,7 +425,7 @@ export function PagedJsonTree({ value, state, match, locatedPath, onViewString, 
                 ? " or source rows to locate regions" : ""}. Long strings open in a full-text viewer.
                 {fieldActions && " Select an extracted value to locate its definition in Schema."}</>}</div>
         <ul ref={root} className="cu-json-tree cu-json-paged" role="tree"
-            aria-label={schema ? "Analyzer schema JSON" : "Original Analyze result JSON"}
+            aria-label={schema ? "Analyzer configuration JSON" : "Original Analyze result JSON"}
             onKeyDown={event => {
                 if (!(event.target instanceof HTMLElement) || !event.target.matches(".cu-json-toggle") ||
                     !["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) return;

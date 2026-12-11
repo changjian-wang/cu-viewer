@@ -16,7 +16,7 @@ export interface MenuAction {
 export function ActionMenu({ id, label, anchor, actions, onClose, kind = "document" }: {
     id: string; label: string; anchor: HTMLElement; actions: readonly MenuAction[];
     onClose: (restoreFocus: boolean) => void;
-    kind?: "document" | "value";
+    kind?: "document" | "value" | "file";
 }) {
     const scheme = useContext(ViewerColorSchemeContext);
     const menu = useRef<HTMLDivElement>(null);
@@ -32,9 +32,22 @@ export function ActionMenu({ id, label, anchor, actions, onClose, kind = "docume
         const update = (): void => {
             if (!anchor.isConnected) { close.current(false); return; }
             const bounds = anchor.getBoundingClientRect();
+            const maxX = window.innerWidth - element.offsetWidth - 8;
+            const maxY = window.innerHeight - element.offsetHeight - 8;
+            let x = bounds.right - element.offsetWidth;
+            let y = bounds.bottom + 5;
+            if (kind === "file") {
+                const list = anchor.parentElement?.getBoundingClientRect();
+                if (list?.height && (bounds.bottom <= list.top || bounds.top >= list.bottom)) {
+                    close.current(false);
+                    return;
+                }
+                x = bounds.right + 6 <= maxX ? bounds.right + 6 : bounds.left - element.offsetWidth - 6;
+                y = bounds.top + (bounds.height - element.offsetHeight) / 2;
+            }
             setPosition({
-                x: Math.max(8, Math.min(bounds.right - element.offsetWidth, window.innerWidth - element.offsetWidth - 8)),
-                y: Math.max(8, Math.min(bounds.bottom + 5, window.innerHeight - element.offsetHeight - 8)),
+                x: Math.max(8, Math.min(x, maxX)),
+                y: Math.max(8, Math.min(y, maxY)),
             });
         };
         update();
@@ -44,7 +57,7 @@ export function ActionMenu({ id, label, anchor, actions, onClose, kind = "docume
             window.removeEventListener("resize", update);
             anchor.ownerDocument.removeEventListener("scroll", update, true);
         };
-    }, [anchor]);
+    }, [anchor, kind]);
     useLayoutEffect(() => {
         if (!position || focused.current) return;
         menu.current?.querySelector<HTMLElement>('[role="menuitem"]:not(:disabled)')?.focus({ preventScroll: true });
@@ -61,7 +74,7 @@ export function ActionMenu({ id, label, anchor, actions, onClose, kind = "docume
         data-cu-theme={scheme}
         style={{ left: position?.x, top: position?.y, visibility: position ? "visible" : "hidden" }}
         onBlur={event => {
-            if (!event.currentTarget.contains(event.relatedTarget) && event.relatedTarget !== anchor) close.current(false);
+            if (!event.currentTarget.contains(event.relatedTarget) && !anchor.contains(event.relatedTarget)) close.current(false);
         }}
         onKeyDown={event => {
             if (event.key === "Escape" || event.key === "Tab") {

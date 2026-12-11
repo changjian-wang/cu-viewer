@@ -97,7 +97,7 @@ test("CLI Legend follows each content's Fields tab, not the active result view",
 
     await selectContent(pane, 1);
     await expect(fieldsTab).toHaveCount(1);
-    for (const view of ["Markdown", "Result", "Schema"]) {
+    for (const view of ["Markdown", "Result", "Config"]) {
         await selectResultView(pane, view);
         await expect(legend).toBeVisible();
     }
@@ -106,7 +106,8 @@ test("CLI Legend follows each content's Fields tab, not the active result view",
     await expect(dialog).toBeVisible();
 
     await selectContent(pane, 0);
-    await expect(pane.getByRole("tab", { name: "Schema", exact: true })).toHaveAttribute("aria-selected", "true");
+    await expect(pane.getByRole("tab", { name: "Config", exact: true })).toHaveAttribute("aria-selected", "true");
+    await expect(pane.getByRole("button", { name: "Get Analyzer Configuration", exact: true })).toBeVisible();
     await expect(fieldsTab).toHaveCount(0);
     await expect(legend).toHaveCount(0);
     await expect(dialog).toHaveCount(0);
@@ -114,7 +115,65 @@ test("CLI Legend follows each content's Fields tab, not the active result view",
     await expect(legend).toHaveAttribute("aria-expanded", "false");
 });
 
-test("CLI Schema loads on demand and links exact nested field instances across the result and source", async ({ page }) => {
+test("CLI dark field fills stay readable and keep the original document highlights", async ({ page }) => {
+    const result = { apiVersion: "2025-11-01", contents: [{
+        kind: "document", unit: "inch", pages: [{ pageNumber: 1, width: 8.5, height: 11 }],
+        markdown: "Accepted\nRevised",
+        fields: {
+            Matched: { ...text("Accepted"), confidence: 0.4, source: "D(1,1,1,2,0.2)" },
+            Changed: text("Revised"),
+        },
+    }] };
+    const labels = { fieldLabels: { Matched: text("Accepted"), Changed: text("Original") } };
+    await page.emulateMedia({ colorScheme: "light" });
+    await openCli(page, result, labels, {});
+    await ready(page);
+    const pane = page.getByRole("region", { name: "Extraction results", exact: true });
+    const matched = pane.getByRole("button", { name: "Select extracted value of Matched", exact: true });
+    const changed = pane.getByRole("button", { name: "Select extracted value of Changed", exact: true });
+    const originalHighlight = page.getByTestId("result-overlay").locator('polygon[data-outline-id="/contents/0/fields/Matched"]');
+    await expect(matched.locator("..")).toHaveCSS("background-color", "rgb(220, 251, 215)");
+    await expect(changed.locator("..")).toHaveCSS("background-color", "rgb(255, 218, 221)");
+    await expect(originalHighlight).toHaveCSS("fill", "rgb(220, 251, 215)");
+
+    await page.emulateMedia({ colorScheme: "dark" });
+    await expect(page.locator(".cu-viewer")).toHaveAttribute("data-cu-theme", "dark");
+    const panelBackground = await pane.evaluate(element => getComputedStyle(element).backgroundColor);
+    const fills: string[] = [];
+    for (const value of [matched, changed]) {
+        const colors = await value.evaluate(element => ({
+            ink: getComputedStyle(element).color,
+            fill: getComputedStyle(element.parentElement!).backgroundColor,
+        }));
+        expect(contrast(colors.ink, colors.fill)).toBeGreaterThanOrEqual(4.5);
+        expect(contrast(colors.fill, panelBackground)).toBeGreaterThan(1.1);
+        expect(contrast(colors.fill, panelBackground)).toBeLessThan(1.8);
+        fills.push(colors.fill);
+    }
+    expect(fills[0]).not.toBe(fills[1]);
+    await expect(originalHighlight).toHaveCSS("fill", "rgb(220, 251, 215)");
+
+    await matched.hover();
+    const preview = page.getByRole("tooltip", { name: "Field preview", exact: true })
+        .locator('[data-comparison-side="extracted"] .cu-flyover-comparison-value');
+    await expect(preview).toHaveCSS("background-color", fills[0]!);
+    expect(contrast(await preview.evaluate(element => getComputedStyle(element).color), fills[0]!)).toBeGreaterThanOrEqual(4.5);
+
+    await page.getByRole("button", { name: "Highlighting legend", exact: true }).click();
+    const legend = page.getByRole("dialog", { name: "Legend", exact: true });
+    await expect(legend.locator('[data-legend-category="matched"] .cu-legend-swatch')).toHaveCSS("background-color", fills[0]!);
+    await expect(legend.locator('[data-legend-category="error"] .cu-legend-swatch')).toHaveCSS("background-color", fills[1]!);
+    const lowExample = legend.locator(".cu-legend-outline-swatch");
+    const outline = await lowExample.evaluate(element => getComputedStyle(element).borderTopColor);
+    expect(contrast(outline, fills[0]!)).toBeGreaterThanOrEqual(3);
+    await expect(lowExample).toHaveCSS("background-color", fills[0]!);
+
+    await page.emulateMedia({ colorScheme: "light" });
+    await expect(matched.locator("..")).toHaveCSS("background-color", "rgb(220, 251, 215)");
+    await expect(changed.locator("..")).toHaveCSS("background-color", "rgb(255, 218, 221)");
+});
+
+test("CLI Config loads on demand and links exact nested field instances across the result and source", async ({ page }) => {
     const name = "Item/~";
     const id = (index: number) => `/contents/0/fields/Entries/valueArray/${index}/valueObject/Item~1~0`;
     const valuePath = (index: number) => `/result${id(index)}/valueString`;
@@ -161,9 +220,9 @@ test("CLI Schema loads on demand and links exact nested field instances across t
     await expandField(page, "Entries");
     await lastField.click();
     await expect(overlay).toHaveAttribute("data-source-id", id(2));
-    await expect(pane.locator('[role="tab"]')).toHaveText(["Fields", "Info", "Result", "Schema"]);
+    await expect(pane.locator('[role="tab"]')).toHaveText(["Fields", "Info", "Result", "Config"]);
 
-    await selectResultView(pane, "Schema");
+    await selectResultView(pane, "Config");
     await expect(pane.getByRole("tabpanel").getByRole("button")).toHaveText(["Extract schema"]);
     expect(requests).toEqual([]);
     await pane.getByRole("button", { name: "Extract schema", exact: true }).click();
@@ -172,7 +231,7 @@ test("CLI Schema loads on demand and links exact nested field instances across t
     await expect(schemaNode(itemPath)).toBeInViewport();
     await expect(schemaNode("/fieldSchema/fields/Item~1~0")).not.toHaveAttribute("aria-current", "location");
     await selectSchemaField(itemPath).press("Enter");
-    await expect(pane.getByRole("tab", { name: "Schema", exact: true })).toHaveAttribute("aria-selected", "true");
+    await expect(pane.getByRole("tab", { name: "Config", exact: true })).toHaveAttribute("aria-selected", "true");
     await expect(page.getByTestId("source-canvas")).toHaveAccessibleName("Rendered source page 2");
     await expect(overlay).toHaveAttribute("data-source-id", id(2));
     await selectSchemaField("/fieldSchema/fields/Entries/items/properties/Related").click();
@@ -188,18 +247,18 @@ test("CLI Schema loads on demand and links exact nested field instances across t
     await selectResultView(pane, "Result");
     const resultSearch = pane.getByRole("searchbox", { name: "Search result JSON" });
     await resultSearch.fill("First item without source");
-    await pane.getByRole("button", { name: `Select extracted field for Schema at ${valuePath(0)}`, exact: true }).click();
-    await selectResultView(pane, "Schema");
+    await pane.getByRole("button", { name: `Select extracted field for Config at ${valuePath(0)}`, exact: true }).click();
+    await selectResultView(pane, "Config");
     await expect(schemaNode(itemPath)).toHaveAttribute("aria-current", "location");
     await selectSchemaField(itemPath).click();
     await expect(pane.getByText("This field has no available source region in the current preview.")).toBeVisible();
     await expect(page.getByTestId("source-canvas")).toHaveAccessibleName("Rendered source page 2");
     await expect(overlay).toHaveCount(0);
 
-    const toolbar = pane.getByRole("group", { name: "Schema JSON toolbar", exact: true });
+    const toolbar = pane.getByRole("group", { name: "Config JSON toolbar", exact: true });
     await toolbar.getByRole("button", { name: "Collapse all", exact: true }).click();
     await expect(schemaNode("")).toHaveAttribute("aria-expanded", "false");
-    const search = toolbar.getByRole("searchbox", { name: "Search schema JSON", exact: true });
+    const search = toolbar.getByRole("searchbox", { name: "Search analyzer configuration JSON", exact: true });
     await search.fill("Complete definition metadata");
     await expect(pane.locator("mark[data-json-tree-match]")).toHaveText("Complete definition metadata");
     await search.clear();
@@ -216,7 +275,7 @@ test("CLI Schema loads on demand and links exact nested field instances across t
     await expect(omitted).not.toHaveAttribute("aria-current", "location");
     await expect(missingNotice).toHaveCount(0);
     await expect(omitted).toBeFocused();
-    await expect(pane.getByRole("tab", { name: "Schema", exact: true })).toHaveAttribute("aria-selected", "true");
+    await expect(pane.getByRole("tab", { name: "Config", exact: true })).toHaveAttribute("aria-selected", "true");
     await selectSchemaField(itemPath).click();
     await expect(page.getByTestId("source-canvas")).toHaveAccessibleName("Rendered source page 1");
     await expect(overlay).toHaveAttribute("data-source-id", id(1));
@@ -226,7 +285,7 @@ test("CLI Schema loads on demand and links exact nested field instances across t
     expect(requests).toEqual(["GET 0"]);
 });
 
-test("CLI Schema keeps each content's definition separate and retries a failed lookup explicitly", async ({ page }) => {
+test("CLI Config reads fieldless definitions separately and retries a failed lookup explicitly", async ({ page }) => {
     const result = { apiVersion: "2027-01-01", analyzerId: "bundle", contents: [
         { kind: "document", path: "first.pdf", markdown: "# First document" },
         { kind: "document", path: "second.pdf", markdown: "# Second document" },
@@ -254,10 +313,10 @@ test("CLI Schema keeps each content's definition separate and retries a failed l
     });
     await page.goto(cli);
     const pane = page.getByRole("region", { name: "Extraction results", exact: true });
-    const extract = pane.getByRole("button", { name: "Extract schema", exact: true });
-    const tree = pane.getByRole("tree", { name: "Analyzer schema JSON", exact: true });
+    const extract = pane.getByRole("button", { name: "Get Analyzer Configuration", exact: true });
+    const tree = pane.getByRole("tree", { name: "Analyzer configuration JSON", exact: true });
     try {
-        await selectResultView(pane, "Schema");
+        await pane.getByRole("tab", { name: "Config", exact: true }).click();
         expect(requests).toEqual([]);
         await extract.click();
         await firstStarted;

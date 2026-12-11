@@ -1,10 +1,23 @@
+import type { PDFDocumentProxy } from "pdfjs-dist";
 import type { LoadedSource, SourcePage } from "./source";
 import { abortIfNeeded, validateSourceCrop } from "./source";
 import { getRasterSize } from "./geometry";
 
 export const PDF_CSS_UNITS_PER_INCH = 96;
 
-export async function createPdfSource(bytes: ArrayBuffer, name: string, signal: AbortSignal): Promise<LoadedSource> {
+const maxRecommendationBatchPages = 20;
+const maxRecommendationTextBytes = 64 * 1024;
+
+export interface PdfRecommendationBatch {
+    texts: readonly string[];
+    checked: number;
+    total: number;
+}
+
+async function usePdfDocument<T>(
+    source: ArrayBuffer | URL, signal: AbortSignal,
+    read: (document: PDFDocumentProxy, access: { readonly disposed: boolean; dispose: () => Promise<void> }) => Promise<T>,
+): Promise<T> {
     const pdfjs = await import("pdfjs-dist");
     abortIfNeeded(signal);
     // Host bundlers may rewrite directory assets without the trailing slash.
@@ -13,7 +26,9 @@ export async function createPdfSource(bytes: ArrayBuffer, name: string, signal: 
     if (!resources.pathname.endsWith("/")) resources.pathname += "/";
     pdfjs.GlobalWorkerOptions.workerSrc = new URL("build/pdf.worker.mjs", resources).href;
     const task = pdfjs.getDocument({
-        data: new Uint8Array(bytes),
+        ...(source instanceof URL
+            ? { url: source.href, disableStream: true, disableAutoFetch: true }
+            : { data: new Uint8Array(source) }),
         stopAtErrors: true,
         useSystemFonts: false,
         standardFontDataUrl: new URL("standard_fonts/", resources).href,
@@ -41,6 +56,68 @@ export async function createPdfSource(bytes: ArrayBuffer, name: string, signal: 
     try {
         const document = await task.promise;
         abortIfNeeded(signal);
+        return await read(document, { get disposed() { return disposed; }, dispose });
+    } catch (error) {
+        await dispose();
+        if (signal.aborted) abortIfNeeded(signal);
+        if (passwordRequired) throw new Error("Password-protected PDF input is not supported in this prototype.", { cause: error });
+        throw error;
+    } finally {
+        signal.removeEventListener("abort", cancelLoading);
+    }
+}
+
+export function readPdfRecommendationBatches(
+    url: URL, signal: AbortSignal, inspect: (batch: PdfRecommendationBatch) => Promise<void>,
+): Promise<{ pageCount: number; scan: boolean } | null> {
+    return usePdfDocument(url, signal, async (document, { dispose }) => {
+        try {
+            const pageCount = document.numPages;
+            const encoder = new TextEncoder();
+            let texts: string[] = [];
+            let batchBytes = 0;
+            const flush = async (checked: number) => {
+                if (!texts.length) return;
+                await inspect({ texts, checked, total: pageCount });
+                abortIfNeeded(signal);
+                texts = [];
+                batchBytes = 0;
+            };
+            for (let number = 1; number <= pageCount; number++) {
+                abortIfNeeded(signal);
+                const page = await document.getPage(number);
+                abortIfNeeded(signal);
+                let text: string;
+                try {
+                    const content = await page.getTextContent();
+                    abortIfNeeded(signal);
+                    text = content.items.flatMap(item => "str" in item ? [item.str, item.hasEOL ? "\n" : " "] : [])
+                        .join("").trim();
+                } finally {
+                    page.cleanup();
+                }
+                if (pageCount === 1 && !text) return { pageCount, scan: true };
+                let size = encoder.encode(text).byteLength;
+                if (size > maxRecommendationTextBytes) {
+                    if (pageCount === 1) return null;
+                    text = "";
+                    size = 0;
+                }
+                if (batchBytes + size > maxRecommendationTextBytes) await flush(number - 1);
+                texts.push(text);
+                batchBytes += size;
+                if (texts.length === maxRecommendationBatchPages) await flush(number);
+            }
+            await flush(pageCount);
+            return { pageCount, scan: false };
+        } finally {
+            await dispose();
+        }
+    });
+}
+
+export function createPdfSource(bytes: ArrayBuffer, name: string, signal: AbortSignal): Promise<LoadedSource> {
+    return usePdfDocument(bytes, signal, async (document, access) => {
         const pages: SourcePage[] = [];
         for (let number = 1; number <= document.numPages; number++) {
             abortIfNeeded(signal);
@@ -52,7 +129,7 @@ export async function createPdfSource(bytes: ArrayBuffer, name: string, signal: 
             kind: "pdf", name, pages,
             async render(pageNumber, canvas, zoom, rotation, renderSignal, crop) {
                 abortIfNeeded(renderSignal);
-                if (disposed) throw new Error("The PDF source has been disposed.");
+                if (access.disposed) throw new Error("The PDF source has been disposed.");
                 const sourcePage = pages.find(page => page.pageNumber === pageNumber);
                 if (!sourcePage) throw new Error("The requested PDF page does not exist.");
                 if (crop) validateSourceCrop(crop, sourcePage, rotation);
@@ -80,14 +157,7 @@ export async function createPdfSource(bytes: ArrayBuffer, name: string, signal: 
                     renderSignal.removeEventListener("abort", cancel);
                 }
             },
-            dispose,
+            dispose: access.dispose,
         };
-    } catch (error) {
-        await dispose();
-        if (signal.aborted) abortIfNeeded(signal);
-        if (passwordRequired) throw new Error("Password-protected PDF input is not supported in this prototype.", { cause: error });
-        throw error;
-    } finally {
-        signal.removeEventListener("abort", cancelLoading);
-    }
+    });
 }
