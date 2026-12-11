@@ -6,6 +6,7 @@ import type { ViewerThemePreference } from "../interaction/viewerTheme";
 import { HighlightSettings } from "./HighlightSettings";
 import { HighlightLegend } from "./HighlightLegend";
 import { getFileIconName, ViewerIcon } from "./ViewerIcon";
+import { ViewerThemeSetting } from "./ViewerThemeSetting";
 
 export function SourceToolbar({ source, toolbarRef, settings, summaryId, onSettings, onControlFocus, children, showLegend, labelMode = false,
     fieldReview = false, comparisonAvailable = false, compactLegend = false, theme }: {
@@ -35,7 +36,6 @@ export function SourceToolbar({ source, toolbarRef, settings, summaryId, onSetti
     const image = source?.kind === "image" ? source.pages[0] : undefined;
     const summary = source ? `${source.name} · ${image ? `${image.width} × ${image.height} px` : `PDF · ${source.pages.length} pages`}` : "Source document";
     const fileIcon = getFileIconName(source?.name);
-    const settingsLabel = labelMode ? "Viewer settings" : "Source settings";
     return <>
         <footer className="cu-source-toolbar cu-source-toolbar-bottom" role="group" aria-label="Source document toolbar"
             ref={toolbarRef} onClickCapture={() => onControlFocus()}
@@ -43,6 +43,7 @@ export function SourceToolbar({ source, toolbarRef, settings, summaryId, onSetti
                 if (event.key === "Escape" && overlay) { event.preventDefault(); event.stopPropagation(); close(true); }
             }}>
             <div className="cu-source-identity">
+                {theme && <ViewerThemeSetting preference={theme} onOpen={() => setOverlay(null)} />}
                 <div className="cu-source-file-info">
                     <div className="cu-file-name"><span className="cu-file-icon" aria-hidden="true" data-file-icon={fileIcon}><ViewerIcon name={fileIcon} /></span>
                         <strong title={summary}>{source?.name ?? "Source document"}</strong></div>
@@ -56,13 +57,12 @@ export function SourceToolbar({ source, toolbarRef, settings, summaryId, onSetti
                     labelMode={labelMode}
                     fieldReview={fieldReview} comparisonAvailable={comparisonAvailable} compactLegend={compactLegend}
                     onToggle={() => setOverlay(overlay === "legend" ? null : "legend")} onClose={close} />}
-                {(!labelMode || theme) && <button type="button" className="cu-icon-button" ref={settingsButton} aria-label={settingsLabel}
-                    aria-haspopup="dialog" title={settingsLabel} aria-expanded={overlay === "settings"}
+                {!labelMode && <button type="button" className="cu-icon-button" ref={settingsButton} aria-label="Source settings"
+                    aria-haspopup="dialog" title="Source settings" aria-expanded={overlay === "settings"}
                     onClick={() => setOverlay(overlay === "settings" ? null : "settings")}><ViewerIcon name="settings" /></button>}
             </div>
-            {overlay === "settings" && settingsButton.current && (!labelMode || theme) && <HighlightSettings anchor={settingsButton.current}
-                label={settingsLabel} settings={settings} onChange={onSettings} onClose={close} fieldReview={fieldReview}
-                theme={theme} themeOnly={labelMode} />}
+            {overlay === "settings" && settingsButton.current && !labelMode && <HighlightSettings anchor={settingsButton.current}
+                settings={settings} onChange={onSettings} onClose={close} fieldReview={fieldReview} />}
         </footer>
     </>;
 }

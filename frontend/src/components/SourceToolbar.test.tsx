@@ -31,6 +31,20 @@ function setup(settings: ReviewSettings = defaultReviewSettings, ready = false) 
     return { ...view, props, outerKeyDown, onFit, onRotate };
 }
 
+it("offers Theme directly in the labels-only toolbar without confidence settings", () => {
+    const onThemeChange = vi.fn();
+    render(<SourceToolbar {...toolbarProps()} labelMode theme={{ mode: "dark", onChange: onThemeChange }} />);
+    const toolbar = screen.getByRole("group", { name: "Source document toolbar" });
+    const theme = within(toolbar).getByRole("button", { name: "Theme" });
+    expect(theme.title).toBe("Theme: Dark");
+    fireEvent.click(theme);
+    const panel = within(toolbar).getByRole("dialog", { name: "Theme" });
+    expect(within(panel).getByRole("button", { name: "Dark", pressed: true })).toBe(document.activeElement);
+    fireEvent.click(within(panel).getByRole("button", { name: "Light" }));
+    expect(onThemeChange).toHaveBeenCalledWith("light");
+    expect(within(toolbar).queryByRole("button", { name: /(?:Viewer|Source) settings/ })).toBeNull();
+});
+
 describe("source file information", () => {
     it.each([
         ["pdf", "report.pdf", "PDF \u00b7 4 pages", "filePdf"],

@@ -10,7 +10,10 @@ body { font-family: "Segoe UI", sans-serif; color: #243145; background: #f4f5f7;
 .cli-batch { --files-bg: #f8f9fc; --files-text: #243145; --files-muted: #53617a; --files-border: #d9dfea; --files-active: #ede9fb; --files-accent: #5c389f; --files-unavailable: #9b2730;
     --analysis-surface: #fff; --analysis-input-border: #8493a8; --analysis-action: #5c389f;
     display: grid; grid-template-columns: clamp(180px, 17vw, 244px) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); height: 100%; }
-.cli-batch > .cli-host { min-width: 0; min-height: 0; }
+.cli-batch-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.cli-batch-main > .cli-host { flex: 1; min-height: 0; height: auto; }
+.cli-session-disconnected { flex: none; margin: 0; padding: 8px 12px; font-size: 13px; line-height: 1.4;
+    color: var(--files-unavailable); background: var(--files-bg); border-block-end: 1px solid var(--files-border); }
 .cli-batch[data-collapsed="true"] { grid-template-columns: 40px minmax(0, 1fr); }
 .cli-files { display: flex; flex-direction: column; min-height: 0; min-width: 0;
     background: var(--files-bg); color: var(--files-text); border-inline-end: 1px solid var(--files-border); }
@@ -42,23 +45,13 @@ body { font-family: "Segoe UI", sans-serif; color: #243145; background: #f4f5f7;
     border-block-end: 1px solid var(--files-border); background: var(--analysis-surface); font-size: 13px; }
 .cli-download-result a { flex: none; margin-inline-start: auto; padding: 4px 7px; color: var(--files-accent); }
 .cli-download-result .cli-file-analysis-error { color: var(--files-unavailable); overflow-wrap: anywhere; }
-.cli-files-footer { flex: none; padding: 8px 10px; border-block-start: 1px solid var(--files-border); font-size: 12px; }
-.cli-files-footer .cu-theme-setting select { border-color: var(--files-border); color: var(--files-text); background: var(--files-bg); font: inherit; }
-.cli-files-footer .cu-theme-setting select:focus-visible { outline: 2px solid var(--files-accent); outline-offset: 1px; }
+.cli-files-footer { --cu-border: var(--files-border); --cu-surface-raised: var(--analysis-surface);
+    --cu-focus: var(--files-accent); --cu-hover-bg: var(--files-active); --cu-selected-bg: var(--files-active);
+    flex: none; padding: 8px 10px; border-block-start: 1px solid var(--files-border); font-size: 12px; }
 .cli-files-footer .cu-inline-error { color: var(--files-unavailable); overflow-wrap: anywhere; }
 .cli-batch[data-collapsed="true"] .cli-files-footer { position: relative; display: grid; place-items: center; padding-inline: 0; }
-.cli-files .cli-files-theme-trigger { display: grid; place-items: center; width: 32px; height: 32px; }
-.cli-files-theme-trigger[aria-expanded="true"] { background: var(--files-active); color: var(--files-accent); }
-.cli-files-theme-panel { position: absolute; z-index: 20; inset-inline-start: calc(100% + 6px); inset-block-end: 8px;
-    box-sizing: border-box; width: min(172px, calc(100vw - 54px)); max-height: calc(100vh - 16px); overflow: auto;
-    padding: 6px; border: 1px solid var(--files-border); border-radius: 7px; background: var(--analysis-surface);
-    box-shadow: 0 4px 12px #111a2e26; }
-.cli-files-theme-panel h2 { margin: 3px 7px 6px; font-size: 12px; }
-.cli-files-theme-panel button { display: flex; align-items: center; justify-content: space-between; gap: 6px; width: 100%;
-    min-height: 30px; padding: 4px 7px; text-align: start; }
-.cli-files-theme-panel button[aria-pressed="true"] { background: var(--files-active); color: var(--files-accent); }
-.cli-files-theme-panel button[aria-disabled="true"] { cursor: default; }
-.cli-files-theme-panel .cu-icon { flex: none; width: 14px; height: 14px; }
+.cli-batch[data-collapsed="true"] .cli-files-footer .cu-theme-setting > :is(.cu-theme-panel, .cu-inline-error) {
+    inset-inline-start: calc(100% + 8px); inset-block-end: 0; width: min(160px, calc(100vw - 54px)); }
 .cli-file-analysis { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); height: 100%; }
 .cli-file-analysis-source, .cli-file-analysis-result { display: grid; place-items: center; padding: 20px; min-width: 0; }
 .cli-file-analysis-source { align-items: safe center; overflow: auto; }

@@ -118,20 +118,25 @@ describe("CLI Viewer theme preference bridge", () => {
         });
         const view = render(<App />);
         const sidebar = await screen.findByRole("complementary", { name: "Batch files" });
-        const control = within(sidebar).getByRole<HTMLSelectElement>("combobox", { name: "Theme" });
-        expect(control.value).toBe("dark");
+        const control = within(sidebar).getByRole("button", { name: "Theme" });
+        expect(control.title).toBe("Theme: Dark");
         expect((await screen.findByTestId("theme")).textContent).toBe("dark");
         expect(screen.queryByRole("button", { name: "Light theme" })).toBeNull();
 
-        fireEvent.change(control, { target: { value: "light" } });
+        fireEvent.click(control);
+        const expandedPanel = within(sidebar).getByRole("dialog", { name: "Theme" });
+        expect(within(expandedPanel).getByRole("button", { name: "Dark", pressed: true })).toBe(document.activeElement);
+        fireEvent.click(within(expandedPanel).getByRole("button", { name: "Light" }));
         await waitFor(() => expect(screen.getByTestId("theme").textContent).toBe("light"));
+        fireEvent.keyDown(expandedPanel, { key: "Escape" });
         fireEvent.click(within(sidebar).getByRole("button", { name: "report.docx, Reused result" }));
         expect((await screen.findByTestId("source")).textContent).toBe("none");
         expect(screen.getByTestId("theme").textContent).toBe("light");
-        expect(screen.getByRole("combobox", { name: "Theme" })).toBe(control);
+        expect(screen.getByRole("button", { name: "Theme" })).toBe(control);
+        expect(control.title).toBe("Theme: Light");
         expect(fetcher).toHaveBeenCalledTimes(5);
         fireEvent.click(within(sidebar).getByRole("button", { name: "Collapse file list" }));
-        expect(screen.queryByRole("combobox", { name: "Theme" })).toBeNull();
+        expect(within(sidebar).getByRole("button", { name: "Theme" })).toBe(control);
         expect(screen.getByTestId("theme").textContent).toBe("light");
 
         const trigger = within(sidebar).getByRole("button", { name: "Theme" });
@@ -148,8 +153,8 @@ describe("CLI Viewer theme preference bridge", () => {
 
         view.unmount();
         render(<App />);
-        const restored = await screen.findByRole<HTMLSelectElement>("combobox", { name: "Theme" });
-        expect(restored.value).toBe("system");
+        const restored = await screen.findByRole("button", { name: "Theme" });
+        expect(restored.title).toBe("Theme: Follow system");
         expect((await screen.findByTestId("theme")).textContent).toBe("system");
     });
 });

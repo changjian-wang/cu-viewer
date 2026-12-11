@@ -453,11 +453,14 @@ export function ResultViewer(props: Omit<ContentUnderstandingResultViewerProps, 
             {preferences.storageError ? <button type="button" onClick={preferences.reset}>Reset browser preferences</button> :
                 <span>Update fieldOrder or defaultFieldOrder in the host.</span>}</div>}
         {previewUnavailable ? <section className="cu-source-pane" aria-label="Source document">
-            <div className="cu-source-unavailable"><span role="status">
+            <p className="cu-source-unavailable" role="status">
                 Source preview unavailable.{analysisContent?.markdown?.trim() ? " Showing Markdown." : ""}
-            </span>{props.showThemeSetting !== false && <ViewerThemeSetting preference={theme} />}</div>
+            </p>
             <LazyMarkdownPane key={analysisContent?.id} markdown={analysisContent?.markdown} content={analysisContent}
                 lineBreaks={markdownLineBreaks} />
+            {props.showThemeSetting !== false && <footer className="cu-source-theme-footer">
+                <ViewerThemeSetting preference={theme} />
+            </footer>}
         </section> : <SourcePane
             key={source?.name ?? "loading"}
             source={source} loading={!matchingSource} error={matchingSource?.error ?? null}

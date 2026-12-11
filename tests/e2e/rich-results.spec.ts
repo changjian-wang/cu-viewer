@@ -468,7 +468,9 @@ test("Viewer theme follows system changes and saves manual overrides without rec
     const source = page.getByRole("group", { name: "Source viewport", exact: true });
     const canvas = page.getByTestId("source-canvas");
     const settings = page.getByRole("button", { name: "Source settings", exact: true });
-    const theme = page.getByRole("dialog", { name: "Source settings", exact: true }).getByRole("combobox", { name: "Theme", exact: true });
+    const toolbar = page.getByRole("group", { name: "Source document toolbar", exact: true });
+    const theme = toolbar.getByRole("button", { name: "Theme", exact: true });
+    const themePanel = toolbar.getByRole("dialog", { name: "Theme", exact: true });
     const colors = () => pane.evaluate(element => {
         const style = getComputedStyle(element);
         return [style.color, style.backgroundColor] as const;
@@ -482,8 +484,14 @@ test("Viewer theme follows system changes and saves manual overrides without rec
     await expect(viewer).toHaveCSS("color-scheme", "light");
     const initial = await colors(), pixels = await hashSource();
     const sourceBefore = await source.evaluate(element => [element.scrollLeft, element.scrollTop]);
+    await expect(theme).toHaveAttribute("title", "Theme: Follow system");
     await settings.click();
-    await expect(theme).toHaveValue("system");
+    const panel = page.getByRole("dialog", { name: "Source settings", exact: true });
+    await expect(panel.getByRole("spinbutton", { name: "Confidence threshold" })).toBeVisible();
+    await expect(panel.getByRole("button", { name: "Theme", exact: true })).toHaveCount(0);
+    await theme.press("Enter");
+    await expect(panel).toHaveCount(0);
+    await expect(themePanel.getByRole("button", { name: "Follow system", exact: true })).toHaveAttribute("aria-pressed", "true");
     await page.emulateMedia({ colorScheme: "dark" });
     await expect(viewer).toHaveCSS("color-scheme", "dark");
     const [text, background] = await colors();
@@ -492,20 +500,21 @@ test("Viewer theme follows system changes and saves manual overrides without rec
     expect(await hashSource()).toEqual(pixels);
     expect(await source.evaluate(element => [element.scrollLeft, element.scrollTop])).toEqual(sourceBefore);
 
-    await theme.selectOption("light");
+    await themePanel.getByRole("button", { name: "Light", exact: true }).click();
     await expect.poll(colors).toEqual(initial);
     await page.reload();
     await ready(page);
     await expect(viewer).toHaveCSS("color-scheme", "light");
-    await settings.click();
-    await expect(theme).toHaveValue("light");
-    await theme.selectOption("dark");
+    await expect(theme).toHaveAttribute("title", "Theme: Light");
+    await theme.click();
+    await themePanel.getByRole("button", { name: "Dark", exact: true }).click();
     await page.emulateMedia({ colorScheme: "light" });
     await expect(viewer).toHaveCSS("color-scheme", "dark");
-    await theme.selectOption("system");
+    const followSystem = themePanel.getByRole("button", { name: "Follow system", exact: true });
+    await followSystem.click();
     await expect.poll(colors).toEqual(initial);
-    await theme.press("Escape");
-    await expect(settings).toBeFocused();
+    await followSystem.press("Escape");
+    await expect(theme).toBeFocused();
 });
 
 test("Dark Viewer keeps value menus, Markdown, and Result full text readable", async ({ page }) => {

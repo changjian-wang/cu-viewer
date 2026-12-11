@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
 import { inspectJson } from "../../frontend/src/model/resultLimits";
-import { contrast, expandField, openFieldsSettings, ready, selectContent, selectResultView } from "./viewerAssertions";
+import { contrast, expandField, openFieldsSettings, ready, screenshotPixels, selectContent, selectResultView } from "./viewerAssertions";
 import { reviewPdf, standardFontPdf } from "./pdfFixtures";
 
 const host = `/@fs/${resolve("tests", "e2e", "source-inputs.html").replaceAll("\\", "/")}`;
@@ -35,6 +35,78 @@ async function openCli(page: Page, result: unknown, labels: unknown, initialOrde
     return writes;
 }
 
+test("CLI shows a disconnected session notice above the workspace without moving the Files list", async ({ page }) => {
+    let disconnected = false;
+    const message = "The selected analyzer does not support this file.";
+    await page.setViewportSize({ width: 700, height: 720 });
+    await page.route("**/frontend/app/session.json", route => disconnected ? route.abort("connectionrefused") : route.fulfill({
+        json: { onDemand: true, analyzers: ["prebuilt-invoice", "prebuilt-layout"], files: [
+            { id: "1", name: "statement.pdf", directory: "", status: "failed", message,
+                analysisAttempt: { analyzerId: "prebuilt-invoice", token: "RETRYTOKEN" } },
+        ] },
+    }));
+    await page.goto(cli);
+
+    const files = page.getByRole("complementary", { name: "Batch files" });
+    const row = files.getByRole("button", { name: "statement.pdf, Failed", exact: true });
+    const retry = page.getByRole("button", { name: "Retry analysis" });
+    const source = page.getByRole("region", { name: "Source document" });
+    const notice = page.getByRole("alert").filter({ hasText: "Viewer disconnected. Reopen it from the CLI." });
+    await expect(retry).toBeEnabled();
+    await expect(notice).toHaveCount(0);
+    const connectedRow = await row.boundingBox();
+
+    disconnected = true;
+    await expect(notice).toBeVisible();
+    await expect(files.getByRole("alert")).toHaveCount(0);
+    await expect(source.getByRole("alert")).toHaveText(message);
+    await expect(retry).toBeDisabled();
+    await expect(files.getByRole("button", { name: "Add files" })).toBeDisabled();
+    const [filesBox, noticeBox, sourceBox, rowBox] = await Promise.all([
+        files.boundingBox(), notice.boundingBox(), source.boundingBox(), row.boundingBox(),
+    ]);
+    if (!filesBox || !noticeBox || !sourceBox || !rowBox || !connectedRow) throw new Error("Batch layout is not visible.");
+    expect(noticeBox.x).toBeCloseTo(filesBox.x + filesBox.width, 0);
+    expect(noticeBox.y).toBe(filesBox.y);
+    expect(noticeBox.y + noticeBox.height).toBeLessThanOrEqual(sourceBox.y);
+    expect(rowBox.y).toBe(connectedRow.y);
+
+    await files.getByRole("button", { name: "Collapse file list" }).click();
+    await expect(notice).toBeVisible();
+    await expect(row).toBeVisible();
+});
+
+test("CLI keeps the Theme popup accessible in expanded and collapsed Files", async ({ page }) => {
+    await page.setViewportSize({ width: 700, height: 600 });
+    await page.route("**/frontend/app/session.json", route => route.fulfill({
+        json: { onDemand: true, files: [], themeUrl: "./theme" },
+    }));
+    await page.route("**/frontend/app/theme", route => route.fulfill({ json: "dark" }));
+    await page.goto(cli);
+
+    const files = page.getByRole("complementary", { name: "Batch files" });
+    const theme = files.getByRole("button", { name: "Theme", exact: true });
+    const panel = files.getByRole("dialog", { name: "Theme", exact: true });
+    const dark = panel.getByRole("button", { name: "Dark", exact: true });
+    await expect(theme).toHaveAttribute("title", "Theme: Dark");
+    await theme.click();
+    await expect(dark).toBeFocused();
+    const [expandedFiles, expandedPanel, trigger] = await Promise.all([files.boundingBox(), panel.boundingBox(), theme.boundingBox()]);
+    if (!expandedFiles || !expandedPanel || !trigger) throw new Error("The expanded Theme popup is not visible.");
+    expect(expandedPanel.x + expandedPanel.width).toBeLessThanOrEqual(expandedFiles.x + expandedFiles.width);
+    expect(expandedPanel.y + expandedPanel.height).toBeLessThan(trigger.y);
+    await dark.press("Escape");
+    await expect(theme).toBeFocused();
+
+    await files.getByRole("button", { name: "Collapse file list" }).click();
+    await theme.click();
+    await expect(dark).toHaveAttribute("aria-pressed", "true");
+    const [rail, collapsedPanel] = await Promise.all([files.boundingBox(), panel.boundingBox()]);
+    if (!rail || !collapsedPanel) throw new Error("The collapsed Theme popup is not visible.");
+    expect(collapsedPanel.x).toBeGreaterThanOrEqual(rail.x + rail.width);
+    await expect(page.getByRole("button", { name: "Theme", exact: true })).toHaveCount(1);
+});
+
 test("CLI displays Markdown in place of an unsupported source without requesting the file", async ({ page }) => {
     const result = { status: "Succeeded", result: { apiVersion: "2027-01-01", contents: [
         { kind: "document", markdown: "# Extracted notes" },
@@ -51,19 +123,28 @@ test("CLI displays Markdown in place of an unsupported source without requesting
     const pane = page.getByRole("region", { name: "Extraction results", exact: true });
     const notice = source.getByRole("status").filter({ hasText: /^Source preview unavailable\. Showing Markdown\.$/ });
     const markdown = source.getByRole("heading", { name: "Extracted notes", exact: true });
+    const theme = source.getByRole("button", { name: "Theme", exact: true });
     await expect(notice).toBeVisible();
     await expect(markdown).toBeVisible();
+    await expect(theme).toBeVisible();
     const colors = await notice.evaluate(element => {
         const { color, backgroundColor } = getComputedStyle(element);
         return { color, backgroundColor };
     });
     expect(contrast(colors.color, colors.backgroundColor)).toBeGreaterThanOrEqual(4.5);
-    const [sourceBox, noticeBox, markdownBox] = await Promise.all([source.boundingBox(), notice.boundingBox(), markdown.boundingBox()]);
-    if (!sourceBox || !noticeBox || !markdownBox) throw new Error("The result-only source layout is not visible.");
+    const [sourceBox, noticeBox, markdownBox, themeBox] = await Promise.all([
+        source.boundingBox(), notice.boundingBox(), markdown.boundingBox(), theme.boundingBox(),
+    ]);
+    if (!sourceBox || !noticeBox || !markdownBox || !themeBox) throw new Error("The result-only source layout is not visible.");
     expect(noticeBox.y).toBe(sourceBox.y);
     expect(noticeBox.height).toBeLessThanOrEqual(40);
     expect(markdownBox.y).toBeGreaterThanOrEqual(noticeBox.y + noticeBox.height);
+    expect(themeBox.y).toBeGreaterThanOrEqual(markdownBox.y + markdownBox.height);
+    expect(themeBox.y + themeBox.height).toBeLessThanOrEqual(sourceBox.y + sourceBox.height);
     await expect(source.getByRole("group", { name: "Source document toolbar", exact: true })).toHaveCount(0);
+    await theme.click();
+    await expect(source.getByRole("dialog", { name: "Theme", exact: true })).toBeVisible();
+    await theme.press("Escape");
     await expect(pane.getByRole("tab", { name: "Markdown", exact: true })).toHaveCount(0);
     await expect(pane.getByRole("tab", { name: "Info", exact: true })).toHaveAttribute("aria-selected", "true");
     await pane.getByRole("tab", { name: "Result", exact: true }).click();
@@ -172,6 +253,57 @@ test("CLI dark field fills stay readable and keep the original document highligh
     await expect(matched.locator("..")).toHaveCSS("background-color", "rgb(220, 251, 215)");
     await expect(changed.locator("..")).toHaveCSS("background-color", "rgb(255, 218, 221)");
 });
+
+for (const mode of ["unlabeled", "comparison"] as const) {
+    test(`CLI dark ${mode} Fields visibly mark the selected row`, async ({ page }) => {
+        const result = { apiVersion: "2025-11-01", contents: [{
+            kind: "document", unit: "inch", pages: [{ pageNumber: 1, width: 8.5, height: 11 }],
+            fields: { CustomerTaxId: { type: "string" }, CustomerName: text("Example Company") },
+        }] };
+        const labels = mode === "comparison" ? { fieldLabels: {
+            CustomerTaxId: text("Expected tax ID"), CustomerName: text("Example Company"),
+        } } : undefined;
+        await page.emulateMedia({ colorScheme: "dark" });
+        await openCli(page, result, labels, {});
+        await ready(page);
+        const pane = page.getByRole("region", { name: "Extraction results", exact: true });
+        const taxId = page.getByRole("button", { name: "CustomerTaxId", exact: true });
+        const customer = page.getByRole("button", { name: "CustomerName", exact: true });
+        const taxIdRow = pane.getByRole("row").filter({ has: taxId });
+        const taxIdCell = taxIdRow.locator("td").first();
+        const customerCell = pane.getByRole("row").filter({ has: customer }).locator("td").first();
+        await expect(taxIdRow.getByText("Not returned", { exact: true })).toBeVisible();
+        await taxId.hover();
+        await expect(taxIdCell).toHaveCSS("box-shadow", "none");
+        const hover = await taxIdRow.evaluate(row => getComputedStyle(row).backgroundColor);
+
+        await taxId.click();
+        await customer.hover();
+        await expect(taxId).toHaveAttribute("aria-pressed", "true");
+        await expect(taxIdCell).toHaveCSS("box-shadow", /inset/);
+        await expect(customerCell).toHaveCSS("box-shadow", "none");
+        const bounds = await taxIdCell.boundingBox();
+        if (!bounds) throw new Error("The selected field name cell is not visible.");
+        const pixels = await screenshotPixels(page, {
+            x: Math.ceil(bounds.x), y: Math.floor(bounds.y + bounds.height / 2), width: 8, height: 1,
+        });
+        const colorAt = (x: number) => {
+            const offset = Math.floor(x * pixels.ratio) * 4;
+            return `rgb(${pixels.data.slice(offset, offset + 3).join(", ")})`;
+        };
+        const marker = colorAt(1);
+        const fill = colorAt(5);
+        expect(contrast(marker, fill), `Selection marker ${marker} against ${fill}`).toBeGreaterThanOrEqual(3);
+        expect(contrast(marker, hover)).toBeGreaterThanOrEqual(3);
+
+        await customer.click();
+        await expect(taxIdCell).toHaveCSS("box-shadow", "none");
+        await expect(customerCell).toHaveCSS("box-shadow", /inset/);
+        await page.emulateMedia({ colorScheme: "light" });
+        await expect(customer).toHaveAttribute("aria-pressed", "true");
+        await expect(customerCell).toHaveCSS("box-shadow", "none");
+    });
+}
 
 test("CLI Config loads on demand and links exact nested field instances across the result and source", async ({ page }) => {
     const name = "Item/~";

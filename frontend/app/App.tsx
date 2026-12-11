@@ -5,7 +5,6 @@ import { getFileIconName, ViewerIcon } from "../src/components/ViewerIcon";
 import { ViewerThemeSetting } from "../src/components/ViewerThemeSetting";
 import type { ViewerFieldOrder } from "../src";
 import { validateFieldOrder } from "../src/interaction/reviewFields";
-import { usePanelDismiss } from "../src/interaction/usePanelDismiss";
 import { isViewerThemeMode, useViewerTheme, ViewerColorSchemeContext } from "../src/interaction/viewerTheme";
 import type { ViewerThemeMode, ViewerThemePreference } from "../src/interaction/viewerTheme";
 import { readPdfRecommendationBatches } from "../src/source/pdfSource";
@@ -367,7 +366,7 @@ function BatchViewer({ initial, base, theme }: { initial: BatchEntry; base: URL;
     const onDemand = initial.onDemand === true;
     const [activeId, setActiveId] = useState(() => (files.find(fileIsViewable) ?? files[0])?.id);
     const [submissions, setSubmissions] = useState<Record<string, Submission>>({});
-    const [refreshError, setRefreshError] = useState<string>();
+    const [disconnected, setDisconnected] = useState(false);
     const [catalogError, setCatalogError] = useState<string>();
     const [catalogAttempt, setCatalogAttempt] = useState(0);
     const [adding, setAdding] = useState(false);
@@ -391,7 +390,7 @@ function BatchViewer({ initial, base, theme }: { initial: BatchEntry; base: URL;
     const needsCatalog = onDemand && active?.status === "pending" && !analyzers;
     const filter = query.trim().toLowerCase().replaceAll("\\", "/");
     const shown = !collapsed && filter ? files.filter(file => `${file.directory}/${file.name}`.toLowerCase().includes(filter)) : files;
-    const canChangeAnalyzer = (file: BatchFile) => onDemand && !refreshError && !!file.resultState?.changeToken &&
+    const canChangeAnalyzer = (file: BatchFile) => onDemand && !disconnected && !!file.resultState?.changeToken &&
         !!analyzers?.some(id => id !== file.resultState?.analyzerId);
     const menuFile = fileMenu ? shown.find(file => file.id === fileMenu.fileId && canChangeAnalyzer(file)) : undefined;
     const names = new Map<string, number>();
@@ -447,8 +446,8 @@ function BatchViewer({ initial, base, theme }: { initial: BatchEntry; base: URL;
                 if (next.onDemand || next.analyzers) timer = setTimeout(() => { void refresh(); }, 700);
             } catch (failure) {
                 if (!controller.signal.aborted) {
-                    const detail = failure instanceof Error ? failure.message : String(failure);
-                    setRefreshError(`Could not refresh file status: ${detail} Check the CLI and reload.`);
+                    console.error("Could not refresh the Viewer session.", failure);
+                    setDisconnected(true);
                 }
             }
         };
@@ -460,7 +459,7 @@ function BatchViewer({ initial, base, theme }: { initial: BatchEntry; base: URL;
     }, [base, interactive, onDemand]);
 
     useEffect(() => {
-        if (!needsCatalog || refreshError) return;
+        if (!needsCatalog || disconnected) return;
         const controller = new AbortController();
         void (async () => {
             const response = await fetch(new URL("analyzers", base), {
@@ -473,10 +472,10 @@ function BatchViewer({ initial, base, theme }: { initial: BatchEntry; base: URL;
             }
         });
         return () => controller.abort();
-    }, [base, needsCatalog, refreshError, catalogAttempt]);
+    }, [base, needsCatalog, disconnected, catalogAttempt]);
 
     const addFiles = (selected: File[]) => {
-        if (!selected.length || addingFiles.current || refreshError) return;
+        if (!selected.length || addingFiles.current || disconnected) return;
         addingFiles.current = true;
         setAdding(true);
         setAddError(undefined);
@@ -505,7 +504,7 @@ function BatchViewer({ initial, base, theme }: { initial: BatchEntry; base: URL;
 
     const submit = (action: AnalysisAction, analyzer: string) => {
         if (!active || !documentBase || !analyzers?.includes(analyzer) || inFlight.current.has(active.id) ||
-            currentSubmission(active, submissions[active.id])?.status === "accepted" || refreshError) return;
+            currentSubmission(active, submissions[active.id])?.status === "accepted" || disconnected) return;
         const token = active.analysisAttempt?.token;
         const checking = action === "check-analysis";
         const allowed = checking ? active.status === "unconfirmed" && token && analyzer === active.analysisAttempt?.analyzerId :
@@ -524,7 +523,7 @@ function BatchViewer({ initial, base, theme }: { initial: BatchEntry; base: URL;
     };
 
     const chooseFiles = () => picker.current?.click();
-    const intakeDisabled = adding || !!refreshError;
+    const intakeDisabled = adding || disconnected;
     return <div className="cli-batch" data-collapsed={collapsed} data-cu-theme-mode={mode}
         onDragOver={onDemand ? event => {
             if (!event.dataTransfer.types.includes("Files")) return;
@@ -572,8 +571,6 @@ function BatchViewer({ initial, base, theme }: { initial: BatchEntry; base: URL;
                 <p role="status" hidden={collapsed || !files.length}>
                     {filter ? `${shown.length} of ${files.length} matched` : `${available} of ${files.length} viewable`}
                 </p>
-                {refreshError && <p className={collapsed ? "cu-visually-hidden" : "cli-file-analysis-error"}
-                    role="alert">{refreshError}</p>}
                 {addError && <p className={`cli-file-analysis-error cli-files-add-error${collapsed ? " cu-visually-hidden" : ""}`}
                     role="alert">{addError}</p>}
                 <ul id="cli-batch-results" ref={fileList} aria-label="Files in this analysis batch"
@@ -643,45 +640,50 @@ function BatchViewer({ initial, base, theme }: { initial: BatchEntry; base: URL;
                 {files.length > 0 && shown.length === 0 && <p>No matching files.</p>}
             </div>
             {theme && <footer id="cli-batch-theme" className="cli-files-footer">
-                {collapsed ? <RailThemeSetting preference={theme} /> : <ViewerThemeSetting preference={theme} />}
+                <ViewerThemeSetting preference={theme} />
             </footer>}
         </aside>
-        {!active || !documentBase ? <main className="cli-host" data-cu-theme-mode={mode}>
-            <div className="cli-workspace cli-on-demand-empty">
-                <section aria-labelledby="cli-add-files-title">
-                    <ViewerIcon name="file" />
-                    <h2 id="cli-add-files-title">Add files to get started</h2>
-                    <p>Choose files or drop them here. Files stay on this computer until you request Azure OCR or select Analyze file.</p>
-                    <button type="button" disabled={intakeDisabled} onClick={chooseFiles}>Choose files</button>
-                </section>
-            </div>
-        </main>
-            : fileIsViewable(active) ? <DocumentViewer key={`${active.id}:${active.resultState?.version ?? 0}`}
-                base={documentBase} theme={{ mode }} showThemeSetting={false}
-                {...(onDemand ? { downloadURL: new URL("result.json", documentBase).href,
-                    reanalyzing: active.resultState?.reanalyzing === true,
-                    ...(active.message ? { reanalysisError: active.message } : {}),
-                } : {})} />
-            : <main className="cli-host" data-cu-theme-mode={mode}>
-                {active.status === "unavailable"
-                    ? <div className="cli-workspace"><p role="alert">{active.name}: {active.message}</p></div>
-                    : <div className="cli-file-analysis">
-                        <section className="cli-file-analysis-source" aria-label="Source document">
-                            <FileAnalysis key={active.id} base={documentBase} file={active} analyzers={analyzers ?? []}
-                                submission={currentSubmission(active, submissions[active.id])} disabled={!!refreshError} onSubmit={submit}
-                                fixedAnalyzer={fixedAnalyzer}
-                                catalog={needsCatalog && !refreshError ? {
-                                    error: catalogError, retry: () => {
-                                        setCatalogError(undefined);
-                                        setCatalogAttempt(current => current + 1);
-                                    },
-                                } : undefined} />
-                        </section>
-                        <section className="cli-file-analysis-result" aria-label="Extraction results">
-                            <p>Results will appear here after analysis.</p>
-                        </section>
-                    </div>}
-            </main>}
+        <div className="cli-batch-main">
+            {disconnected && <p className="cli-session-disconnected" role="alert">
+                Viewer disconnected. Reopen it from the CLI.
+            </p>}
+            {!active || !documentBase ? <main className="cli-host" data-cu-theme-mode={mode}>
+                <div className="cli-workspace cli-on-demand-empty">
+                    <section aria-labelledby="cli-add-files-title">
+                        <ViewerIcon name="file" />
+                        <h2 id="cli-add-files-title">Add files to get started</h2>
+                        <p>Choose files or drop them here. Files stay on this computer until you request Azure OCR or select Analyze file.</p>
+                        <button type="button" disabled={intakeDisabled} onClick={chooseFiles}>Choose files</button>
+                    </section>
+                </div>
+            </main>
+                : fileIsViewable(active) ? <DocumentViewer key={`${active.id}:${active.resultState?.version ?? 0}`}
+                    base={documentBase} theme={{ mode }} showThemeSetting={false}
+                    {...(onDemand ? { downloadURL: new URL("result.json", documentBase).href,
+                        reanalyzing: active.resultState?.reanalyzing === true,
+                        ...(active.message ? { reanalysisError: active.message } : {}),
+                    } : {})} />
+                : <main className="cli-host" data-cu-theme-mode={mode}>
+                    {active.status === "unavailable"
+                        ? <div className="cli-workspace"><p role="alert">{active.name}: {active.message}</p></div>
+                        : <div className="cli-file-analysis">
+                            <section className="cli-file-analysis-source" aria-label="Source document">
+                                <FileAnalysis key={active.id} base={documentBase} file={active} analyzers={analyzers ?? []}
+                                    submission={currentSubmission(active, submissions[active.id])} disabled={disconnected} onSubmit={submit}
+                                    fixedAnalyzer={fixedAnalyzer}
+                                    catalog={needsCatalog && !disconnected ? {
+                                        error: catalogError, retry: () => {
+                                            setCatalogError(undefined);
+                                            setCatalogAttempt(current => current + 1);
+                                        },
+                                    } : undefined} />
+                            </section>
+                            <section className="cli-file-analysis-result" aria-label="Extraction results">
+                                <p>Results will appear here after analysis.</p>
+                            </section>
+                        </div>}
+                </main>}
+        </div>
         {fileMenu && menuFile && <FileResultMenu anchor={fileMenu.anchor} mode={mode}
             onClose={restore => {
                 if (restore) fileMenu.anchor.focus({ preventScroll: true });
@@ -782,37 +784,6 @@ function ChangeAnalyzerDialog({ target, base, analyzers, onClose }: {
             </div>
         </form>
     </dialog>;
-}
-
-function RailThemeSetting({ preference }: { preference: ViewerThemePreference }) {
-    const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null);
-    const close = useCallback((restoreFocus: boolean) => {
-        if (restoreFocus) anchor?.focus({ preventScroll: true });
-        setAnchor(null);
-    }, [anchor]);
-    return <>
-        <button type="button" className="cli-files-theme-trigger" title="Theme" aria-label="Theme"
-            aria-haspopup="dialog" aria-expanded={anchor !== null} aria-controls={anchor ? "cli-files-theme-options" : undefined}
-            onClick={event => setAnchor(anchor ? null : event.currentTarget)} onKeyDown={event => {
-                if (anchor && event.key === "Escape") { event.preventDefault(); event.stopPropagation(); close(true); }
-            }}><ViewerIcon name="theme" /></button>
-        {anchor && <RailThemePanel preference={preference} anchor={anchor} onClose={close} />}
-    </>;
-}
-
-function RailThemePanel({ preference, anchor, onClose }: {
-    preference: ViewerThemePreference; anchor: HTMLButtonElement; onClose: (restoreFocus: boolean) => void;
-}) {
-    const panel = useRef<HTMLElement>(null);
-    const onKeyDown = usePanelDismiss(panel, anchor, onClose);
-    useLayoutEffect(() => {
-        panel.current?.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus({ preventScroll: true });
-    }, []);
-    return <section id="cli-files-theme-options" className="cli-files-theme-panel" ref={panel}
-        role="dialog" aria-labelledby="cli-files-theme-title" onKeyDown={onKeyDown}>
-        <h2 id="cli-files-theme-title">Theme</h2>
-        <ViewerThemeSetting preference={preference} choices />
-    </section>;
 }
 
 function FileAnalysis({ base, file, analyzers, submission, disabled, onSubmit, fixedAnalyzer, catalog }: {
