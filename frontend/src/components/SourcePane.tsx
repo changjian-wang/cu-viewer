@@ -31,6 +31,7 @@ interface SourcePaneProps {
     source: LoadedSource | null;
     loading: boolean;
     error: string | null;
+    onPreviewSettled?: (() => void) | undefined;
     content: CuContent | undefined;
     labelContent?: CuContent | undefined;
     pageNumber: number;
@@ -600,6 +601,9 @@ export function SourcePane(props: SourcePaneProps) {
     const region = props.regions[props.regionIndex];
     const unavailable = props.source && region && !hasSourcePage(props.source.pages, region.pageNumber);
     const error = props.error ?? renderError;
+    useEffect(() => {
+        if (hasPreview || error !== null) props.onPreviewSettled?.();
+    }, [hasPreview, error, props.onPreviewSettled]);
     const sourceStyle: CSSProperties & { "--cu-source-viewport-height": string } = {
         "--cu-source-viewport-height": `${available.height + 60}px`,
     };
@@ -826,7 +830,8 @@ export function SourcePane(props: SourcePaneProps) {
                 onMeasure={measureCard} />}
             {(!hasPreview || error) && <div className={`cu-source-state cu-state${error ? " cu-error" : ""}`} role={error ? "alert" : "status"}>
                 <h2>{error ? "Source could not be displayed" : "Loading source..."}</h2>
-                <p>{error ?? "Valid field data stays available."}</p>
+                <p>{error ?? (props.onPreviewSettled ? "The analyzer choice appears after the preview loads." :
+                    "Valid field data stays available.")}</p>
             </div>}
         </div>
     );
@@ -847,6 +852,7 @@ export function SourcePane(props: SourcePaneProps) {
             </button>}
         </div>
         <SourceToolbar source={props.source} summaryId={`${sourceId}-summary`} toolbarRef={toolbar} showLegend={props.hasFieldsTab}
+            showSettings={!props.onPreviewSettled}
             labelMode={Boolean(props.referenceMode)} fieldReview={fieldReview}
             compactLegend={props.unlabeledPdfFields}
             comparisonAvailable={Boolean(props.comparison?.comparable)}

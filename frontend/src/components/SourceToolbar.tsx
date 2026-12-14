@@ -8,8 +8,8 @@ import { HighlightLegend } from "./HighlightLegend";
 import { getFileIconName, ViewerIcon } from "./ViewerIcon";
 import { ViewerThemeSetting } from "./ViewerThemeSetting";
 
-export function SourceToolbar({ source, toolbarRef, settings, summaryId, onSettings, onControlFocus, children, showLegend, labelMode = false,
-    fieldReview = false, comparisonAvailable = false, compactLegend = false, theme }: {
+export function SourceToolbar({ source, toolbarRef, settings, summaryId, onSettings, onControlFocus, children, showLegend,
+    showSettings = true, labelMode = false, fieldReview = false, comparisonAvailable = false, compactLegend = false, theme }: {
     labelMode?: boolean;
     fieldReview?: boolean;
     comparisonAvailable?: boolean;
@@ -17,6 +17,7 @@ export function SourceToolbar({ source, toolbarRef, settings, summaryId, onSetti
     theme?: ViewerThemePreference | undefined;
     source: LoadedSource | null;
     showLegend: boolean;
+    showSettings?: boolean;
     toolbarRef: RefObject<HTMLElement | null>; settings: ReviewSettings; onSettings: (settings: ReviewSettings) => void;
     summaryId: string;
     onControlFocus: (target?: HTMLElement) => void;
@@ -57,11 +58,11 @@ export function SourceToolbar({ source, toolbarRef, settings, summaryId, onSetti
                     labelMode={labelMode}
                     fieldReview={fieldReview} comparisonAvailable={comparisonAvailable} compactLegend={compactLegend}
                     onToggle={() => setOverlay(overlay === "legend" ? null : "legend")} onClose={close} />}
-                {!labelMode && <button type="button" className="cu-icon-button" ref={settingsButton} aria-label="Source settings"
+                {showSettings && !labelMode && <button type="button" className="cu-icon-button" ref={settingsButton} aria-label="Source settings"
                     aria-haspopup="dialog" title="Source settings" aria-expanded={overlay === "settings"}
                     onClick={() => setOverlay(overlay === "settings" ? null : "settings")}><ViewerIcon name="settings" /></button>}
             </div>
-            {overlay === "settings" && settingsButton.current && !labelMode && <HighlightSettings anchor={settingsButton.current}
+            {showSettings && overlay === "settings" && settingsButton.current && !labelMode && <HighlightSettings anchor={settingsButton.current}
                 settings={settings} onChange={onSettings} onClose={close} fieldReview={fieldReview} />}
         </footer>
     </>;

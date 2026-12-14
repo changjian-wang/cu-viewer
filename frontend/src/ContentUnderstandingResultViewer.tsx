@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
-import type { CSSProperties } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import type { ContentUnderstandingResultViewerProps } from "./index";
 import { LazyMarkdownPane } from "./components/LazyMarkdownPane";
 import { useMarkdownLineBreaks } from "./interaction/useMarkdownLineBreaks";
@@ -58,6 +58,7 @@ export function ResultViewer(props: Omit<ContentUnderstandingResultViewerProps, 
     markdownLineBreaks?: MarkdownLineBreaks;
     theme?: ViewerThemePreference;
     showThemeSetting?: boolean;
+    pendingAnalysis?: ReactNode;
     loadAnalyzerDefinition?: AnalyzerDefinitionLoader | undefined;
 }) {
     const { scheme, preference: theme } = useViewerTheme(props.theme);
@@ -80,6 +81,9 @@ export function ResultViewer(props: Omit<ContentUnderstandingResultViewerProps, 
         ? (entry?.path === undefined ? null : props.contentSources.get(entry.path) ?? null)
         : props.source;
     const sourceInput = sourceFor(analysisContent);
+    const [previewedSource, setPreviewedSource] = useState<ContentUnderstandingResultViewerProps["source"] | null>(null);
+    const onPreviewSettled = useCallback(() => setPreviewedSource(sourceInput), [sourceInput]);
+    const awaitingAnalysis = props.pendingAnalysis !== undefined;
     const matchingSource = sourceState?.input === sourceInput ? sourceState : null;
     const source = matchingSource?.source ?? null;
     const previewUnavailable = sourceInput === null;
@@ -439,13 +443,14 @@ export function ResultViewer(props: Omit<ContentUnderstandingResultViewerProps, 
         } : {}),
     };
     return <ViewerColorSchemeContext.Provider value={scheme}><div className="cu-viewer" data-cu-theme={scheme}
+        data-pending-analysis={awaitingAnalysis || undefined}
         ref={viewer} style={layout} onBlurCapture={event => {
         if (event.target === pointerFieldFocus.current) resetPointerFieldFocus();
     }} onKeyDownCapture={event => {
         if (event.key !== "Escape" && !event.nativeEvent.isComposing) resetPointerFieldFocus();
     }} onKeyDown={event => {
         if (event.key !== "Escape" || event.defaultPrevented || event.nativeEvent.isComposing ||
-            (event.target instanceof Element && event.target.closest("dialog[open]"))) return;
+            (event.target instanceof Element && event.target.closest("dialog[open], .cu-pending-analysis"))) return;
         event.preventDefault();
         handleEscape();
     }}>
@@ -464,6 +469,7 @@ export function ResultViewer(props: Omit<ContentUnderstandingResultViewerProps, 
         </section> : <SourcePane
             key={source?.name ?? "loading"}
             source={source} loading={!matchingSource} error={matchingSource?.error ?? null}
+            onPreviewSettled={awaitingAnalysis ? onPreviewSettled : undefined}
             content={content} labelContent={boundLabels ? labelData.model?.content : undefined}
             pageNumber={state.pageNumber} active={active} preview={Boolean(hovered)}
             pointerPreview={previewOrigin.current === "pointer"}
@@ -503,11 +509,14 @@ export function ResultViewer(props: Omit<ContentUnderstandingResultViewerProps, 
                 dispatch({ type: "page", pageNumber });
             }} onRenderReady={onRenderReady}
         />}
-        <ResizeHandle label="Source and results width" className="cu-pane-resizer"
+        {awaitingAnalysis ? <section className="cu-pending-analysis" aria-label="File analysis"
+            aria-busy={previewedSource !== sourceInput}>
+            {previewedSource === sourceInput ? props.pendingAnalysis : null}
+        </section> : <ResizeHandle label="Source and results width" className="cu-pane-resizer"
             value={Math.max(570, Math.min(width - 448, (width - 8) * preferences.settings.paneRatio))}
             min={570} max={width - 448} step={24} defaultValue={(width - 8) * reviewDefaults.paneRatio}
-            onChange={next => preferences.changeSettings({ ...preferences.settings, paneRatio: next / (width - 8) })} />
-        <ResultsPane
+            onChange={next => preferences.changeSettings({ ...preferences.settings, paneRatio: next / (width - 8) })} />}
+        {!awaitingAnalysis && <ResultsPane
             result={props.result}
             loadAnalyzerDefinition={props.loadAnalyzerDefinition}
             linkedFieldRequest={linkedField}
@@ -556,6 +565,6 @@ export function ResultViewer(props: Omit<ContentUnderstandingResultViewerProps, 
             onHover={(field, navigate) => previewField(field, undefined, navigate === false ? "focus" : "pointer")} onDismissPreview={dismissPreview}
             onLeave={leavePreview}
             onSelect={selectField}
-        />
+        />}
     </div></ViewerColorSchemeContext.Provider>;
 }

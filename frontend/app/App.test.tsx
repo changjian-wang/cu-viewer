@@ -36,6 +36,11 @@ const comparisonSession = { ...session, labels: { fieldLabels: {
     LabelOnly: { type: "string", valueString: "Expected value" },
 } } };
 const json = (value: unknown) => new Response(JSON.stringify(value), { headers: { "Content-Type": "application/json" } });
+const analyzerPicker = () => screen.getByRole<HTMLButtonElement>("button", { name: "Analyzer" });
+const chooseAnalyzer = (id: string) => {
+    fireEvent.click(analyzerPicker());
+    fireEvent.click(screen.getByRole("option", { name: id }));
+};
 let fetcher: ReturnType<typeof vi.fn<typeof fetch>>;
 
 beforeEach(() => {
@@ -190,33 +195,32 @@ it("analyzes only the explicitly selected file and leaves the next same-format f
     expect(within(source).getByRole("heading", { name: "first.pdf" })).toBeTruthy();
     expect(within(source).getByText("Not analyzed yet")).toBeTruthy();
     expect(source.querySelector('[data-icon="filePdf"] svg[aria-hidden="true"]')).not.toBeNull();
-    expect(within(source).getByRole<HTMLSelectElement>("combobox", { name: "Analyzer" }).value).toBe("");
+    expect(analyzerPicker().textContent).toBe("Choose an analyzer");
     expect(within(source).getByRole<HTMLButtonElement>("button", { name: "Analyze file" }).disabled).toBe(true);
-    fireEvent.change(within(source).getByRole("combobox", { name: "Analyzer" }), { target: { value: "custom" } });
+    chooseAnalyzer("custom");
     expect(starts).toBe(0);
     const analyze = within(source).getByRole("button", { name: "Analyze file" });
     fireEvent.click(analyze);
     fireEvent.click(analyze);
     await within(source).findByText("Analyzing…");
     fireEvent.click(screen.getByRole("button", { name: "next.pdf, Pending" }));
-    expect(screen.getByRole<HTMLSelectElement>("combobox", { name: "Analyzer" }).value).toBe("");
+    expect(analyzerPicker().textContent).toBe("Choose an analyzer");
     fireEvent.click(screen.getByRole("button", { name: "first.pdf, Analyzing" }));
     expect(within(source).getByRole("heading", { name: "first.pdf" })).toBeTruthy();
-    const running = within(source).getByRole<HTMLSelectElement>("combobox", { name: "Analyzer" });
-    expect(running.value).toBe("custom");
+    const running = analyzerPicker();
+    expect(running.textContent).toBe("custom");
     expect(running.disabled).toBe(true);
     expect(within(source).queryByRole("button", { name: "Analyze file" })).toBeNull();
     completed = true;
     expect((await screen.findByTestId("source", {}, { timeout: 2000 })).textContent).toContain("/documents/1/source/first.pdf");
     fireEvent.click(screen.getByRole("button", { name: "next.pdf, Pending" }));
-    const next = screen.getByRole<HTMLSelectElement>("combobox", { name: "Analyzer" });
-    expect(next.value).toBe("");
+    expect(analyzerPicker().textContent).toBe("Choose an analyzer");
     expect(screen.getByRole<HTMLButtonElement>("button", { name: "Analyze file" }).disabled).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "Collapse file list" }));
     fireEvent.click(screen.getByRole("button", { name: "picture.png, Pending" }));
     const picture = screen.getByRole("region", { name: "Source document" });
     expect(picture.querySelector('[data-icon="fileImage"] svg[aria-hidden="true"]')).not.toBeNull();
-    expect(screen.getByRole<HTMLSelectElement>("combobox", { name: "Analyzer" }).value).toBe("");
+    expect(analyzerPicker().textContent).toBe("Choose an analyzer");
     expect(starts).toBe(1);
 });
 
@@ -269,12 +273,11 @@ it("stages files without reading their content or analyzing, and accepts an expl
     });
     const photo = await screen.findByRole("button", { name: "photo.png, Pending" }, { timeout: 2000 });
     fireEvent.click(photo);
-    const select = screen.getByRole<HTMLSelectElement>("combobox", { name: "Analyzer" });
-    await waitFor(() => expect(select.disabled).toBe(false), { timeout: 2000 });
-    expect(select.value).toBe("");
+    await waitFor(() => expect(analyzerPicker().disabled).toBe(false), { timeout: 2000 });
+    expect(analyzerPicker().textContent).toBe("Choose an analyzer");
     expect(screen.queryByRole("button", { name: "Get recommendation" })).toBeNull();
     expect(documentRequests).toEqual([]);
-    fireEvent.change(select, { target: { value: "prebuilt-read" } });
+    chooseAnalyzer("prebuilt-read");
     expect(documentRequests).toEqual([]);
     fireEvent.click(screen.getByRole("button", { name: "Analyze file" }));
     const download = await screen.findByRole<HTMLAnchorElement>("link", { name: "Download JSON" }, { timeout: 2000 });
@@ -305,14 +308,14 @@ it("keeps the file and analyzer after a confirmed first failure, and only retrie
         return Promise.reject(new Error(`Unexpected request: ${path}`));
     });
     render(<App />);
-    const select = await screen.findByRole<HTMLSelectElement>("combobox", { name: "Analyzer" });
-    fireEvent.change(select, { target: { value: "prebuilt-layout" } });
+    await screen.findByRole("button", { name: "Analyzer" });
+    chooseAnalyzer("prebuilt-layout");
     fireEvent.click(screen.getByRole("button", { name: "Analyze file" }));
     const retry = await screen.findByRole("button", { name: "Retry analysis" });
     expect(screen.getByRole("button", { name: "receipt.png, Failed" })).toBeTruthy();
     expect(screen.getByRole("alert").textContent).toBe("Unsupported document.");
-    expect(select.value).toBe("prebuilt-layout");
-    fireEvent.change(select, { target: { value: "prebuilt-receipt" } });
+    expect(analyzerPicker().textContent).toBe("prebuilt-layout");
+    chooseAnalyzer("prebuilt-receipt");
     expect(attempts).toHaveLength(1);
     fireEvent.click(retry);
     fireEvent.click(retry);
@@ -357,14 +360,14 @@ it("offers only a status check for an unconfirmed operation with a saved handle"
     render(<App />);
     await screen.findByRole("button", { name: "Check analysis status" });
     fireEvent.click(screen.getByRole("button", { name: "unknown.pdf, Pending" }));
-    fireEvent.change(screen.getByRole("combobox", { name: "Analyzer" }), { target: { value: "prebuilt-layout" } });
+    chooseAnalyzer("prebuilt-layout");
     fireEvent.click(screen.getByRole("button", { name: "Analyze file" }));
     await screen.findByRole("button", { name: "unknown.pdf, Status unknown" });
     expect(screen.getByText(/No original operation is available to check/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Check analysis status" })).toBeNull();
     expect(screen.queryByRole("button", { name: /analyze file|retry analysis/i })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "known.pdf, Status unknown" }));
-    expect(screen.queryByRole("combobox", { name: "Analyzer" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Analyzer" })).toBeNull();
     expect(posts).toEqual(["/viewer-session/documents/2/analyze"]);
     fireEvent.click(screen.getByRole("button", { name: "Check analysis status" }));
     await screen.findByRole("link", { name: "Download JSON" });

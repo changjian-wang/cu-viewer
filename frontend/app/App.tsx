@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import { ResultViewer } from "../src/ContentUnderstandingResultViewer";
+import { AnalyzerPicker } from "./AnalyzerPicker";
+import type { AnalyzerFilter } from "./AnalyzerPicker";
 import { ActionMenu } from "../src/components/ActionMenu";
 import { getFileIconName, ViewerIcon } from "../src/components/ViewerIcon";
 import { ViewerThemeSetting } from "../src/components/ViewerThemeSetting";
@@ -26,6 +29,8 @@ interface BatchFile {
     directory: string;
     status: "ready" | "reused" | "unavailable" | "pending" | "analyzing" | "failed" | "unconfirmed";
     message?: string;
+    previewUrl?: string;
+    apiVersion?: string;
     resultState?: FileResultState;
     analysisAttempt?: AnalysisAttempt;
 }
@@ -44,7 +49,12 @@ type FileMenuTarget = { fileId: string; anchor: HTMLButtonElement };
 type ChangeAnalyzerTarget = FileMenuTarget & {
     fileName: string; analyzerId: string; token: string;
 };
-type BatchEntry = { kind: "batch"; files: BatchFile[]; analyzers?: string[]; onDemand?: true; fixedAnalyzer?: string };
+type BatchEntry = { kind: "batch"; files: BatchFile[]; analyzers?: string[]; onDemand?: true; fixedAnalyzer?: string;
+    apiVersions?: string[]; defaultApiVersion?: string };
+type AnalyzerCatalog = { requested: string; apiVersion: string; analyzers: string[] };
+type CatalogStatus = { error: string | undefined; retry: () => void };
+type VersionChoice = { value: string; versions: readonly string[]; cliDefault: string | undefined; allowDefault: boolean;
+    onChange: (version: string) => void };
 type SessionEntry = { kind: "document"; data: unknown } | BatchEntry;
 type HostedTheme = { mode: ViewerThemeMode; url?: string; error?: string };
 type Submission = { status: "submitting" | "accepted"; analyzer: string; token: string | undefined; checking: boolean } |
@@ -52,6 +62,11 @@ type Submission = { status: "submitting" | "accepted"; analyzer: string; token: 
 
 const analyzerIdPattern = /^[a-zA-Z0-9._-]{1,64}$/;
 const attemptTokenPattern = /^[A-Z2-7]{1,128}$/;
+const apiVersionPattern = /^\d{4}-\d{2}-\d{2}(?:-preview)?$/;
+
+const isAPIVersion = (value: unknown): value is string => typeof value === "string" && apiVersionPattern.test(value);
+const isAnalyzerList = (value: unknown): value is string[] => Array.isArray(value) && value.length > 0 &&
+    value.every((id: unknown) => typeof id === "string" && analyzerIdPattern.test(id));
 
 function sessionURL(value: string, base: URL): URL {
     const url = new URL(value, base);
@@ -86,15 +101,26 @@ function sessionEntry(data: unknown): SessionEntry {
     if (!Array.isArray(data.files) || (!onDemand && data.files.length < 2)) throw new Error("The CLI returned an invalid file list.");
     let analyzers: string[] | undefined;
     if ("analyzers" in data) {
-        if (!Array.isArray(data.analyzers) || !data.analyzers.length ||
-            !data.analyzers.every((id: unknown): id is string => typeof id === "string" && analyzerIdPattern.test(id))) {
+        if (!isAnalyzerList(data.analyzers)) {
             throw new Error("The CLI returned an invalid analyzer list.");
         }
         analyzers = data.analyzers;
     }
+    let apiVersions: string[] | undefined;
+    if ("apiVersions" in data) {
+        if (!Array.isArray(data.apiVersions) || !data.apiVersions.length || !data.apiVersions.every(isAPIVersion)) {
+            throw new Error("The CLI returned an invalid list of API versions.");
+        }
+        apiVersions = data.apiVersions;
+    }
+    const defaultApiVersion = "defaultApiVersion" in data ? data.defaultApiVersion : undefined;
+    if (defaultApiVersion !== undefined && (!isAPIVersion(defaultApiVersion) || !apiVersions?.includes(defaultApiVersion))) {
+        throw new Error("The CLI returned an invalid default API version.");
+    }
     const fixedAnalyzer = "fixedAnalyzer" in data ? data.fixedAnalyzer : undefined;
     if (fixedAnalyzer !== undefined &&
-        (!onDemand || typeof fixedAnalyzer !== "string" || analyzers?.length !== 1 || analyzers[0] !== fixedAnalyzer)) {
+        (!onDemand || typeof fixedAnalyzer !== "string" || !analyzerIdPattern.test(fixedAnalyzer) ||
+            (!apiVersions && (analyzers?.length !== 1 || analyzers[0] !== fixedAnalyzer)))) {
         throw new Error("The CLI returned an invalid fixed analyzer.");
     }
     const seen = new Set<string>();
@@ -103,10 +129,12 @@ function sessionEntry(data: unknown): SessionEntry {
             !("id" in file) || typeof file.id !== "string" || !/^[1-9]\d*$/.test(file.id) || seen.has(file.id) ||
             !("name" in file) || typeof file.name !== "string" || !file.name ||
             !("directory" in file) || typeof file.directory !== "string" ||
+            ("previewUrl" in file && (typeof file.previewUrl !== "string" || !file.previewUrl)) ||
+            ("apiVersion" in file && !isAPIVersion(file.apiVersion)) ||
             !("status" in file) ||
             (file.status !== "ready" && file.status !== "reused" && file.status !== "unavailable" &&
                 !(onDemand && (file.status === "failed" || file.status === "unconfirmed")) &&
-                ((!onDemand && !analyzers) || (file.status !== "pending" && file.status !== "analyzing"))) ||
+                ((!onDemand && !analyzers && !apiVersions) || (file.status !== "pending" && file.status !== "analyzing"))) ||
             ((file.status === "unavailable" || file.status === "failed" || file.status === "unconfirmed") &&
                 (!("message" in file) || typeof file.message !== "string" || !file.message))) {
             throw new Error("The CLI returned an invalid file in the batch.");
@@ -117,10 +145,13 @@ function sessionEntry(data: unknown): SessionEntry {
             ? parseAnalysisAttempt("analysisAttempt" in file ? file.analysisAttempt : undefined, file.status === "failed") : undefined;
         return { id: file.id, name: file.name, directory: file.directory, status: file.status,
             ...("message" in file && typeof file.message === "string" ? { message: file.message } : {}),
+            ...("previewUrl" in file && typeof file.previewUrl === "string" ? { previewUrl: file.previewUrl } : {}),
+            ...("apiVersion" in file && isAPIVersion(file.apiVersion) ? { apiVersion: file.apiVersion } : {}),
             ...(resultState ? { resultState } : {}),
             ...(attempt ? { analysisAttempt: attempt } : {}) };
     });
     return { kind: "batch", files, ...(analyzers ? { analyzers } : {}), ...(onDemand ? { onDemand: true } : {}),
+        ...(apiVersions ? { apiVersions } : {}), ...(defaultApiVersion ? { defaultApiVersion } : {}),
         ...(fixedAnalyzer ? { fixedAnalyzer } : {}) };
 }
 
@@ -153,7 +184,8 @@ function fileResultState(data: unknown): FileResultState {
         reanalyzing: "reanalyzing" in data && data.reanalyzing === true };
 }
 
-async function requestFileAnalysis(url: URL, analyzer: string, token?: string): Promise<void> {
+async function requestFileAnalysis(url: URL, analyzer: string, token?: string, apiVersion?: string): Promise<void> {
+    if (apiVersion) url.searchParams.set("api-version", apiVersion);
     const response = await fetch(url, {
         method: "POST", headers: { "Content-Type": "application/json", ...(token ? { "If-Match": JSON.stringify(token) } : {}) },
         body: JSON.stringify(analyzer), credentials: "same-origin", cache: "no-store", redirect: "error",
@@ -275,13 +307,18 @@ function currentSubmission(file: BatchFile, submission: Submission | undefined):
 }
 
 function BatchViewer({ initial, base, theme }: { initial: BatchEntry; base: URL; theme: ViewerThemePreference | undefined }) {
-    const [{ files, analyzers, fixedAnalyzer }, setBatch] = useState(initial);
+    const [{ files, analyzers: legacyAnalyzers, fixedAnalyzer, apiVersions, defaultApiVersion }, setBatch] = useState(initial);
     const onDemand = initial.onDemand === true;
     const [activeId, setActiveId] = useState(() => (files.find(fileIsViewable) ?? files[0])?.id);
     const [submissions, setSubmissions] = useState<Record<string, Submission>>({});
     const [disconnected, setDisconnected] = useState(false);
+    const [requestedVersion, setRequestedVersion] = useState(initial.defaultApiVersion ?? "");
+    const [cliDefault, setCLIDefault] = useState<string>();
+    const [loadedCatalog, setLoadedCatalog] = useState<AnalyzerCatalog>();
     const [catalogError, setCatalogError] = useState<string>();
     const [catalogAttempt, setCatalogAttempt] = useState(0);
+    const [includeCustom, setIncludeCustom] = useState(true);
+    const analyzerFilter = { includeCustom, onIncludeCustomChange: setIncludeCustom };
     const [adding, setAdding] = useState(false);
     const [addError, setAddError] = useState<string>();
     const [fileMenu, setFileMenu] = useState<FileMenuTarget>();
@@ -290,6 +327,7 @@ function BatchViewer({ initial, base, theme }: { initial: BatchEntry; base: URL;
     const addingFiles = useRef(false);
     const picker = useRef<HTMLInputElement>(null);
     const [collapsed, setCollapsed] = useState(false);
+    const [showAPIVersion, setShowAPIVersion] = useState(false);
     const [query, setQuery] = useState("");
     const [fileScroll, setFileScroll] = useState<"fits" | "more" | "end">("fits");
     const fileList = useRef<HTMLUListElement>(null);
@@ -299,12 +337,26 @@ function BatchViewer({ initial, base, theme }: { initial: BatchEntry; base: URL;
     const documentId = active?.id;
     const documentBase = useMemo(() => documentId ? new URL(`documents/${documentId}/`, base) : undefined, [documentId, base]);
     const available = files.filter(fileIsViewable).length;
-    const interactive = onDemand || analyzers !== undefined;
-    const needsCatalog = onDemand && active?.status === "pending" && !analyzers;
+    const versioned = apiVersions !== undefined;
+    const catalog = loadedCatalog?.requested === requestedVersion ? loadedCatalog : undefined;
+    const analyzers = fixedAnalyzer ? [fixedAnalyzer] : versioned ? catalog?.analyzers : legacyAnalyzers;
+    const selectedVersion = fixedAnalyzer ? requestedVersion : catalog?.apiVersion;
+    const interactive = onDemand || versioned || analyzers !== undefined;
+    const needsCatalog = !analyzers && (versioned
+        ? active?.status === "pending" || active?.status === "failed" || analyzerChange !== undefined
+        : onDemand && active?.status === "pending");
+    const versionChoice: VersionChoice | undefined = apiVersions && {
+        value: requestedVersion, versions: apiVersions, cliDefault, allowDefault: !defaultApiVersion,
+        onChange: version => { setCatalogError(undefined); setRequestedVersion(version); },
+    };
+    const catalogStatus: CatalogStatus | undefined = needsCatalog && !disconnected ? {
+        error: catalogError,
+        retry: () => { setCatalogError(undefined); setCatalogAttempt(current => current + 1); },
+    } : undefined;
     const filter = query.trim().toLowerCase().replaceAll("\\", "/");
     const shown = !collapsed && filter ? files.filter(file => `${file.directory}/${file.name}`.toLowerCase().includes(filter)) : files;
     const canChangeAnalyzer = (file: BatchFile) => onDemand && !disconnected && !!file.resultState?.changeToken &&
-        !!analyzers?.some(id => id !== file.resultState?.analyzerId);
+        (versioned || !!analyzers?.some(id => id !== file.resultState?.analyzerId));
     const menuFile = fileMenu ? shown.find(file => file.id === fileMenu.fileId && canChangeAnalyzer(file)) : undefined;
     const names = new Map<string, number>();
     for (const file of files) {
@@ -356,7 +408,10 @@ function BatchViewer({ initial, base, theme }: { initial: BatchEntry; base: URL;
                     throw new Error("The CLI did not return this file session.");
                 }
                 setBatch(next);
-                if (next.onDemand || next.analyzers) timer = setTimeout(() => { void refresh(); }, 700);
+                if (next.onDemand || next.analyzers || (next.apiVersions &&
+                    next.files.some(file => file.status === "pending" || file.status === "analyzing"))) {
+                    timer = setTimeout(() => { void refresh(); }, 700);
+                }
             } catch (failure) {
                 if (!controller.signal.aborted) {
                     console.error("Could not refresh the Viewer session.", failure);
@@ -375,17 +430,29 @@ function BatchViewer({ initial, base, theme }: { initial: BatchEntry; base: URL;
         if (!needsCatalog || disconnected) return;
         const controller = new AbortController();
         void (async () => {
-            const response = await fetch(new URL("analyzers", base), {
+            const url = new URL("analyzers", base);
+            if (versioned && requestedVersion) url.searchParams.set("api-version", requestedVersion);
+            const response = await fetch(url, {
                 signal: controller.signal, credentials: "same-origin", cache: "no-store", redirect: "error",
             });
             if (!response.ok) throw new Error((await response.text()).trim() || "Could not load analyzers.");
+            if (!versioned) return;
+            const data: unknown = await response.json();
+            if (!data || typeof data !== "object" || !("apiVersion" in data) || !isAPIVersion(data.apiVersion) ||
+                (requestedVersion && data.apiVersion !== requestedVersion) ||
+                !("analyzers" in data) || !isAnalyzerList(data.analyzers)) {
+                throw new Error("The CLI returned an invalid catalog for this API version.");
+            }
+            if (controller.signal.aborted) return;
+            if (!requestedVersion) setCLIDefault(data.apiVersion);
+            setLoadedCatalog({ requested: requestedVersion, apiVersion: data.apiVersion, analyzers: data.analyzers });
         })().catch((failure: unknown) => {
             if (!controller.signal.aborted) {
                 setCatalogError(failure instanceof Error ? failure.message : String(failure));
             }
         });
         return () => controller.abort();
-    }, [base, needsCatalog, disconnected, catalogAttempt]);
+    }, [base, needsCatalog, disconnected, catalogAttempt, requestedVersion, versioned]);
 
     const addFiles = (selected: File[]) => {
         if (!selected.length || addingFiles.current || disconnected) return;
@@ -416,10 +483,10 @@ function BatchViewer({ initial, base, theme }: { initial: BatchEntry; base: URL;
     };
 
     const submit = (action: AnalysisAction, analyzer: string) => {
-        if (!active || !documentBase || !analyzers?.includes(analyzer) || inFlight.current.has(active.id) ||
+        const checking = action === "check-analysis";
+        if (!active || !documentBase || (!checking && !analyzers?.includes(analyzer)) || inFlight.current.has(active.id) ||
             currentSubmission(active, submissions[active.id])?.status === "accepted" || disconnected) return;
         const token = active.analysisAttempt?.token;
-        const checking = action === "check-analysis";
         const allowed = checking ? active.status === "unconfirmed" && token && analyzer === active.analysisAttempt?.analyzerId :
             active.status === "pending" || (active.status === "failed" && token);
         if (!allowed) return;
@@ -427,7 +494,7 @@ function BatchViewer({ initial, base, theme }: { initial: BatchEntry; base: URL;
         inFlight.current.add(id);
         const attempt = { analyzer, token, checking };
         setSubmissions(current => ({ ...current, [id]: { ...attempt, status: "submitting" } }));
-        void requestFileAnalysis(new URL(action, documentBase), analyzer, token).then(() => {
+        void requestFileAnalysis(new URL(action, documentBase), analyzer, token, checking ? undefined : selectedVersion).then(() => {
             setSubmissions(current => ({ ...current, [id]: { ...attempt, status: "accepted" } }));
         }).catch((failure: unknown) => {
             const message = failure instanceof Error ? failure.message : String(failure);
@@ -437,7 +504,7 @@ function BatchViewer({ initial, base, theme }: { initial: BatchEntry; base: URL;
 
     const chooseFiles = () => picker.current?.click();
     const intakeDisabled = adding || disconnected;
-    return <div className="cli-batch" data-collapsed={collapsed} data-cu-theme-mode={mode}
+    return <div className="cli-batch" data-collapsed={collapsed} data-cu-theme-mode={mode} data-api-version={showAPIVersion || undefined}
         onDragOver={onDemand ? event => {
             if (!event.dataTransfer.types.includes("Files")) return;
             event.preventDefault();
@@ -484,6 +551,10 @@ function BatchViewer({ initial, base, theme }: { initial: BatchEntry; base: URL;
                 <p role="status" hidden={collapsed || !files.length}>
                     {filter ? `${shown.length} of ${files.length} matched` : `${available} of ${files.length} viewable`}
                 </p>
+                <label className="cli-files-versions" hidden={collapsed || !files.length}>
+                    <input type="checkbox" checked={showAPIVersion} onChange={event => setShowAPIVersion(event.currentTarget.checked)} />
+                    Show API version
+                </label>
                 {addError && <p className={`cli-file-analysis-error cli-files-add-error${collapsed ? " cu-visually-hidden" : ""}`}
                     role="alert">{addError}</p>}
                 <ul id="cli-batch-results" ref={fileList} aria-label="Files in this analysis batch"
@@ -505,9 +576,11 @@ function BatchViewer({ initial, base, theme }: { initial: BatchEntry; base: URL;
                         const menuOpen = menuFile?.id === file.id;
                         const showMore = hasMenu && !collapsed;
                         const fileLabel = [file.name, directory].filter(Boolean).join(", ");
+                        const showVersion = showAPIVersion && !collapsed;
                         return <li key={file.id} className={showMore ? "cli-file-row" : undefined}>
                             <button type="button" aria-current={documentId === file.id ? "true" : undefined}
-                                aria-label={[fileLabel, reused ? "Reused result" : status].filter(Boolean).join(", ")}
+                                aria-label={[fileLabel, reused ? "Reused result" : status, showVersion ?
+                                    `API version: ${file.apiVersion ?? "not recorded"}` : ""].filter(Boolean).join(", ")}
                                 title={tooltipDirectory ? `${tooltipDirectory} / ${file.name}` : file.name}
                                 aria-haspopup={hasMenu ? "menu" : undefined}
                                 aria-expanded={hasMenu ? menuOpen : undefined}
@@ -529,6 +602,7 @@ function BatchViewer({ initial, base, theme }: { initial: BatchEntry; base: URL;
                                     title={reused ? "Uses a previously saved result; this file was not analyzed again." : undefined}>
                                     {status}
                                 </span>}
+                                {showVersion && <span className="cli-file-api-version">{file.apiVersion ?? "\u2014"}</span>}
                             </button>
                             {showMore && <button type="button" className="cli-file-more" title="More actions"
                                 aria-label={`More actions for ${fileLabel}`} aria-haspopup="menu" aria-expanded={menuOpen}
@@ -579,22 +653,11 @@ function BatchViewer({ initial, base, theme }: { initial: BatchEntry; base: URL;
                 : <main className="cli-host" data-cu-theme-mode={mode}>
                     {active.status === "unavailable"
                         ? <div className="cli-workspace"><p role="alert">{active.name}: {active.message}</p></div>
-                        : <div className="cli-file-analysis">
-                            <section className="cli-file-analysis-source" aria-label="Source document">
-                                <FileAnalysis key={active.id} file={active} analyzers={analyzers ?? []}
-                                    submission={currentSubmission(active, submissions[active.id])} disabled={disconnected} onSubmit={submit}
-                                    fixedAnalyzer={fixedAnalyzer}
-                                    catalog={needsCatalog && !disconnected ? {
-                                        error: catalogError, retry: () => {
-                                            setCatalogError(undefined);
-                                            setCatalogAttempt(current => current + 1);
-                                        },
-                                    } : undefined} />
-                            </section>
-                            <section className="cli-file-analysis-result" aria-label="Extraction results">
-                                <p>Results will appear here after analysis.</p>
-                            </section>
-                        </div>}
+                        : <PendingFileViewer base={documentBase} previewUrl={active.previewUrl} mode={mode}>
+                            <FileAnalysis key={active.id} file={active} analyzers={analyzers ?? []}
+                                submission={currentSubmission(active, submissions[active.id])} disabled={disconnected} onSubmit={submit}
+                                fixedAnalyzer={fixedAnalyzer} filter={analyzerFilter} versionChoice={versionChoice} catalog={catalogStatus} />
+                        </PendingFileViewer>}
                 </main>}
         </div>
         {fileMenu && menuFile && <FileResultMenu anchor={fileMenu.anchor} mode={mode}
@@ -609,7 +672,8 @@ function BatchViewer({ initial, base, theme }: { initial: BatchEntry; base: URL;
             }} />}
         {analyzerChange && <ChangeAnalyzerDialog target={analyzerChange} base={base}
             analyzers={(analyzers ?? []).filter(id => id !== analyzerChange.analyzerId)}
-            onClose={() => setAnalyzerChange(undefined)} />}
+            filter={analyzerFilter} versionChoice={versionChoice} apiVersion={selectedVersion} catalog={catalogStatus}
+            disabled={disconnected} onClose={() => setAnalyzerChange(undefined)} />}
     </div>;
 }
 
@@ -623,20 +687,24 @@ function FileResultMenu({ anchor, mode, onClose, onChange }: {
     </ViewerColorSchemeContext.Provider>;
 }
 
-function ChangeAnalyzerDialog({ target, base, analyzers, onClose }: {
-    target: ChangeAnalyzerTarget; base: URL; analyzers: string[]; onClose: () => void;
+function ChangeAnalyzerDialog({ target, base, analyzers, filter, versionChoice, apiVersion, catalog, disabled, onClose }: {
+    target: ChangeAnalyzerTarget; base: URL; analyzers: string[]; filter: AnalyzerFilter;
+    versionChoice: VersionChoice | undefined; apiVersion: string | undefined; catalog: CatalogStatus | undefined;
+    disabled: boolean; onClose: () => void;
 }) {
     const dialog = useRef<HTMLDialogElement>(null);
-    const select = useRef<HTMLSelectElement>(null);
     const inFlight = useRef(false);
     const [choice, setChoice] = useState("");
     const [submitting, setSubmitting] = useState(false);
     const [error, setError] = useState<string>();
+    const selected = analyzers.includes(choice) ? choice : "";
+    useEffect(() => {
+        if (!catalog && choice && !selected) setChoice("");
+    }, [catalog, choice, selected]);
     useLayoutEffect(() => {
         const element = dialog.current;
         if (!element) return;
         element.showModal();
-        select.current?.focus({ preventScroll: true });
         return () => {
             if (element.open) element.close();
             if (target.anchor.isConnected) target.anchor.focus({ preventScroll: true });
@@ -652,36 +720,87 @@ function ChangeAnalyzerDialog({ target, base, analyzers, onClose }: {
         <p id="cli-change-analyzer-note">Running another analysis may incur Azure charges. The current result stays available until a new one is ready.</p>
         <form onSubmit={event => {
             event.preventDefault();
-            if (!analyzers.includes(choice) || inFlight.current) return;
+            if (!selected || disabled || catalog || inFlight.current) return;
             inFlight.current = true;
             setSubmitting(true);
             setError(undefined);
-            void requestFileAnalysis(new URL(`documents/${target.fileId}/reanalyze`, base), choice, target.token)
+            void requestFileAnalysis(new URL(`documents/${target.fileId}/reanalyze`, base), selected, target.token, apiVersion)
                 .then(onClose).catch((failure: unknown) => {
                     inFlight.current = false;
                     setSubmitting(false);
                     setError(failure instanceof Error ? failure.message : String(failure));
                 });
         }}>
+            {versionChoice && <APIVersionPicker id="cli-change-api-version" choice={versionChoice} disabled={disabled || submitting} />}
             <label htmlFor="cli-change-analyzer-select">New analyzer</label>
-            <select id="cli-change-analyzer-select" ref={select} value={choice} disabled={submitting}
-                onChange={event => setChoice(event.currentTarget.value)}>
-                <option value="" disabled>Choose an analyzer</option>
-                {analyzers.map(id => <option key={id} value={id}>{id}</option>)}
-            </select>
+            <AnalyzerPicker id="cli-change-analyzer-select" analyzers={analyzers} value={selected}
+                filter={filter} disabled={disabled || submitting || !!catalog} onChange={setChoice} />
+            {catalog && <AnalyzerCatalogNotice catalog={catalog} />}
             {error && <p className="cli-file-analysis-error" role="alert">{error}</p>}
             <div className="cli-file-analysis-actions">
                 <button type="button" className="cli-change-analyzer-cancel" disabled={submitting} onClick={onClose}>Cancel</button>
-                <button type="submit" disabled={!choice || submitting}>{submitting ? "Submitting..." : "Reanalyze file"}</button>
+                <button type="submit" disabled={!selected || disabled || submitting || !!catalog}>
+                    {submitting ? "Submitting..." : "Reanalyze file"}
+                </button>
             </div>
         </form>
     </dialog>;
 }
 
-function FileAnalysis({ file, analyzers, submission, disabled, onSubmit, fixedAnalyzer, catalog }: {
+function PendingFileViewer({ base, previewUrl, mode, children }: {
+    base: URL; previewUrl: string | undefined; mode: ViewerThemeMode; children: ReactNode;
+}) {
+    let source: string | undefined;
+    let error: string | undefined;
+    if (previewUrl) {
+        try {
+            source = sessionURL(previewUrl, base).href;
+        } catch (failure) {
+            error = failure instanceof Error ? failure.message : String(failure);
+        }
+    }
+    if (source) return <ResultViewer key={source} source={source} result={undefined} theme={{ mode }} showThemeSetting={false}
+        pendingAnalysis={children} />;
+
+    return <div className="cli-file-analysis">
+        <section className="cli-file-analysis-source" aria-label="Source document">
+            <div className="cli-file-analysis-fallback">
+                <p className={error ? "cli-file-analysis-error" : "cli-file-analysis-hint"} role={error ? "alert" : "status"}>
+                    Source preview unavailable.{error && ` ${error}`}
+                </p>
+                {children}
+            </div>
+        </section>
+        <section className="cli-file-analysis-result" aria-label="Extraction results">
+            <p>Results will appear here after analysis.</p>
+        </section>
+    </div>;
+}
+
+function APIVersionPicker({ id, choice, disabled }: { id: string; choice: VersionChoice; disabled: boolean }) {
+    return <>
+        <label htmlFor={id}>API version</label>
+        <select id={id} className="cli-api-version-select" value={choice.value}
+            disabled={disabled || (!choice.allowDefault && choice.versions.length === 1)}
+            onChange={event => choice.onChange(event.currentTarget.value)}>
+            {choice.allowDefault && <option value="">{choice.cliDefault ? `CLI default (${choice.cliDefault})` : "CLI default"}</option>}
+            {choice.versions.map(version => <option key={version} value={version}>{version}</option>)}
+        </select>
+    </>;
+}
+
+function AnalyzerCatalogNotice({ catalog }: { catalog: CatalogStatus }) {
+    return catalog.error ? <>
+        <p className="cli-file-analysis-error" role="alert">{catalog.error}</p>
+        <button type="button" onClick={catalog.retry}>Retry analyzer list</button>
+    </> : <p className="cli-file-analysis-hint" role="status">Loading analyzers...</p>;
+}
+
+function FileAnalysis({ file, analyzers, submission, disabled, onSubmit, fixedAnalyzer, filter, versionChoice, catalog }: {
     file: BatchFile; analyzers: string[]; submission: Submission | undefined; disabled: boolean;
     onSubmit: (action: AnalysisAction, analyzer: string) => void;
-    fixedAnalyzer: string | undefined; catalog: { error: string | undefined; retry: () => void } | undefined;
+    filter: AnalyzerFilter;
+    fixedAnalyzer: string | undefined; versionChoice: VersionChoice | undefined; catalog: CatalogStatus | undefined;
 }) {
     const [choice, setChoice] = useState<string>();
     const analyzing = file.status === "analyzing" || submission?.status === "accepted";
@@ -690,8 +809,12 @@ function FileAnalysis({ file, analyzers, submission, disabled, onSubmit, fixedAn
     const failed = file.status === "failed";
     const unconfirmed = file.status === "unconfirmed";
     const attempt = file.analysisAttempt;
+    const draft = choice ?? attempt?.analyzerId ?? "";
     const selected = analyzing ? (submission?.status === "accepted" ? submission.analyzer : "")
-        : fixedAnalyzer ?? choice ?? attempt?.analyzerId ?? "";
+        : fixedAnalyzer ?? (analyzers.includes(draft) ? draft : "");
+    useEffect(() => {
+        if (!analyzing && !catalog && choice && !analyzers.includes(choice)) setChoice(undefined);
+    }, [analyzers, analyzing, catalog, choice]);
     const fileIcon = getFileIconName(file.name);
 
     return <div className="cli-file-analysis-card">
@@ -715,20 +838,16 @@ function FileAnalysis({ file, analyzers, submission, disabled, onSubmit, fixedAn
             </div>}
         </div> : <form onSubmit={event => {
             event.preventDefault();
-            if (selected && !disabled && !submitting && !analyzing) onSubmit("analyze", selected);
+            if (selected && !catalog && !disabled && !submitting && !analyzing) onSubmit("analyze", selected);
         }}>
             {failed && <p className="cli-file-analysis-error" role="alert">{file.message}</p>}
+            {versionChoice && !analyzing && <APIVersionPicker id="cli-file-api-version" choice={versionChoice}
+                disabled={disabled || submitting} />}
             <label htmlFor="cli-file-analyzer">Analyzer</label>
-            <select id="cli-file-analyzer" value={selected}
+            <AnalyzerPicker id="cli-file-analyzer" analyzers={analyzers} value={selected} filter={filter}
                 disabled={disabled || submitting || analyzing || !!fixedAnalyzer || !!catalog}
-                onChange={event => setChoice(event.currentTarget.value)}>
-                <option value="" disabled>{analyzing ? "Analysis started" : "Choose an analyzer"}</option>
-                {analyzers.map(id => <option key={id} value={id}>{id}</option>)}
-            </select>
-            {catalog && (catalog.error ? <>
-                <p className="cli-file-analysis-error" role="alert">{catalog.error}</p>
-                <button type="button" onClick={catalog.retry}>Retry analyzer list</button>
-            </> : <p className="cli-file-analysis-hint" role="status">Loading analyzers...</p>)}
+                placeholder={analyzing ? "Analysis started" : "Choose an analyzer"} onChange={setChoice} />
+            {catalog && <AnalyzerCatalogNotice catalog={catalog} />}
             {!analyzing && submission?.status === "error" &&
                 <p className="cli-file-analysis-error" role="alert">{submission.message}</p>}
             {failed && <p id="cli-retry-analysis-note" className="cli-file-analysis-hint">
@@ -736,7 +855,7 @@ function FileAnalysis({ file, analyzers, submission, disabled, onSubmit, fixedAn
             </p>}
             <div className="cli-file-analysis-actions">
                 <span role="status">{analyzing && (checking ? "Checking status\u2026" : "Analyzing\u2026")}</span>
-                {!analyzing && <button type="submit" disabled={disabled || !selected || submitting}
+                {!analyzing && <button type="submit" disabled={disabled || !selected || submitting || !!catalog}
                     aria-describedby={failed ? "cli-retry-analysis-note" : undefined}>
                     {submitting ? "Submitting..." : failed ? "Retry analysis" : "Analyze file"}
                 </button>}

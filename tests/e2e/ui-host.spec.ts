@@ -76,6 +76,29 @@ test("CLI shows a disconnected session notice above the workspace without moving
     await expect(row).toBeVisible();
 });
 
+test("CLI Files use regular-weight filenames in light and dark themes", async ({ page }) => {
+    await page.route("**/frontend/app/session.json", route => route.fulfill({ json: {
+        onDemand: true, analyzers: ["prebuilt-layout"],
+        files: [
+            { id: "1", name: "invoice.pdf", directory: "", status: "pending" },
+            { id: "2", name: "receipt.png", directory: "", status: "pending" },
+        ],
+    } }));
+    await page.goto(cli);
+
+    const files = page.getByRole("list", { name: "Files in this analysis batch" });
+    const invoice = files.getByRole("button", { name: "invoice.pdf, Pending", exact: true });
+    const receipt = files.getByRole("button", { name: "receipt.png, Pending", exact: true });
+    await expect(invoice).toHaveAttribute("aria-current", "true");
+    await expect(receipt).not.toHaveAttribute("aria-current", "true");
+
+    for (const colorScheme of ["light", "dark"] as const) {
+        await page.emulateMedia({ colorScheme });
+        await expect(invoice.getByText("invoice.pdf", { exact: true })).toHaveCSS("font-weight", "400");
+        await expect(receipt.getByText("receipt.png", { exact: true })).toHaveCSS("font-weight", "400");
+    }
+});
+
 test("CLI keeps the Theme popup accessible in expanded and collapsed Files", async ({ page }) => {
     await page.setViewportSize({ width: 700, height: 600 });
     await page.route("**/frontend/app/session.json", route => route.fulfill({
@@ -107,30 +130,160 @@ test("CLI keeps the Theme popup accessible in expanded and collapsed Files", asy
     await expect(page.getByRole("button", { name: "Theme", exact: true })).toHaveCount(1);
 });
 
-test("CLI Analyzer focus stays on a single border with pointer and keyboard input", async ({ page }) => {
-    await page.emulateMedia({ colorScheme: "dark" });
+test("CLI previews only the selected PDF or image before offering an analyzer", async ({ page }) => {
+    const requests = new Set<string>();
+    page.on("request", request => {
+        const document = new URL(request.url()).pathname.split("/documents/")[1];
+        if (document) requests.add(`${request.method()} ${document}`);
+    });
     await page.route("**/frontend/app/session.json", route => route.fulfill({ json: {
         onDemand: true, analyzers: ["prebuilt-layout", "prebuilt-invoice"],
-        files: [{ id: "1", name: "statement.pdf", directory: "", status: "pending" }],
+        files: [
+            { id: "1", name: "invoice.pdf", directory: "", status: "pending", previewUrl: "./source/invoice.pdf" },
+            { id: "2", name: "receipt.png", directory: "", status: "pending", previewUrl: "./source/receipt.png" },
+        ],
     } }));
+    let releasePdf!: () => void;
+    const waitForPdf = new Promise<void>(resolve => { releasePdf = resolve; });
+    await page.route("**/frontend/app/documents/1/source/invoice.pdf", async route => {
+        await waitForPdf;
+        await route.fulfill({ contentType: "application/pdf", body: reviewPdf() });
+    });
+    await page.route("**/frontend/app/documents/2/source/receipt.png", route => route.fulfill({
+        contentType: "image/png", body: readFileSync(resolve("tests", "fixtures", "receipt.png")),
+    }));
+
+    const source = page.getByRole("region", { name: "Source document", exact: true });
+    const analyzer = page.getByRole("button", { name: "Analyzer", exact: true });
+    try {
+        await page.goto(cli);
+        await expect(source.getByRole("heading", { name: "Loading source..." })).toBeVisible();
+        await expect(analyzer).toHaveCount(0);
+    } finally {
+        releasePdf();
+    }
+
+    await expect(source.getByRole("img", { name: "Rendered source page 1" })).toBeVisible();
+    await expect(analyzer).toHaveText("Choose an analyzer");
+    await analyzer.click();
+    await page.getByRole("option", { name: "prebuilt-layout", exact: true }).click();
+    expect([...requests]).toEqual(["GET 1/source/invoice.pdf"]);
+
+    await page.getByRole("button", { name: "receipt.png, Pending", exact: true }).click();
+    await expect(source.getByRole("img", { name: "Rendered source page 1" })).toBeVisible();
+    await expect(analyzer).toHaveText("Choose an analyzer");
+    await expect(page.getByRole("button", { name: "Analyze file", exact: true })).toBeDisabled();
+    expect([...requests]).toEqual(["GET 1/source/invoice.pdf", "GET 2/source/receipt.png"]);
+});
+
+test("CLI keeps manual analysis available when a pending file cannot be previewed", async ({ page }) => {
+    await page.route("**/frontend/app/session.json", route => route.fulfill({ json: {
+        onDemand: true, analyzers: ["prebuilt-layout"],
+        files: [
+            { id: "1", name: "missing.pdf", directory: "", status: "pending", previewUrl: "./source/missing.pdf" },
+            { id: "2", name: "notes.docx", directory: "", status: "pending" },
+        ],
+    } }));
+    await page.route("**/frontend/app/documents/1/source/missing.pdf", route => route.fulfill({ status: 410 }));
     await page.goto(cli);
 
-    const select = page.getByRole("combobox", { name: "Analyzer", exact: true });
+    const source = page.getByRole("region", { name: "Source document", exact: true });
+    const analyzer = page.getByRole("button", { name: "Analyzer", exact: true });
+    await expect(source.getByRole("alert")).toContainText("Source could not be displayed");
+    await expect(analyzer).toBeEnabled();
+
+    await page.getByRole("button", { name: "notes.docx, Pending", exact: true }).click();
+    await expect(source.getByText("Source preview unavailable.", { exact: true })).toBeVisible();
+    await expect(analyzer).toHaveText("Choose an analyzer");
+    await expect(analyzer).toBeEnabled();
+});
+
+test("CLI Analyzer searches and filters custom options without submitting", async ({ page }) => {
+    await page.setViewportSize({ width: 690, height: 440 });
+    await page.emulateMedia({ colorScheme: "dark" });
+    const posts: string[] = [];
+    await page.route("**/frontend/app/documents/1/analyze", route => {
+        posts.push(route.request().url());
+        return route.fulfill({ status: 202 });
+    });
+    await page.route("**/frontend/app/session.json", route => route.fulfill({ json: {
+        onDemand: true, analyzers: ["prebuilt-invoice", ...Array.from({ length: 22 }, (_, i) => `example-${i}`), "CustomInvoice"],
+        files: [{ id: "1", name: "statement.pdf", directory: "", status: "pending", previewUrl: "./source/statement.pdf" }],
+    } }));
+    await page.route("**/frontend/app/documents/1/source/statement.pdf", route => route.fulfill({
+        contentType: "application/pdf", body: reviewPdf(),
+    }));
+    await page.goto(cli);
+
+    const picker = page.getByRole("button", { name: "Analyzer", exact: true });
     const analyze = page.getByRole("button", { name: "Analyze file", exact: true });
-    const restingBorder = await select.evaluate(element => getComputedStyle(element).borderTopColor);
+    const popup = page.getByRole("dialog", { name: "Analyzer options" });
+    const search = popup.getByRole("combobox", { name: "Search analyzers" });
+    const includeCustom = popup.getByRole("checkbox", { name: "Include custom analyzers" });
+    const options = popup.getByRole("option");
+    const restingBorder = await picker.evaluate(element => getComputedStyle(element).borderTopColor);
 
-    await select.click();
-    await expect(select).toBeFocused();
-    await expect(select).toHaveCSS("outline-style", "none");
-    await expect(select).toHaveCSS("border-top-width", "1px");
-    await select.press("Escape");
-    await select.selectOption("prebuilt-layout");
+    await picker.click();
+    await expect(search).toBeFocused();
+    await expect(picker).toHaveCSS("outline-style", "none");
+    await expect(picker).toHaveCSS("border-top-width", "1px");
+    const bounds = await popup.boundingBox();
+    if (!bounds) throw new Error("Analyzer options did not open.");
+    expect(bounds.height).toBeLessThanOrEqual(300);
+    expect(bounds.y).toBeGreaterThanOrEqual(8);
+    expect(bounds.y + bounds.height).toBeLessThanOrEqual(432);
+    expect(bounds.x + bounds.width).toBeLessThanOrEqual(682);
+    await expect(popup.getByRole("listbox")).toHaveCSS("overflow-y", "auto");
 
+    await search.fill("no analyzer here");
+    await expect(options).toHaveCount(0);
+    await expect(popup.getByRole("status")).toHaveText("No matching analyzers.");
+    await search.press("Enter");
+    await expect(popup).toBeVisible();
+    await expect(analyze).toBeDisabled();
+    await search.fill("  InVOiCe  ");
+    await expect(includeCustom).toBeChecked();
+    await expect(options).toHaveText(["prebuilt-invoice", "CustomInvoice"]);
+    await search.press("Tab");
+    await expect(includeCustom).toBeFocused();
+    await includeCustom.press("Space");
+    await expect(options).toHaveText(["prebuilt-invoice"]);
+    await expect(search).toHaveValue("  InVOiCe  ");
+    await expect(analyze).toBeDisabled();
+    await includeCustom.check();
+    await search.press("ArrowDown");
+    const activeOption = await options.last().getAttribute("id");
+    if (!activeOption) throw new Error("The focused analyzer option has no id.");
+    await expect(search).toHaveAttribute("aria-activedescendant", activeOption);
+    await search.press("Enter");
+    await expect(picker).toHaveText("CustomInvoice");
+    await expect(picker).toBeFocused();
+    await expect(popup).toHaveCount(0);
+    await expect(analyze).toBeEnabled();
+
+    await picker.press("ArrowDown");
+    await expect(popup.getByRole("option", { name: "CustomInvoice", selected: true })).toBeVisible();
+    await includeCustom.uncheck();
+    await includeCustom.press("Enter");
+    await expect(options).toHaveText(["prebuilt-invoice"]);
+    await expect(picker).toHaveText("CustomInvoice");
+    await search.fill("example");
+    await expect(options).toHaveCount(0);
+    await search.press("Escape");
+    await expect(picker).toBeFocused();
+    await expect(picker).toHaveText("CustomInvoice");
+    await expect(popup).toHaveCount(0);
+    await picker.click();
+    await expect(includeCustom).not.toBeChecked();
+    await search.press("Escape");
+    expect(posts).toEqual([]);
+
+    await page.mouse.move(0, 0);
     await analyze.press("Shift+Tab");
-    await expect(select).toBeFocused();
-    await expect(select).toHaveCSS("outline-style", "none");
-    await expect(select).toHaveCSS("border-top-width", "1px");
-    const { borderTopColor, backgroundColor } = await select.evaluate(element => {
+    await expect(picker).toBeFocused();
+    await expect(picker).toHaveCSS("outline-style", "none");
+    await expect(picker).toHaveCSS("border-top-width", "1px");
+    const { borderTopColor, backgroundColor } = await picker.evaluate(element => {
         const style = getComputedStyle(element);
         return { borderTopColor: style.borderTopColor, backgroundColor: style.backgroundColor };
     });
@@ -138,10 +291,92 @@ test("CLI Analyzer focus stays on a single border with pointer and keyboard inpu
     expect(contrast(borderTopColor, backgroundColor)).toBeGreaterThanOrEqual(3);
 });
 
+test("CLI uses the chosen API version for analyzers and shows per-result versions on request", async ({ page }) => {
+    const ga = "2025-11-01", preview = "2026-06-01-preview", newer = "2027-01-01";
+    const submissions: { version: string | null; analyzer: unknown }[] = [];
+    let completed = false;
+    await page.route("**/frontend/app/session.json", route => route.fulfill({ json: {
+        onDemand: true, apiVersions: [ga, preview, newer], defaultApiVersion: ga,
+        files: [
+            { id: "1", name: "saved.pdf", directory: "", status: "reused", apiVersion: ga },
+            { id: "2", name: "new.pdf", directory: "", ...(completed ? { status: "ready", apiVersion: newer } : { status: "pending" }) },
+            { id: "3", name: "unknown.pdf", directory: "", status: "ready" },
+        ],
+    } }));
+    await page.route("**/frontend/app/documents/*/session.json", route => route.fulfill({ json: {
+        source: null, name: "Document", result: { contents: [{ kind: "document", markdown: "# Saved result" }] },
+    } }));
+    let releasePreview!: () => void;
+    const waitForPreview = new Promise<void>(resolve => { releasePreview = resolve; });
+    await page.route(url => url.pathname.endsWith("/frontend/app/analyzers"), async route => {
+        const apiVersion = new URL(route.request().url()).searchParams.get("api-version");
+        if (apiVersion === preview) await waitForPreview;
+        const analyzer = apiVersion === ga ? "ga-only" : apiVersion === preview ? "preview-only" : "newer-only";
+        await route.fulfill({ json: { apiVersion, analyzers: [analyzer] } });
+    });
+    await page.route(url => url.pathname.endsWith("/frontend/app/documents/2/analyze"), route => {
+        submissions.push({
+            version: new URL(route.request().url()).searchParams.get("api-version"), analyzer: route.request().postDataJSON(),
+        });
+        completed = true;
+        return route.fulfill({ status: 202 });
+    });
+    await page.goto(cli);
+
+    const files = page.getByRole("list", { name: "Files in this analysis batch" });
+    const column = page.getByRole("checkbox", { name: "Show API version" });
+    const version = page.getByRole("combobox", { name: "API version", exact: true });
+    const analyzer = page.getByRole("button", { name: "Analyzer", exact: true });
+    const analyze = page.getByRole("button", { name: "Analyze file", exact: true });
+    await expect(column).not.toBeChecked();
+    await files.getByRole("button", { name: "new.pdf, Pending", exact: true }).click();
+    await analyzer.click();
+    await page.getByRole("option", { name: "ga-only", exact: true }).click();
+    await expect(analyze).toBeEnabled();
+
+    try {
+        const delayed = page.waitForRequest(request => request.url().includes(`analyzers?api-version=${preview}`));
+        await version.selectOption(preview);
+        await delayed;
+        await expect(analyzer).toBeDisabled();
+        await expect(analyze).toBeDisabled();
+        await version.selectOption(newer);
+        await expect(analyzer).toBeEnabled();
+    } finally {
+        releasePreview();
+    }
+
+    await expect(analyzer).toHaveText("Choose an analyzer");
+    await analyzer.click();
+    const popup = page.getByRole("dialog", { name: "Analyzer options" });
+    await expect(popup.getByRole("option")).toHaveText(["newer-only"]);
+    await popup.getByRole("option", { name: "newer-only" }).click();
+    expect(submissions).toEqual([]);
+    await column.check();
+    await expect(files.getByRole("button", { name: `saved.pdf, Reused result, API version: ${ga}` })).toBeVisible();
+    await expect(files.getByRole("button", { name: "unknown.pdf, API version: not recorded" })).toContainText("\u2014");
+    await analyze.click();
+    await expect(files.getByRole("button", { name: `new.pdf, API version: ${newer}` })).toBeVisible();
+    expect(submissions).toEqual([{ version: newer, analyzer: "newer-only" }]);
+});
+
+test("CLI keeps a pinned API version read-only", async ({ page }) => {
+    const pinned = "2027-01-01";
+    await page.route("**/frontend/app/session.json", route => route.fulfill({ json: {
+        onDemand: true, apiVersions: [pinned], defaultApiVersion: pinned, fixedAnalyzer: "prebuilt-layout",
+        files: [{ id: "1", name: "blank.docx", directory: "", status: "pending" }],
+    } }));
+    await page.goto(cli);
+    const version = page.getByRole("combobox", { name: "API version", exact: true });
+    await expect(version).toHaveValue(pinned);
+    await expect(version).toBeDisabled();
+    await expect(page.getByRole("button", { name: "Analyze file", exact: true })).toBeEnabled();
+});
+
 test("CLI Change analyzer requires a manual choice and keeps the existing result", async ({ page }) => {
     const requests: { analyzer: unknown; token: string | null }[] = [];
     await page.route("**/frontend/app/session.json", route => route.fulfill({ json: {
-        onDemand: true, analyzers: ["prebuilt-layout", "prebuilt-invoice"],
+        onDemand: true, analyzers: ["prebuilt-layout", "prebuilt-invoice", "custom-invoice"],
         files: [{ id: "1", name: "invoice.pdf", directory: "", status: "ready", resultState: {
             analyzerId: "prebuilt-layout", version: 1, changeToken: "TOKEN", recommendedAnalyzer: "prebuilt-invoice",
         } }],
@@ -162,15 +397,24 @@ test("CLI Change analyzer requires a manual choice and keeps the existing result
     await expect(saved).toBeVisible();
     await page.getByRole("button", { name: "More actions for invoice.pdf" }).click();
     await page.getByRole("menuitem", { name: "Change analyzer…" }).click();
-    const dialog = page.getByRole("dialog", { name: "Change analyzer" });
-    const select = dialog.getByRole("combobox", { name: "New analyzer" });
+    const dialog = page.getByRole("dialog", { name: "Change analyzer", exact: true });
+    const select = dialog.getByRole("button", { name: "New analyzer", exact: true });
     const submit = dialog.getByRole("button", { name: "Reanalyze file" });
-    await expect(select).toHaveValue("");
+    await expect(select).toHaveText("Choose an analyzer");
     await expect(select).toBeFocused();
     await expect(select).toHaveCSS("outline-style", "none");
     await expect(dialog.getByRole("button", { name: "Use recommendation" })).toHaveCount(0);
     await expect(submit).toBeDisabled();
-    await select.selectOption("prebuilt-invoice");
+    await select.click();
+    const search = dialog.getByRole("combobox", { name: "Search analyzers" });
+    await search.fill("layout");
+    await expect(dialog.getByRole("option")).toHaveCount(0);
+    await search.fill("Invoice");
+    await expect(dialog.getByRole("option")).toHaveText(["prebuilt-invoice", "custom-invoice"]);
+    await dialog.getByRole("checkbox", { name: "Include custom analyzers" }).uncheck();
+    await expect(dialog.getByRole("option")).toHaveText(["prebuilt-invoice"]);
+    await dialog.getByRole("option", { name: "prebuilt-invoice", exact: true }).click();
+    await expect(select).toHaveText("prebuilt-invoice");
     expect(requests).toEqual([]);
     await submit.click();
     await expect(dialog).toHaveCount(0);

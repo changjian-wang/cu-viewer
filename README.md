@@ -125,17 +125,21 @@ cu analyze sample.pdf --view --result sample.result.json
 
 Go 的 `analyze --view` 沿用正常的分析和认证流程，Viewer 查看阶段不额外调用 Azure，也不改写 PDF、标签或结果。服务保持前台运行至 Ctrl+C；宿主诊断写入 stderr，不污染原始结果输出。
 
-`azd ai cu-pr analyze first.pdf second.pdf --view --output json` 可在同一 Viewer 查看本次批次的多份本地文件。左侧 **Files** 使用可折叠的紧凑列表：按扩展名显示文件类型图标，与 ZIP 的 **contents** 文件树使用同一套配色，未知格式使用通用图标；不同名的文件各占一行，仅同名文件显示目录。**Reused** 表示沿用已有结果、本次未重新分析。顶部可按文件名或目录搜索并查看命中数。搜索不切换正在看的文件，清空后恢复原顺序。切换只加载对应原件和结果，不触发分析；点开不可用项可看原因，不影响其他结果。单文件仍保留原布局；`view` 带单个文件时仍默认复用有效的已保存结果。
+`azd ai cu-pr analyze first.pdf second.pdf --view --output json` 可在同一 Viewer 查看本次批次的多份本地文件。左侧 **Files** 使用可折叠的紧凑列表：按扩展名显示文件类型图标，与 ZIP 的 **contents** 文件树使用同一套配色，未知格式使用通用图标；不同名的文件各占一行，仅同名文件显示目录。文件名使用常规字重，选中时仍有背景高亮。**Reused** 表示沿用已有结果、本次未重新分析。顶部可按文件名或目录搜索并查看命中数。搜索不切换正在看的文件，清空后恢复原顺序。切换只加载对应原件和结果，不触发分析；点开不可用项可看原因，不影响其他结果。单文件仍保留原布局；`view` 带单个文件时仍默认复用有效的已保存结果。
 
 **Files** 展开或收起时都隐藏滚动条，仍可用滚轮或触控板滚动。下方还有文件时，点 **Theme** 上方的向下翻页按钮可翻近一屏，不改变当前文件。展开时按钮与文件行同宽；收起时保持窄按钮。收起后仍可点击文件图标切换，悬停显示完整文件名，同名文件还显示目录；主题图标可直接打开 **Theme** 选项。重新展开时会恢复原来的搜索条件。
 
-从交互式终端运行多文件 `analyze --view` 时，如果没传 `--analyzer` 或 `--no-prompt`，Viewer 会先打开。在中间预览区的文件卡片为每个待分析文件选择 **Analyzer**，点 **Analyze file** 才提交这一份。新文件不会沿用上一份的分析器，切换文件不会发起分析。已提交或已有可复用结果的文件不会重复提交。
+从交互式终端运行多文件 `analyze --view` 时，如果没传 `--analyzer` 或 `--no-prompt`，Viewer 会先打开。选中待分析的 PDF 或支持的图片时，Viewer 先在本机显示原件，再显示 **Analyzer** 选择；不支持预览或预览加载失败时仍可手选。点 **Analyze file** 才提交这一份。新文件不会沿用上一份的分析器，切换文件不会发起分析。已提交或已有可复用结果的文件不会重复提交。
 
-不带文件运行 `azd ai cu-pr view` 或 `azd ai cu-pr analyze --view` 可打开空白 Viewer。用 **Add files** 或拖放添加本地文件，文件只会暂存在本机。Viewer 不读取文件内容来推荐分析器，也不为推荐单独提交 OCR。为当前文件选择 **Analyzer**（或用 `--analyzer` 固定），点 **Analyze file** 才提交。完成后点 **Download JSON** 保存 `<文件名>.result.json`；退出会清理暂存文件，不修改原件。
+不带文件运行 `azd ai cu-pr view` 或 `azd ai cu-pr analyze --view` 可打开空白 Viewer。用 **Add files** 或拖放添加本地文件，文件只会暂存在本机，支持的原件同样会先显示预览。Viewer 不读取文件内容来推荐分析器，也不为推荐单独提交 OCR。为当前文件选择 **Analyzer**（或用 `--analyzer` 固定），点 **Analyze file** 才提交。完成后点 **Download JSON** 保存 `<文件名>.result.json`；退出会清理暂存文件，不修改原件。
 
 首次分析明确失败时，文件标为 **Failed** 并保留分析器卡片。可以更换分析器或保留原选项，再主动点 **Retry analysis**；不用重新添加文件，重试可能计费。若显示 **Status unknown**，Viewer 不会重新提交；有原操作可查时，**Check analysis status** 只续查该操作。暂存文件变化或结果无法读取时仍显示 **Unavailable**。
 
 与本机 CLI 的会话断开时，Viewer 只在主区域顶部提示从 CLI 重新打开。左侧 **Files** 保留文件状态，单个文件的分析错误仍显示在对应卡片里。
+
+展开 **Analyzer** 或 **New analyzer** 后，可以按分析器 ID 搜索（不区分大小写）。取消勾选 **Include custom analyzers** 可只显示预置分析器；筛选在本次 Viewer 会话中共用，不改变已选项。用鼠标点击或方向键和 Enter 选中，按 Esc 关闭。搜索、筛选和选中都不会提交分析。
+
+待分析文件和 **Change analyzer** 中可选择 **API version**。切换时载入该版本的分析器，当前选择不再可用时需重新选择。默认沿用 CLI 解析出的版本；显式传入 `--api-version` 时锁定。提交后本次操作使用的版本不会随选择改变，续查仍使用原操作。**Files** 的 **Show API version** 默认关闭；打开后显示每份结果记录的实际版本，没有记录时显示 `—`。
 
 选错分析器时，点 **Files** 已完成文件右侧的 **⋯**，或右键点击文件（键盘用 `Shift+F10`），选择 **Change analyzer…**。选不同的分析器后点 **Reanalyze file** 才会提交，可能产生费用。只有成功才替换原结果；失败时仍可查看和下载原结果。收起 **Files** 后仍可用右键菜单；显式传入 `--analyzer` 时不提供此入口。
 
