@@ -7,7 +7,6 @@ import type { ViewerFieldOrder } from "../src";
 import { validateFieldOrder } from "../src/interaction/reviewFields";
 import { isViewerThemeMode, useViewerTheme, ViewerColorSchemeContext } from "../src/interaction/viewerTheme";
 import type { ViewerThemeMode, ViewerThemePreference } from "../src/interaction/viewerTheme";
-import { readPdfRecommendationBatches } from "../src/source/pdfSource";
 
 interface ViewerSession {
     source: string | null;
@@ -27,30 +26,23 @@ interface BatchFile {
     directory: string;
     status: "ready" | "reused" | "unavailable" | "pending" | "analyzing" | "failed" | "unconfirmed";
     message?: string;
-    suggestedAnalyzer?: string;
     resultState?: FileResultState;
-    recommendation?: PendingRecommendation;
     analysisAttempt?: AnalysisAttempt;
 }
 
 type AnalysisAttempt = { analyzerId: string; token?: string };
 type AnalysisAction = "analyze" | "check-analysis";
-type OCRRecommendation = { status: "reading" | "done" | "failed"; analyzerId?: string };
-type PendingRecommendation = { format: "pdf" | "image"; canOCR: boolean; ocr?: OCRRecommendation };
-type PDFRecommendation = { kind: "text"; analyzer: string; pageCount: number; reason?: string } |
-    { kind: "checking"; checked: number; total: number } | { kind: "scan" } | { kind: "limit" } | { kind: "error"; message: string };
 
 interface FileResultState {
     analyzerId: string;
     version: number;
     changeToken?: string;
-    recommendedAnalyzer?: string;
     reanalyzing: boolean;
 }
 
 type FileMenuTarget = { fileId: string; anchor: HTMLButtonElement };
 type ChangeAnalyzerTarget = FileMenuTarget & {
-    fileName: string; analyzerId: string; token: string; recommendedAnalyzer?: string;
+    fileName: string; analyzerId: string; token: string;
 };
 type BatchEntry = { kind: "batch"; files: BatchFile[]; analyzers?: string[]; onDemand?: true; fixedAnalyzer?: string };
 type SessionEntry = { kind: "document"; data: unknown } | BatchEntry;
@@ -60,13 +52,6 @@ type Submission = { status: "submitting" | "accepted"; analyzer: string; token: 
 
 const analyzerIdPattern = /^[a-zA-Z0-9._-]{1,64}$/;
 const attemptTokenPattern = /^[A-Z2-7]{1,128}$/;
-const pdfPageTypes = ["", "invoice", "receipt", "bank statement", "purchase order", "credit memo"] as const;
-type PDFPageType = typeof pdfPageTypes[number];
-const recommendationReasons: Readonly<Record<string, string>> = {
-    "prebuilt-receipt": "Item details, a subtotal, and tax are consistent with a retail receipt.",
-    "prebuilt-invoice": "Found an invoice heading, billing information, and a total.",
-    "prebuilt-layout": "Different document types were detected. Layout reads text and tables without extracting type-specific fields.",
-};
 
 function sessionURL(value: string, base: URL): URL {
     const url = new URL(value, base);
@@ -127,18 +112,13 @@ function sessionEntry(data: unknown): SessionEntry {
             throw new Error("The CLI returned an invalid file in the batch.");
         }
         seen.add(file.id);
-        const suggested = "suggestedAnalyzer" in file ? file.suggestedAnalyzer : undefined;
         const resultState = onDemand && file.status === "ready" && "resultState" in file ? fileResultState(file.resultState) : undefined;
-        const recommendation = onDemand && (file.status === "pending" || file.status === "failed") && !fixedAnalyzer && "recommendation" in file
-            ? pendingRecommendation(file.recommendation) : undefined;
         const attempt = file.status === "failed" || file.status === "unconfirmed"
             ? parseAnalysisAttempt("analysisAttempt" in file ? file.analysisAttempt : undefined, file.status === "failed") : undefined;
         return { id: file.id, name: file.name, directory: file.directory, status: file.status,
             ...("message" in file && typeof file.message === "string" ? { message: file.message } : {}),
             ...(resultState ? { resultState } : {}),
-            ...(recommendation ? { recommendation } : {}),
-            ...(attempt ? { analysisAttempt: attempt } : {}),
-            ...(typeof suggested === "string" && analyzers?.includes(suggested) ? { suggestedAnalyzer: suggested } : {}) };
+            ...(attempt ? { analysisAttempt: attempt } : {}) };
     });
     return { kind: "batch", files, ...(analyzers ? { analyzers } : {}), ...(onDemand ? { onDemand: true } : {}),
         ...(fixedAnalyzer ? { fixedAnalyzer } : {}) };
@@ -159,25 +139,6 @@ function parseAnalysisAttempt(data: unknown, needsToken: boolean): AnalysisAttem
     return { analyzerId: data.analyzerId };
 }
 
-function pendingRecommendation(data: unknown): PendingRecommendation {
-    if (!data || typeof data !== "object" || !("format" in data) || (data.format !== "pdf" && data.format !== "image")) {
-        throw new Error("The CLI returned an invalid recommendation format.");
-    }
-    const canOCR = "canOCR" in data && data.canOCR === true;
-    if (!("ocr" in data)) return { format: data.format, canOCR };
-    const ocr = data.ocr;
-    if (!canOCR || !ocr || typeof ocr !== "object" || !("status" in ocr) ||
-        (ocr.status !== "reading" && ocr.status !== "done" && ocr.status !== "failed")) {
-        throw new Error("The CLI returned an invalid OCR recommendation state.");
-    }
-    const analyzerId = "analyzerId" in ocr ? ocr.analyzerId : undefined;
-    if (analyzerId !== undefined &&
-        (ocr.status !== "done" || typeof analyzerId !== "string" || !analyzerIdPattern.test(analyzerId))) {
-        throw new Error("The CLI returned an invalid OCR analyzer recommendation.");
-    }
-    return { format: data.format, canOCR, ocr: { status: ocr.status, ...(analyzerId ? { analyzerId } : {}) } };
-}
-
 function fileResultState(data: unknown): FileResultState {
     if (!data || typeof data !== "object" ||
         !("analyzerId" in data) || typeof data.analyzerId !== "string" || !analyzerIdPattern.test(data.analyzerId) ||
@@ -188,12 +149,7 @@ function fileResultState(data: unknown): FileResultState {
     if (token !== undefined && (typeof token !== "string" || !attemptTokenPattern.test(token))) {
         throw new Error("The CLI returned an invalid analyzer change token.");
     }
-    const recommended = "recommendedAnalyzer" in data ? data.recommendedAnalyzer : undefined;
-    if (recommended !== undefined && (typeof recommended !== "string" || !analyzerIdPattern.test(recommended))) {
-        throw new Error("The CLI returned an invalid analyzer recommendation.");
-    }
     return { analyzerId: data.analyzerId, version: data.version, ...(token ? { changeToken: token } : {}),
-        ...(recommended ? { recommendedAnalyzer: recommended } : {}),
         reanalyzing: "reanalyzing" in data && data.reanalyzing === true };
 }
 
@@ -206,49 +162,6 @@ async function requestFileAnalysis(url: URL, analyzer: string, token?: string): 
         const detail = response.headers.get("Content-Type")?.startsWith("text/plain") ? (await response.text()).trim() : "";
         throw new Error(detail || `Analysis could not be started (${response.status}).`);
     }
-}
-
-function isPDFPageType(value: unknown): value is PDFPageType {
-    return pdfPageTypes.some(type => type === value);
-}
-
-async function checkPDFRecommendation(base: URL, name: string, signal: AbortSignal,
-    progress: (checked: number, total: number) => void,
-): Promise<PDFRecommendation> {
-    const found = new Set<PDFPageType>();
-    const scan = await readPdfRecommendationBatches(new URL(`source/${encodeURIComponent(name)}`, base), signal, async batch => {
-        if (batch.texts.every(text => !text)) {
-            found.add("");
-        } else {
-            const response = await fetch(new URL("recommend", base), {
-                method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(batch.texts),
-                signal, credentials: "same-origin", cache: "no-store", redirect: "error",
-            });
-            if (!response.ok) {
-                throw new Error((await response.text()).trim() || `Local recommendation request failed (${response.status}).`);
-            }
-            const types: unknown = await response.json();
-            if (!Array.isArray(types) || types.length !== batch.texts.length || !types.every(isPDFPageType)) {
-                throw new Error("The CLI returned invalid PDF page types.");
-            }
-            for (const type of types) found.add(type);
-        }
-        progress(batch.checked, batch.total);
-    });
-    if (scan === null) return { kind: "limit" };
-    if (scan.scan) return { kind: "scan" };
-    const { pageCount } = scan;
-    const hasUnknown = found.delete("");
-    if (found.size > 1) return { kind: "text", analyzer: "prebuilt-layout", pageCount };
-    if (!hasUnknown) {
-        if (found.has("invoice")) return { kind: "text", analyzer: "prebuilt-invoice", pageCount };
-        if (found.has("receipt")) return { kind: "text", analyzer: "prebuilt-receipt", pageCount };
-        if (pageCount > 1 && found.has("bank statement")) {
-            return { kind: "text", analyzer: "prebuilt-layout", pageCount,
-                reason: "Bank statements were detected. Layout reads text and tables without assuming a country-specific field schema." };
-        }
-    }
-    return { kind: "text", analyzer: "", pageCount };
 }
 
 async function fetchSession(base: URL, signal: AbortSignal): Promise<unknown> {
@@ -652,7 +565,7 @@ function BatchViewer({ initial, base, theme }: { initial: BatchEntry; base: URL;
                     <section aria-labelledby="cli-add-files-title">
                         <ViewerIcon name="file" />
                         <h2 id="cli-add-files-title">Add files to get started</h2>
-                        <p>Choose files or drop them here. Files stay on this computer until you request Azure OCR or select Analyze file.</p>
+                        <p>Choose files or drop them here. Files stay on this computer until you select Analyze file.</p>
                         <button type="button" disabled={intakeDisabled} onClick={chooseFiles}>Choose files</button>
                     </section>
                 </div>
@@ -668,7 +581,7 @@ function BatchViewer({ initial, base, theme }: { initial: BatchEntry; base: URL;
                         ? <div className="cli-workspace"><p role="alert">{active.name}: {active.message}</p></div>
                         : <div className="cli-file-analysis">
                             <section className="cli-file-analysis-source" aria-label="Source document">
-                                <FileAnalysis key={active.id} base={documentBase} file={active} analyzers={analyzers ?? []}
+                                <FileAnalysis key={active.id} file={active} analyzers={analyzers ?? []}
                                     submission={currentSubmission(active, submissions[active.id])} disabled={disconnected} onSubmit={submit}
                                     fixedAnalyzer={fixedAnalyzer}
                                     catalog={needsCatalog && !disconnected ? {
@@ -692,7 +605,6 @@ function BatchViewer({ initial, base, theme }: { initial: BatchEntry; base: URL;
                 const result = menuFile.resultState;
                 if (result?.changeToken) setAnalyzerChange({ ...fileMenu, fileName: menuFile.name,
                     analyzerId: result.analyzerId, token: result.changeToken,
-                    ...(result.recommendedAnalyzer ? { recommendedAnalyzer: result.recommendedAnalyzer } : {}),
                 });
             }} />}
         {analyzerChange && <ChangeAnalyzerDialog target={analyzerChange} base={base}
@@ -711,23 +623,6 @@ function FileResultMenu({ anchor, mode, onClose, onChange }: {
     </ViewerColorSchemeContext.Provider>;
 }
 
-function recommendedAnalyzer(id: string | undefined, analyzers: readonly string[]): string | undefined {
-    return id && analyzers.includes(id) && Object.hasOwn(recommendationReasons, id) ? id : undefined;
-}
-
-function AnalyzerRecommendation({ analyzer, source, reason, disabled, onUse }: {
-    analyzer: string; source?: string; reason?: string | undefined; disabled: boolean; onUse: () => void;
-}) {
-    return <section className="cli-analyzer-recommendation" aria-label="Analyzer recommendation">
-        <strong>Recommended analyzer: <code>{analyzer}</code></strong>
-        <p>{reason ?? recommendationReasons[analyzer]}</p>
-        {source && <p>{source}</p>}
-        <button type="button" className="cli-recommendation-action" disabled={disabled} onClick={onUse}>
-            Use recommendation
-        </button>
-    </section>;
-}
-
 function ChangeAnalyzerDialog({ target, base, analyzers, onClose }: {
     target: ChangeAnalyzerTarget; base: URL; analyzers: string[]; onClose: () => void;
 }) {
@@ -737,7 +632,6 @@ function ChangeAnalyzerDialog({ target, base, analyzers, onClose }: {
     const [choice, setChoice] = useState("");
     const [submitting, setSubmitting] = useState(false);
     const [error, setError] = useState<string>();
-    const recommended = recommendedAnalyzer(target.recommendedAnalyzer, analyzers);
     useLayoutEffect(() => {
         const element = dialog.current;
         if (!element) return;
@@ -769,8 +663,6 @@ function ChangeAnalyzerDialog({ target, base, analyzers, onClose }: {
                     setError(failure instanceof Error ? failure.message : String(failure));
                 });
         }}>
-            {recommended && <AnalyzerRecommendation analyzer={recommended} disabled={submitting || choice === recommended}
-                onUse={() => { setChoice(recommended); select.current?.focus({ preventScroll: true }); }} />}
             <label htmlFor="cli-change-analyzer-select">New analyzer</label>
             <select id="cli-change-analyzer-select" ref={select} value={choice} disabled={submitting}
                 onChange={event => setChoice(event.currentTarget.value)}>
@@ -786,81 +678,21 @@ function ChangeAnalyzerDialog({ target, base, analyzers, onClose }: {
     </dialog>;
 }
 
-function FileAnalysis({ base, file, analyzers, submission, disabled, onSubmit, fixedAnalyzer, catalog }: {
-    base: URL; file: BatchFile; analyzers: string[]; submission: Submission | undefined; disabled: boolean;
+function FileAnalysis({ file, analyzers, submission, disabled, onSubmit, fixedAnalyzer, catalog }: {
+    file: BatchFile; analyzers: string[]; submission: Submission | undefined; disabled: boolean;
     onSubmit: (action: AnalysisAction, analyzer: string) => void;
     fixedAnalyzer: string | undefined; catalog: { error: string | undefined; retry: () => void } | undefined;
 }) {
     const [choice, setChoice] = useState<string>();
-    const [pdf, setPDF] = useState<PDFRecommendation>();
-    const [requestingOCR, setRequestingOCR] = useState(false);
-    const [ocrError, setOCRError] = useState<string>();
-    const startingOCR = useRef(false);
-    const select = useRef<HTMLSelectElement>(null);
     const analyzing = file.status === "analyzing" || submission?.status === "accepted";
     const submitting = submission?.status === "submitting";
     const checking = submission && submission.status !== "error" && submission.checking;
     const failed = file.status === "failed";
     const unconfirmed = file.status === "unconfirmed";
     const attempt = file.analysisAttempt;
-    const recommendation = file.recommendation;
-    const ocr = recommendation?.ocr;
-    const checkPDF = !disabled && !analyzing && !submitting && recommendation?.format === "pdf" && !ocr &&
-        (!pdf || pdf.kind === "checking");
-    const ocrReading = ocr?.status === "reading" || (!ocr && requestingOCR);
-    const offerOCR = recommendation?.canOCR && !ocr && !requestingOCR &&
-        (recommendation.format === "image" || pdf?.kind === "scan");
-    const recommended = recommendedAnalyzer(ocr?.analyzerId ?? (pdf?.kind === "text" ? pdf.analyzer : undefined), analyzers);
-    const singlePagePDF = pdf?.kind === "scan" || (pdf?.kind === "text" && pdf.pageCount === 1);
-    const previous = !recommended && (recommendation?.format !== "pdf" || singlePagePDF || ocr)
-        ? file.suggestedAnalyzer : undefined;
     const selected = analyzing ? (submission?.status === "accepted" ? submission.analyzer : "")
-        : fixedAnalyzer ?? choice ?? attempt?.analyzerId ?? previous ?? "";
-    const suggested = !analyzing && !fixedAnalyzer && !attempt && choice === undefined && !!previous;
-    const progressMessage = pdf?.kind === "checking"
-        ? `Checking the PDF text locally (${pdf.checked} of ${pdf.total} pages)...` : "Checking the PDF text locally...";
-    const recommendationMessage = ocrReading ? "Running Azure OCR for an analyzer recommendation..."
-        : pdf?.kind === "limit" ? "This PDF exceeds the local recommendation limit. Choose an analyzer."
-            : !recommended && (ocr?.status === "done" || pdf?.kind === "text") ? "No confident recommendation. Choose an analyzer."
-                : checkPDF && (!pdf || pdf.kind === "checking") ? progressMessage
-                    : pdf?.kind === "scan" && !recommendation?.canOCR ? "No readable PDF text. Choose an analyzer." : undefined;
-    const recommendationError = ocr?.status === "failed" ? "Azure OCR could not finish. Choose an analyzer manually."
-        : pdf?.kind === "error" ? pdf.message : !ocr ? ocrError : undefined;
-    const recommendationSource = ocr ? "Based on Azure OCR." : pdf?.kind === "text" && pdf.pageCount > 1
-        ? `Based on the PDF text layer across ${pdf.pageCount} pages, read locally.` : "Based on the PDF text layer, read locally.";
+        : fixedAnalyzer ?? choice ?? attempt?.analyzerId ?? "";
     const fileIcon = getFileIconName(file.name);
-    useEffect(() => {
-        if (!checkPDF) return;
-        const controller = new AbortController();
-        void checkPDFRecommendation(base, file.name, controller.signal, (checked, total) => {
-            if (!controller.signal.aborted && checked < total) setPDF({ kind: "checking", checked, total });
-        }).then(result => {
-            if (!controller.signal.aborted) setPDF(result);
-        }).catch((failure: unknown) => {
-            if (!controller.signal.aborted) {
-                const detail = failure instanceof Error ? failure.message : String(failure);
-                setPDF({ kind: "error", message: `Could not check the PDF text locally: ${detail}` });
-            }
-        });
-        return () => controller.abort();
-    }, [base, checkPDF, file.name]);
-
-    const getRecommendation = () => {
-        if (!offerOCR || disabled || submitting || analyzing || startingOCR.current) return;
-        startingOCR.current = true;
-        setRequestingOCR(true);
-        setOCRError(undefined);
-        void (async () => {
-            const response = await fetch(new URL("recommend-ocr", base), {
-                method: "POST", credentials: "same-origin", cache: "no-store", redirect: "error",
-            });
-            if (response.status !== 202) throw new Error((await response.text()).trim() || "Could not start Azure OCR.");
-        })().catch((failure: unknown) => {
-            startingOCR.current = false;
-            setRequestingOCR(false);
-            setOCRError(failure instanceof Error ? failure.message : String(failure));
-        });
-    };
 
     return <div className="cli-file-analysis-card">
         <header className="cli-file-analysis-identity">
@@ -883,36 +715,16 @@ function FileAnalysis({ base, file, analyzers, submission, disabled, onSubmit, f
             </div>}
         </div> : <form onSubmit={event => {
             event.preventDefault();
-            if (selected && !disabled && !submitting && !analyzing && !ocrReading) onSubmit("analyze", selected);
+            if (selected && !disabled && !submitting && !analyzing) onSubmit("analyze", selected);
         }}>
             {failed && <p className="cli-file-analysis-error" role="alert">{file.message}</p>}
-            {!analyzing && recommendation && <>
-                {recommended && <AnalyzerRecommendation analyzer={recommended}
-                    source={recommendationSource} reason={!ocr && pdf?.kind === "text" ? pdf.reason : undefined}
-                    disabled={disabled || submitting || choice === recommended}
-                    onUse={() => { setChoice(recommended); select.current?.focus({ preventScroll: true }); }} />}
-                {offerOCR && <section className="cli-analyzer-recommendation" aria-label="Analyzer recommendation">
-                    <p id="cli-recommendation-ocr-note">
-                        {pdf?.kind === "scan" && "No readable PDF text. "}
-                        This will send the file to Azure for one page of OCR. OCR charges apply.
-                    </p>
-                    <button type="button" className="cli-recommendation-action" aria-describedby="cli-recommendation-ocr-note"
-                        disabled={disabled || submitting} onClick={getRecommendation}>Get recommendation</button>
-                </section>}
-                {recommendationMessage && <p className="cli-file-analysis-hint" role="status">{recommendationMessage}</p>}
-                {recommendationError && <p className="cli-file-analysis-error" role="alert">{recommendationError}</p>}
-            </>}
             <label htmlFor="cli-file-analyzer">Analyzer</label>
-            <select id="cli-file-analyzer" ref={select} value={selected}
+            <select id="cli-file-analyzer" value={selected}
                 disabled={disabled || submitting || analyzing || !!fixedAnalyzer || !!catalog}
-                aria-describedby={suggested ? "cli-file-analyzer-suggestion" : undefined}
                 onChange={event => setChoice(event.currentTarget.value)}>
                 <option value="" disabled>{analyzing ? "Analysis started" : "Choose an analyzer"}</option>
                 {analyzers.map(id => <option key={id} value={id}>{id}</option>)}
             </select>
-            <p id="cli-file-analyzer-suggestion" className="cli-file-analysis-hint">
-                {suggested && "Suggested based on your last analysis"}
-            </p>
             {catalog && (catalog.error ? <>
                 <p className="cli-file-analysis-error" role="alert">{catalog.error}</p>
                 <button type="button" onClick={catalog.retry}>Retry analyzer list</button>
@@ -924,7 +736,7 @@ function FileAnalysis({ base, file, analyzers, submission, disabled, onSubmit, f
             </p>}
             <div className="cli-file-analysis-actions">
                 <span role="status">{analyzing && (checking ? "Checking status\u2026" : "Analyzing\u2026")}</span>
-                {!analyzing && <button type="submit" disabled={disabled || !selected || submitting || ocrReading}
+                {!analyzing && <button type="submit" disabled={disabled || !selected || submitting}
                     aria-describedby={failed ? "cli-retry-analysis-note" : undefined}>
                     {submitting ? "Submitting..." : failed ? "Retry analysis" : "Analyze file"}
                 </button>}

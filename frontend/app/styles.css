@@ -69,7 +69,9 @@ body { font-family: "Segoe UI", sans-serif; color: #243145; background: #f4f5f7;
 .cli-file-analysis-card select, .cli-file-analysis-card button { min-width: 0; min-height: 36px; font: inherit; border-radius: 5px; }
 .cli-file-analysis-card select { padding-inline: 8px; color: inherit; border: 1px solid var(--analysis-input-border);
     background: var(--files-bg); }
-.cli-file-analysis-card :is(select, button):focus-visible { outline: 2px solid var(--files-accent); outline-offset: 2px; }
+.cli-file-analysis-card select:focus { outline: none; }
+.cli-file-analysis-card select:focus-visible { border-color: var(--files-accent); }
+.cli-file-analysis-card button:focus-visible { outline: 2px solid var(--files-accent); outline-offset: 2px; }
 .cli-file-analysis-hint { margin: 0; min-height: 1.4em; }
 .cli-file-analysis-actions { display: flex; align-items: center; justify-content: flex-end; min-height: 36px; }
 .cli-file-analysis-actions [role="status"] { color: var(--files-muted); font-weight: 600; }
@@ -84,12 +86,6 @@ body { font-family: "Segoe UI", sans-serif; color: #243145; background: #f4f5f7;
 .cli-change-analyzer p { line-height: 1.5; overflow-wrap: anywhere; }
 .cli-change-analyzer .cli-file-analysis-actions { gap: 8px; margin-block-start: 8px; }
 .cli-change-analyzer .cli-change-analyzer-cancel { color: var(--files-text); background: var(--files-bg); border: 1px solid var(--files-border); }
-.cli-analyzer-recommendation { display: grid; gap: 5px; margin-block-end: 6px; padding: 10px 12px; font-size: 13px;
-    border: 1px solid var(--files-border); border-radius: 6px; background: var(--files-bg); }
-.cli-analyzer-recommendation strong { color: var(--files-accent); overflow-wrap: anywhere; }
-.cli-analyzer-recommendation p { margin: 0; color: var(--files-muted); }
-.cli-file-analysis-card .cli-recommendation-action { justify-self: start; min-height: 28px; padding: 3px 8px; font-size: 12px;
-    color: var(--files-text); background: var(--analysis-surface); border: 1px solid var(--files-border); }
 .cli-files-content > .cli-file-analysis-error { color: var(--files-unavailable); overflow-wrap: anywhere; }
 .cli-files-search:not([hidden]) { display: flex; flex: none; align-items: center; gap: 6px; height: 30px; padding-inline: 7px;
     border: 1px solid var(--files-border); border-radius: 5px; color: var(--files-muted); }

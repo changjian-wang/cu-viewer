@@ -129,21 +129,15 @@ Go 的 `analyze --view` 沿用正常的分析和认证流程，Viewer 查看阶�
 
 **Files** 展开或收起时都隐藏滚动条，仍可用滚轮或触控板滚动。下方还有文件时，点 **Theme** 上方的向下翻页按钮可翻近一屏，不改变当前文件。展开时按钮与文件行同宽；收起时保持窄按钮。收起后仍可点击文件图标切换，悬停显示完整文件名，同名文件还显示目录；主题图标可直接打开 **Theme** 选项。重新展开时会恢复原来的搜索条件。
 
-从交互式终端运行多文件 `analyze --view` 时，如果没传 `--analyzer` 或 `--no-prompt`，Viewer 会先打开。选择待分析文件后，在中间预览区的文件卡片选择 **Analyzer**，点 **Analyze file** 才提交这一份。只有上一次成功分析的文件和当前文件类型一致、且类型能够确认时，才会预选同一分析器并显示建议说明。切换文件不会发起请求，已提交或已有可复用结果的文件不会重复提交。
+从交互式终端运行多文件 `analyze --view` 时，如果没传 `--analyzer` 或 `--no-prompt`，Viewer 会先打开。在中间预览区的文件卡片为每个待分析文件选择 **Analyzer**，点 **Analyze file** 才提交这一份。新文件不会沿用上一份的分析器，切换文件不会发起分析。已提交或已有可复用结果的文件不会重复提交。
 
-不带文件运行 `azd ai cu-pr view` 或 `azd ai cu-pr analyze --view` 可打开空白 Viewer。用 **Add files** 或拖放添加本地文件，文件只会暂存在本机。点 **Analyze file** 才为选中的文件做正式分析，重复添加或切换文件不会重跑。完成后点 **Download JSON** 保存 `<文件名>.result.json`；退出会清理暂存文件，不修改原件。
+不带文件运行 `azd ai cu-pr view` 或 `azd ai cu-pr analyze --view` 可打开空白 Viewer。用 **Add files** 或拖放添加本地文件，文件只会暂存在本机。Viewer 不读取文件内容来推荐分析器，也不为推荐单独提交 OCR。为当前文件选择 **Analyzer**（或用 `--analyzer` 固定），点 **Analyze file** 才提交。完成后点 **Download JSON** 保存 `<文件名>.result.json`；退出会清理暂存文件，不修改原件。
 
 首次分析明确失败时，文件标为 **Failed** 并保留分析器卡片。可以更换分析器或保留原选项，再主动点 **Retry analysis**；不用重新添加文件，重试可能计费。若显示 **Status unknown**，Viewer 不会重新提交；有原操作可查时，**Check analysis status** 只续查该操作。暂存文件变化或结果无法读取时仍显示 **Unavailable**。
 
 与本机 CLI 的会话断开时，Viewer 只在主区域顶部提示从 CLI 重新打开。左侧 **Files** 保留文件状态，单个文件的分析错误仍显示在对应卡片里。
 
-待分析卡片会在本机分批检查 PDF 的文字层，每批最多 20 页或 64 KiB 文本，不累计整份文字。每页都能明确识别为同一类英文收据或发票时，推荐可用的专用分析器；发现不同文档类型或确认各页都是银行对账单时，推荐可用的 `prebuilt-layout`，读取文字和表格而不提取专用字段。线索不足时保持手选；多页 PDF 不会发起推荐 OCR。
-
-单页扫描 PDF 和 PNG/JPEG 可点 **Get recommendation**，显式上传到 CU，用 `prebuilt-read` 做一页 OCR（可能计费，同一文件在当前会话只提交一次）。**Use recommendation** 只填入下拉框，正式分析仍需点 **Analyze file**。固定了 `--analyzer` 的会话不做内容推荐。
-
 选错分析器时，点 **Files** 已完成文件右侧的 **⋯**，或右键点击文件（键盘用 `Shift+F10`），选择 **Change analyzer…**。选不同的分析器后点 **Reanalyze file** 才会提交，可能产生费用。只有成功才替换原结果；失败时仍可查看和下载原结果。收起 **Files** 后仍可用右键菜单；显式传入 `--analyzer` 时不提供此入口。
-
-对具有明确文字线索的单页英文收据和发票，**Change analyzer** 会在下拉框上方显示推荐。推荐只读取本机已有的 OCR 或 Markdown，只列当前资源中可用且不同于当前结果的分析器。点 **Use recommendation** 只填入下拉框，不会发起分析。
 
 安装新版 `cu-pr` 后，从本仓库根目录运行下面的命令，可在左栏一起打开十份验收样例：普通 PDF、PNG 票据、长 PDF、单页和多页标签对照、两种 ZIP、跨页报告、DOCX 和 HEIC。ZIP 在左栏各占一项，通过 **contents** 切换包内文件。DOCX 验证无法预览原件时的 Markdown 显示。`synthetic-heic.heic` 使用合成坐标，仅验证解码和定位，不是服务分析结果。其他样例回放原始保存结果；脚本不登录、不提交分析，按 `Ctrl+C` 结束。正常使用 Viewer 不会自动加载测试样例。
 

@@ -3,9 +3,6 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ResultViewer } from "../src/ContentUnderstandingResultViewer";
 import { App } from "./App";
-import { readPdfRecommendationBatches } from "../src/source/pdfSource";
-
-vi.mock("../src/source/pdfSource", () => ({ readPdfRecommendationBatches: vi.fn() }));
 
 vi.mock("../src/ContentUnderstandingResultViewer", () => ({
     ResultViewer: (props: Parameters<typeof ResultViewer>[0]) => <section aria-label="Viewer">
@@ -45,7 +42,6 @@ beforeEach(() => {
     window.history.replaceState({}, "", "/viewer-session/");
     fetcher = vi.fn<typeof fetch>();
     vi.stubGlobal("fetch", fetcher);
-    vi.mocked(readPdfRecommendationBatches).mockReset();
 });
 
 describe("CLI Markdown preference bridge", () => {
@@ -160,7 +156,7 @@ describe("CLI Viewer theme preference bridge", () => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
-it("analyzes only the explicitly selected file, then preselects a compatible analyzer without submitting", async () => {
+it("analyzes only the explicitly selected file and leaves the next same-format file unselected", async () => {
     const files = [
         { id: "1", name: "first.pdf", directory: ".", status: "pending" },
         { id: "2", name: "next.pdf", directory: ".", status: "pending" },
@@ -213,12 +209,9 @@ it("analyzes only the explicitly selected file, then preselects a compatible ana
     completed = true;
     expect((await screen.findByTestId("source", {}, { timeout: 2000 })).textContent).toContain("/documents/1/source/first.pdf");
     fireEvent.click(screen.getByRole("button", { name: "next.pdf, Pending" }));
-    const suggested = screen.getByRole<HTMLSelectElement>("combobox", { name: "Analyzer" });
-    expect(suggested.value).toBe("custom");
-    expect(suggested.getAttribute("aria-describedby")).toBe("cli-file-analyzer-suggestion");
-    expect(screen.getByText("Suggested based on your last analysis")).toBeTruthy();
-    fireEvent.change(suggested, { target: { value: "prebuilt-layout" } });
-    expect(screen.queryByText("Suggested based on your last analysis")).toBeNull();
+    const next = screen.getByRole<HTMLSelectElement>("combobox", { name: "Analyzer" });
+    expect(next.value).toBe("");
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Analyze file" }).disabled).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "Collapse file list" }));
     fireEvent.click(screen.getByRole("button", { name: "picture.png, Pending" }));
     const picture = screen.getByRole("region", { name: "Source document" });
@@ -227,15 +220,21 @@ it("analyzes only the explicitly selected file, then preselects a compatible ana
     expect(starts).toBe(1);
 });
 
-it("adds files to an empty Viewer without analyzing, then offers a download after explicit analysis", async () => {
+it("stages files without reading their content or analyzing, and accepts an explicit prebuilt-read choice", async () => {
     const files: { id: string; name: string; directory: string; status: string }[] = [];
-    const submitted: string[] = [];
+    const documentRequests: string[] = [];
     let catalogReady = false;
     fetcher.mockImplementation((input, request) => {
         const url = input instanceof URL ? input : new URL(typeof input === "string" ? input : input.url);
+        if (url.pathname.startsWith("/viewer-session/documents/")) documentRequests.push(url.pathname);
         switch (url.pathname) {
             case "/viewer-session/session.json":
-                return Promise.resolve(json({ onDemand: true, files, ...(catalogReady ? { analyzers: ["prebuilt-layout"] } : {}) }));
+                return Promise.resolve(json({
+                    onDemand: true,
+                    files: files.map(file => file.name === "photo.png"
+                        ? { ...file, recommendation: { format: "image", canOCR: true } } : file),
+                    ...(catalogReady ? { analyzers: ["prebuilt-layout", "prebuilt-read"] } : {}),
+                }));
             case "/viewer-session/files": {
                 const file = request?.body instanceof FormData ? request.body.get("file") : undefined;
                 if (!(file instanceof File)) return Promise.reject(new Error("Expected a staged file"));
@@ -247,12 +246,11 @@ it("adds files to an empty Viewer without analyzing, then offers a download afte
                 catalogReady = true;
                 return Promise.resolve(new Response(null, { status: 204 }));
             case "/viewer-session/documents/2/analyze":
-                submitted.push(url.pathname);
-                expect(request).toMatchObject({ method: "POST", body: '"prebuilt-layout"' });
+                expect(request).toMatchObject({ method: "POST", body: '"prebuilt-read"' });
                 files[1]!.status = "ready";
                 return Promise.resolve(new Response(null, { status: 202 }));
             case "/viewer-session/documents/2/session.json":
-                return Promise.resolve(json({ source: null, name: "photo.png", result }));
+                return Promise.resolve(json({ source: null, name: "photo.png", result: { ...result, analyzerId: "prebuilt-read" } }));
             default:
                 return Promise.reject(new Error(`Unexpected request: ${url.pathname}`));
         }
@@ -273,150 +271,15 @@ it("adds files to an empty Viewer without analyzing, then offers a download afte
     fireEvent.click(photo);
     const select = screen.getByRole<HTMLSelectElement>("combobox", { name: "Analyzer" });
     await waitFor(() => expect(select.disabled).toBe(false), { timeout: 2000 });
-    expect(submitted).toEqual([]);
-    fireEvent.change(select, { target: { value: "prebuilt-layout" } });
+    expect(select.value).toBe("");
+    expect(screen.queryByRole("button", { name: "Get recommendation" })).toBeNull();
+    expect(documentRequests).toEqual([]);
+    fireEvent.change(select, { target: { value: "prebuilt-read" } });
+    expect(documentRequests).toEqual([]);
     fireEvent.click(screen.getByRole("button", { name: "Analyze file" }));
     const download = await screen.findByRole<HTMLAnchorElement>("link", { name: "Download JSON" }, { timeout: 2000 });
     expect(new URL(download.href).pathname).toBe("/viewer-session/documents/2/result.json");
-    expect(submitted).toEqual(["/viewer-session/documents/2/analyze"]);
-});
-
-it("offers Layout for a mixed PDF but leaves an inconclusive PDF manual, without OCR or automatic analysis", async () => {
-    const text = "Invoice\nBill to: Contoso\nTotal $21.00";
-    const mixed = [text, "Statement period\nOpening balance\nClosing balance"];
-    const unknown = [text, ""];
-    const files = [
-        { id: "1", name: "invoice.pdf", directory: "", status: "pending", recommendation: { format: "pdf", canOCR: true } },
-        { id: "2", name: "mixed.pdf", directory: "", status: "pending", suggestedAnalyzer: "prebuilt-invoice",
-            recommendation: { format: "pdf", canOCR: true } },
-        { id: "3", name: "unknown.pdf", directory: "", status: "pending", suggestedAnalyzer: "prebuilt-invoice",
-            recommendation: { format: "pdf", canOCR: true } },
-    ];
-    const posts: string[] = [];
-    const cases = [
-        { path: "/viewer-session/documents/1/recommend", pages: [text], types: ["invoice"] },
-        { path: "/viewer-session/documents/2/recommend", pages: mixed, types: ["invoice", "bank statement"] },
-        { path: "/viewer-session/documents/3/recommend", pages: unknown, types: ["invoice", ""] },
-    ];
-    for (const { pages } of cases) {
-        vi.mocked(readPdfRecommendationBatches).mockImplementationOnce(async (_url, _signal, inspect) => {
-            await inspect({ texts: pages, checked: pages.length, total: pages.length });
-            return { pageCount: pages.length, scan: false };
-        });
-    }
-    fetcher.mockImplementation((input, request) => {
-        const path = new URL(input instanceof Request ? input.url : input).pathname;
-        if (request?.method === "POST") posts.push(path);
-        if (path.endsWith("/session.json")) {
-            return Promise.resolve(json({ onDemand: true, files, analyzers: ["prebuilt-invoice", "prebuilt-layout", "prebuilt-read"] }));
-        }
-        const fixture = cases.find(sample => sample.path === path);
-        if (!fixture) return Promise.reject(new Error(`Unexpected request: ${path}`));
-        expect(request).toMatchObject({ method: "POST", body: JSON.stringify(fixture.pages) });
-        return Promise.resolve(json(fixture.types));
-    });
-    render(<App />);
-    const recommendation = await screen.findByRole("region", { name: "Analyzer recommendation" });
-    expect(recommendation.textContent).toContain("prebuilt-invoice");
-    expect(recommendation.textContent).toContain("read locally");
-    expect(vi.mocked(readPdfRecommendationBatches).mock.calls[0]?.[0].pathname).toBe("/viewer-session/documents/1/source/invoice.pdf");
-    const select = screen.getByRole<HTMLSelectElement>("combobox", { name: "Analyzer" });
-    expect(select.value).toBe("");
-    fireEvent.click(within(recommendation).getByRole("button", { name: "Use recommendation" }));
-    expect(select.value).toBe("prebuilt-invoice");
-    expect(posts).toEqual(["/viewer-session/documents/1/recommend"]);
-
-    fireEvent.click(screen.getByRole("button", { name: "mixed.pdf, Pending" }));
-    const layout = await screen.findByRole("region", { name: "Analyzer recommendation" });
-    expect(layout.textContent).toContain("prebuilt-layout");
-    expect(layout.textContent).toContain("Different document types were detected");
-    expect(layout.textContent).toContain("across 2 pages, read locally");
-    const mixedSelect = screen.getByRole<HTMLSelectElement>("combobox", { name: "Analyzer" });
-    expect(mixedSelect.value).toBe("");
-    fireEvent.click(within(layout).getByRole("button", { name: "Use recommendation" }));
-    expect(mixedSelect.value).toBe("prebuilt-layout");
-    expect(screen.queryByRole("button", { name: "Get recommendation" })).toBeNull();
-
-    fireEvent.click(screen.getByRole("button", { name: "unknown.pdf, Pending" }));
-    await screen.findByText("No confident recommendation. Choose an analyzer.");
-    expect(screen.getByRole<HTMLSelectElement>("combobox", { name: "Analyzer" }).value).toBe("");
-    expect(screen.queryByRole("button", { name: "Get recommendation" })).toBeNull();
-    expect(posts).toEqual(cases.map(sample => sample.path));
-});
-
-it("waits for the last batch of a 41-page PDF before recommending an analyzer", async () => {
-    let finish!: () => void;
-    const lastBatch = new Promise<void>(resolve => { finish = resolve; });
-    const invoices = Array.from({ length: 20 }, () => "Invoice\nBill to: Contoso\nTotal $21.00");
-    const statement = "Statement of account";
-    vi.mocked(readPdfRecommendationBatches).mockImplementationOnce(async (_url, _signal, inspect) => {
-        await inspect({ texts: invoices, checked: 20, total: 41 });
-        await inspect({ texts: invoices, checked: 40, total: 41 });
-        await lastBatch;
-        await inspect({ texts: [statement], checked: 41, total: 41 });
-        return { pageCount: 41, scan: false };
-    });
-    const posts: string[] = [];
-    fetcher.mockImplementation((input, request) => {
-        const path = new URL(input instanceof Request ? input.url : input).pathname;
-        if (request?.method === "POST") posts.push(path);
-        if (path.endsWith("/session.json")) return Promise.resolve(json({
-            onDemand: true, analyzers: ["prebuilt-invoice", "prebuilt-layout", "prebuilt-read"],
-            files: [{ id: "1", name: "long.pdf", directory: "", status: "pending",
-                recommendation: { format: "pdf", canOCR: true } }],
-        }));
-        if (path === "/viewer-session/documents/1/recommend") return Promise.resolve(json(
-            request?.body === JSON.stringify([statement]) ? ["bank statement"] : invoices.map(() => "invoice"),
-        ));
-        return Promise.reject(new Error(`Unexpected request: ${path}`));
-    });
-    render(<App />);
-    await screen.findByText("Checking the PDF text locally (40 of 41 pages)...");
-    expect(screen.queryByRole("button", { name: "Use recommendation" })).toBeNull();
-    finish();
-    const layout = await screen.findByRole("region", { name: "Analyzer recommendation" });
-    expect(layout.textContent).toContain("prebuilt-layout");
-    expect(layout.textContent).toContain("across 41 pages, read locally");
-    expect(screen.queryByRole("button", { name: "Get recommendation" })).toBeNull();
-    expect(posts).toEqual(Array.from({ length: 3 }, () => "/viewer-session/documents/1/recommend"));
-});
-
-it("only starts Azure OCR on request, and only starts field extraction on Analyze file", async () => {
-    let ocrRequested = false;
-    const posts: string[] = [];
-    fetcher.mockImplementation((input, request) => {
-        const path = new URL(input instanceof Request ? input.url : input).pathname;
-        if (request?.method === "POST") posts.push(path);
-        if (path.endsWith("/session.json")) return Promise.resolve(json({
-            onDemand: true, analyzers: ["prebuilt-layout", "prebuilt-read", "prebuilt-receipt"],
-            files: [{ id: "1", name: "receipt.png", directory: "", status: "pending", recommendation: {
-                format: "image", canOCR: true,
-                ...(ocrRequested ? { ocr: { status: "done", analyzerId: "prebuilt-receipt" } } : {}),
-            } }],
-        }));
-        if (path.endsWith("/recommend-ocr")) {
-            ocrRequested = true;
-            return Promise.resolve(new Response(null, { status: 202 }));
-        }
-        expect(path).toBe("/viewer-session/documents/1/analyze");
-        expect(request).toMatchObject({ method: "POST", body: '"prebuilt-receipt"' });
-        return Promise.resolve(new Response(null, { status: 202 }));
-    });
-    render(<App />);
-    const get = await screen.findByRole("button", { name: "Get recommendation" });
-    expect(get.getAttribute("aria-describedby")).toBe("cli-recommendation-ocr-note");
-    expect(screen.getByText(/send the file to Azure.*OCR charges apply/)).toBeTruthy();
-    expect(posts).toEqual([]);
-    fireEvent.click(get);
-    const use = await screen.findByRole("button", { name: "Use recommendation" }, { timeout: 2000 });
-    const select = screen.getByRole<HTMLSelectElement>("combobox", { name: "Analyzer" });
-    expect(select.value).toBe("");
-    fireEvent.click(use);
-    expect(select.value).toBe("prebuilt-receipt");
-    expect(posts).toEqual(["/viewer-session/documents/1/recommend-ocr"]);
-    fireEvent.click(screen.getByRole("button", { name: "Analyze file" }));
-    expect(posts).toEqual(["/viewer-session/documents/1/recommend-ocr", "/viewer-session/documents/1/analyze"]);
-    await screen.findByText("Analysis in progress");
+    expect(documentRequests).toEqual(["/viewer-session/documents/2/analyze", "/viewer-session/documents/2/session.json"]);
 });
 
 it("keeps the file and analyzer after a confirmed first failure, and only retries on explicit confirmation", async () => {

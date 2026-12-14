@@ -107,6 +107,77 @@ test("CLI keeps the Theme popup accessible in expanded and collapsed Files", asy
     await expect(page.getByRole("button", { name: "Theme", exact: true })).toHaveCount(1);
 });
 
+test("CLI Analyzer focus stays on a single border with pointer and keyboard input", async ({ page }) => {
+    await page.emulateMedia({ colorScheme: "dark" });
+    await page.route("**/frontend/app/session.json", route => route.fulfill({ json: {
+        onDemand: true, analyzers: ["prebuilt-layout", "prebuilt-invoice"],
+        files: [{ id: "1", name: "statement.pdf", directory: "", status: "pending" }],
+    } }));
+    await page.goto(cli);
+
+    const select = page.getByRole("combobox", { name: "Analyzer", exact: true });
+    const analyze = page.getByRole("button", { name: "Analyze file", exact: true });
+    const restingBorder = await select.evaluate(element => getComputedStyle(element).borderTopColor);
+
+    await select.click();
+    await expect(select).toBeFocused();
+    await expect(select).toHaveCSS("outline-style", "none");
+    await expect(select).toHaveCSS("border-top-width", "1px");
+    await select.press("Escape");
+    await select.selectOption("prebuilt-layout");
+
+    await analyze.press("Shift+Tab");
+    await expect(select).toBeFocused();
+    await expect(select).toHaveCSS("outline-style", "none");
+    await expect(select).toHaveCSS("border-top-width", "1px");
+    const { borderTopColor, backgroundColor } = await select.evaluate(element => {
+        const style = getComputedStyle(element);
+        return { borderTopColor: style.borderTopColor, backgroundColor: style.backgroundColor };
+    });
+    expect(borderTopColor).not.toBe(restingBorder);
+    expect(contrast(borderTopColor, backgroundColor)).toBeGreaterThanOrEqual(3);
+});
+
+test("CLI Change analyzer requires a manual choice and keeps the existing result", async ({ page }) => {
+    const requests: { analyzer: unknown; token: string | null }[] = [];
+    await page.route("**/frontend/app/session.json", route => route.fulfill({ json: {
+        onDemand: true, analyzers: ["prebuilt-layout", "prebuilt-invoice"],
+        files: [{ id: "1", name: "invoice.pdf", directory: "", status: "ready", resultState: {
+            analyzerId: "prebuilt-layout", version: 1, changeToken: "TOKEN", recommendedAnalyzer: "prebuilt-invoice",
+        } }],
+    } }));
+    await page.route("**/frontend/app/documents/1/session.json", route => route.fulfill({ json: {
+        name: "invoice.pdf", source: null, result: { apiVersion: "2027-01-01", contents: [
+            { kind: "document", markdown: "# Saved invoice result" },
+        ] },
+    } }));
+    await page.route("**/frontend/app/documents/1/reanalyze", async route => {
+        expect(route.request().method()).toBe("POST");
+        requests.push({ analyzer: route.request().postDataJSON(), token: await route.request().headerValue("if-match") });
+        await route.fulfill({ status: 202 });
+    });
+    await page.goto(cli);
+
+    const saved = page.getByRole("heading", { name: "Saved invoice result" });
+    await expect(saved).toBeVisible();
+    await page.getByRole("button", { name: "More actions for invoice.pdf" }).click();
+    await page.getByRole("menuitem", { name: "Change analyzer…" }).click();
+    const dialog = page.getByRole("dialog", { name: "Change analyzer" });
+    const select = dialog.getByRole("combobox", { name: "New analyzer" });
+    const submit = dialog.getByRole("button", { name: "Reanalyze file" });
+    await expect(select).toHaveValue("");
+    await expect(select).toBeFocused();
+    await expect(select).toHaveCSS("outline-style", "none");
+    await expect(dialog.getByRole("button", { name: "Use recommendation" })).toHaveCount(0);
+    await expect(submit).toBeDisabled();
+    await select.selectOption("prebuilt-invoice");
+    expect(requests).toEqual([]);
+    await submit.click();
+    await expect(dialog).toHaveCount(0);
+    expect(requests).toEqual([{ analyzer: "prebuilt-invoice", token: '"TOKEN"' }]);
+    await expect(saved).toBeVisible();
+});
+
 test("CLI displays Markdown in place of an unsupported source without requesting the file", async ({ page }) => {
     const result = { status: "Succeeded", result: { apiVersion: "2027-01-01", contents: [
         { kind: "document", markdown: "# Extracted notes" },
