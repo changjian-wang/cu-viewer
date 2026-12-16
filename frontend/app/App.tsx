@@ -384,7 +384,7 @@ function BatchViewer({ initial, base, theme }: { initial: BatchEntry; base: URL;
         const resize = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(updateFileScroll);
         resize?.observe(list);
         return () => resize?.disconnect();
-    }, [collapsed, files.length, filter, updateFileScroll]);
+    }, [collapsed, files.length, filter, showAPIVersion, updateFileScroll]);
 
     const scrollFilesDown = () => {
         const list = fileList.current;
@@ -504,7 +504,7 @@ function BatchViewer({ initial, base, theme }: { initial: BatchEntry; base: URL;
 
     const chooseFiles = () => picker.current?.click();
     const intakeDisabled = adding || disconnected;
-    return <div className="cli-batch" data-collapsed={collapsed} data-cu-theme-mode={mode} data-api-version={showAPIVersion || undefined}
+    return <div className="cli-batch" data-collapsed={collapsed} data-cu-theme-mode={mode}
         onDragOver={onDemand ? event => {
             if (!event.dataTransfer.types.includes("Files")) return;
             event.preventDefault();
@@ -596,13 +596,15 @@ function BatchViewer({ initial, base, theme }: { initial: BatchEntry; base: URL;
                                 onClick={() => { setFileMenu(undefined); setActiveId(file.id); }}>
                                 <span className="cu-contents-entry-icon" data-icon={fileIcon} aria-hidden="true"><ViewerIcon name={fileIcon} /></span>
                                 {!collapsed && <span className="cli-file-label"><strong>{file.name}</strong>
+                                    {showVersion && <small title={`API version: ${file.apiVersion ?? "not recorded"}`}>
+                                        {file.apiVersion ?? "\u2014"}
+                                    </small>}
                                     {directory && <small>{directory}</small>}
                                 </span>}
                                 {!collapsed && status && <span className="cli-file-status" data-status={file.status}
                                     title={reused ? "Uses a previously saved result; this file was not analyzed again." : undefined}>
                                     {status}
                                 </span>}
-                                {showVersion && <span className="cli-file-api-version">{file.apiVersion ?? "\u2014"}</span>}
                             </button>
                             {showMore && <button type="button" className="cli-file-more" title="More actions"
                                 aria-label={`More actions for ${fileLabel}`} aria-haspopup="menu" aria-expanded={menuOpen}
@@ -816,14 +818,15 @@ function FileAnalysis({ file, analyzers, submission, disabled, onSubmit, fixedAn
         if (!analyzing && !catalog && choice && !analyzers.includes(choice)) setChoice(undefined);
     }, [analyzers, analyzing, catalog, choice]);
     const fileIcon = getFileIconName(file.name);
+    const statusText = checking ? "Checking analysis status..." : analyzing ? "Analysis in progress"
+        : failed ? "Analysis failed" : unconfirmed ? "Analysis status unknown" : undefined;
 
     return <div className="cli-file-analysis-card">
         <header className="cli-file-analysis-identity">
             <span className="cu-contents-entry-icon" data-icon={fileIcon} aria-hidden="true"><ViewerIcon name={fileIcon} /></span>
             <div>
                 <h2>{file.name}</h2>
-                <p>{checking ? "Checking analysis status..." : analyzing ? "Analysis in progress"
-                    : failed ? "Analysis failed" : unconfirmed ? "Analysis status unknown" : "Not analyzed yet"}</p>
+                {statusText && <p>{statusText}</p>}
             </div>
         </header>
         {unconfirmed ? <div className="cli-file-analysis-recovery">

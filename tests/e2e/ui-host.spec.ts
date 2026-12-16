@@ -99,20 +99,25 @@ test("CLI Files use regular-weight filenames in light and dark themes", async ({
     }
 });
 
-test("CLI uses 14px empty-state typography and the Fields selection palette for primary actions", async ({ page }) => {
+test("CLI uses 14px typography and compact text buttons on empty and pending screens", async ({ page }) => {
     let pending = false;
     await page.route("**/frontend/app/session.json", route => route.fulfill({ json: {
-        onDemand: true, analyzers: ["prebuilt-layout"], fixedAnalyzer: "prebuilt-layout",
-        files: pending ? [{ id: "1", name: "invoice.pdf", directory: "", status: "pending" }] : [],
+        onDemand: true, apiVersions: ["2027-01-01"], defaultApiVersion: "2027-01-01", fixedAnalyzer: "prebuilt-layout",
+        files: pending ? [{ id: "1", name: "invoice.pdf", directory: "", status: "pending",
+            previewUrl: "./source/invoice.pdf" }] : [],
     } }));
+    await page.route("**/frontend/app/documents/1/source/invoice.pdf", route => route.fulfill({
+        contentType: "application/pdf", body: reviewPdf(),
+    }));
     await page.goto(cli);
 
     const files = page.getByRole("complementary", { name: "Batch files" });
     const empty = page.getByRole("region", { name: "Add files to get started" });
+    const add = files.getByRole("button", { name: "Add files", exact: true });
     const choose = empty.getByRole("button", { name: "Choose files", exact: true });
     for (const control of [
         files.getByRole("heading", { name: "Files", exact: true }),
-        files.getByRole("button", { name: "Add files", exact: true }),
+        add,
         empty.getByRole("heading"),
         empty.getByText(/^Choose files or drop them here/),
         choose,
@@ -120,6 +125,10 @@ test("CLI uses 14px empty-state typography and the Fields selection palette for 
         await expect(control).toHaveCSS("font-size", "14px");
         await expect(control).toHaveCSS("font-family", /Segoe UI/);
     }
+    await expect(add).toHaveCSS("padding", "5px 12px");
+    await expect(choose).toHaveCSS("padding", "5px 12px");
+    await files.getByRole("button", { name: "Collapse file list" }).click();
+    await expect(add).toHaveCSS("padding", "0px");
 
     const themes = [["light", "rgb(229, 218, 255)"], ["dark", "rgb(61, 50, 86)"]] as const;
     for (const [colorScheme, background] of themes) {
@@ -131,8 +140,18 @@ test("CLI uses 14px empty-state typography and the Fields selection palette for 
 
     pending = true;
     await page.reload();
-    const analyze = page.getByRole("button", { name: "Analyze file", exact: true });
+    const analysis = page.getByRole("region", { name: "File analysis" });
+    const analyze = analysis.getByRole("button", { name: "Analyze file", exact: true });
     await expect(analyze).toBeEnabled();
+    await expect(analysis.getByText("Not analyzed yet")).toHaveCount(0);
+    await expect(files.getByRole("button", { name: "invoice.pdf, Pending", exact: true })).toBeVisible();
+    for (const label of ["API version", "Analyzer"]) {
+        await expect(analysis.locator("label").filter({ hasText: label })).toHaveCSS("font-weight", "400");
+    }
+    await expect(analyze).toHaveCSS("font-size", "14px");
+    await expect(analyze).toHaveCSS("font-family", /Segoe UI/);
+    await expect(analyze).toHaveCSS("padding", "5px 12px");
+    await expect(analyze).toHaveCSS("height", "32px");
     for (const [colorScheme, background] of themes) {
         await page.emulateMedia({ colorScheme });
         await expect(analyze).toHaveCSS("background-color", background);
@@ -402,12 +421,13 @@ test("CLI uses the chosen API version for analyzers and shows per-result version
     });
     await page.goto(cli);
 
-    const files = page.getByRole("list", { name: "Files in this analysis batch" });
-    const column = page.getByRole("checkbox", { name: "Show API version" });
+    const sidebar = page.getByRole("complementary", { name: "Batch files" });
+    const files = sidebar.getByRole("list", { name: "Files in this analysis batch" });
+    const showVersions = sidebar.getByRole("checkbox", { name: "Show API version" });
     const version = page.getByRole("combobox", { name: "API version", exact: true });
     const analyzer = page.getByRole("button", { name: "Analyzer", exact: true });
     const analyze = page.getByRole("button", { name: "Analyze file", exact: true });
-    await expect(column).not.toBeChecked();
+    await expect(showVersions).not.toBeChecked();
     await files.getByRole("button", { name: "new.pdf, Pending", exact: true }).click();
     await analyzer.click();
     await page.getByRole("option", { name: "ga-only", exact: true }).click();
@@ -431,11 +451,33 @@ test("CLI uses the chosen API version for analyzers and shows per-result version
     await expect(popup.getByRole("option")).toHaveText(["newer-only"]);
     await popup.getByRole("option", { name: "newer-only" }).click();
     expect(submissions).toEqual([]);
-    await column.check();
-    await expect(files.getByRole("button", { name: `saved.pdf, Reused result, API version: ${ga}` })).toBeVisible();
-    await expect(files.getByRole("button", { name: "unknown.pdf, API version: not recorded" })).toContainText("\u2014");
+    const source = page.getByRole("region", { name: "Source document", exact: true });
+    const before = await Promise.all([sidebar.boundingBox(), source.boundingBox()]);
+    await showVersions.check();
+    const saved = files.getByRole("button", { name: `saved.pdf, Reused result, API version: ${ga}` });
+    const [filename, metadata] = await Promise.all([
+        saved.getByText("saved.pdf", { exact: true }).boundingBox(),
+        saved.getByText(ga, { exact: true }).boundingBox(),
+    ]);
+    if (!filename || !metadata) throw new Error("The saved file and its API version must be visible.");
+    expect(metadata.x).toBe(filename.x);
+    expect(metadata.y).toBeGreaterThanOrEqual(filename.y + filename.height);
+    const after = await Promise.all([sidebar.boundingBox(), source.boundingBox()]);
+    for (const [index, bounds] of before.entries()) {
+        if (!bounds || !after[index]) throw new Error("The sidebar and source pane must remain visible.");
+        expect(after[index].width).toBe(bounds.width);
+        expect(after[index].x).toBe(bounds.x);
+    }
+    await expect(files.getByRole("button", { name: "unknown.pdf, API version: not recorded" })
+        .getByText("\u2014", { exact: true })).toBeVisible();
+    await sidebar.getByRole("button", { name: "Collapse file list" }).click();
+    await expect(files.getByText(ga, { exact: true })).toHaveCount(0);
+    await sidebar.getByRole("button", { name: "Expand file list" }).click();
+    await expect(showVersions).toBeChecked();
+    await expect(saved.getByText(ga, { exact: true })).toBeVisible();
     await analyze.click();
-    await expect(files.getByRole("button", { name: `new.pdf, API version: ${newer}` })).toBeVisible();
+    await expect(files.getByRole("button", { name: `new.pdf, API version: ${newer}` })
+        .getByText(newer, { exact: true })).toBeVisible();
     expect(submissions).toEqual([{ version: newer, analyzer: "newer-only" }]);
 });
 

@@ -193,7 +193,8 @@ it("analyzes only the explicitly selected file and leaves the next same-format f
     render(<App />);
     const source = await screen.findByRole("region", { name: "Source document" });
     expect(within(source).getByRole("heading", { name: "first.pdf" })).toBeTruthy();
-    expect(within(source).getByText("Not analyzed yet")).toBeTruthy();
+    expect(within(source).queryByText("Not analyzed yet")).toBeNull();
+    expect(screen.getByRole("button", { name: "first.pdf, Pending" })).toBeTruthy();
     expect(source.querySelector('[data-icon="filePdf"] svg[aria-hidden="true"]')).not.toBeNull();
     expect(analyzerPicker().textContent).toBe("Choose an analyzer");
     expect(within(source).getByRole<HTMLButtonElement>("button", { name: "Analyze file" }).disabled).toBe(true);
@@ -203,6 +204,7 @@ it("analyzes only the explicitly selected file and leaves the next same-format f
     fireEvent.click(analyze);
     fireEvent.click(analyze);
     await within(source).findByText("Analyzing…");
+    expect(within(source).getByText("Analysis in progress")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "next.pdf, Pending" }));
     expect(analyzerPicker().textContent).toBe("Choose an analyzer");
     fireEvent.click(screen.getByRole("button", { name: "first.pdf, Analyzing" }));
