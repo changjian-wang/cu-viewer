@@ -99,6 +99,85 @@ test("CLI Files use regular-weight filenames in light and dark themes", async ({
     }
 });
 
+test("CLI uses 14px empty-state typography and the Fields selection palette for primary actions", async ({ page }) => {
+    let pending = false;
+    await page.route("**/frontend/app/session.json", route => route.fulfill({ json: {
+        onDemand: true, analyzers: ["prebuilt-layout"], fixedAnalyzer: "prebuilt-layout",
+        files: pending ? [{ id: "1", name: "invoice.pdf", directory: "", status: "pending" }] : [],
+    } }));
+    await page.goto(cli);
+
+    const files = page.getByRole("complementary", { name: "Batch files" });
+    const empty = page.getByRole("region", { name: "Add files to get started" });
+    const choose = empty.getByRole("button", { name: "Choose files", exact: true });
+    for (const control of [
+        files.getByRole("heading", { name: "Files", exact: true }),
+        files.getByRole("button", { name: "Add files", exact: true }),
+        empty.getByRole("heading"),
+        empty.getByText(/^Choose files or drop them here/),
+        choose,
+    ]) {
+        await expect(control).toHaveCSS("font-size", "14px");
+        await expect(control).toHaveCSS("font-family", /Segoe UI/);
+    }
+
+    const themes = [["light", "rgb(229, 218, 255)"], ["dark", "rgb(61, 50, 86)"]] as const;
+    for (const [colorScheme, background] of themes) {
+        await page.emulateMedia({ colorScheme });
+        await expect(choose).toHaveCSS("background-color", background);
+        const color = await choose.evaluate(element => getComputedStyle(element).color);
+        expect(contrast(color, background)).toBeGreaterThanOrEqual(4.5);
+    }
+
+    pending = true;
+    await page.reload();
+    const analyze = page.getByRole("button", { name: "Analyze file", exact: true });
+    await expect(analyze).toBeEnabled();
+    for (const [colorScheme, background] of themes) {
+        await page.emulateMedia({ colorScheme });
+        await expect(analyze).toHaveCSS("background-color", background);
+        const color = await analyze.evaluate(element => getComputedStyle(element).color);
+        expect(contrast(color, background)).toBeGreaterThanOrEqual(4.5);
+    }
+});
+
+test("CLI Files and source bottom bars align and use the same surface when expanded or collapsed", async ({ page }) => {
+    await page.route("**/frontend/app/session.json", route => route.fulfill({ json: {
+        onDemand: true, themeUrl: "./theme",
+        files: [{ id: "1", name: "invoice.pdf", directory: "", status: "ready" }],
+    } }));
+    await page.route("**/frontend/app/theme", route => route.fulfill({ json: "system" }));
+    await page.route("**/frontend/app/documents/1/session.json", route => route.fulfill({ json: {
+        name: "invoice.pdf", source: "./source/invoice.pdf",
+        result: { contents: [{ kind: "document", markdown: "# Saved invoice" }] },
+    } }));
+    await page.route("**/frontend/app/documents/1/source/invoice.pdf", route => route.fulfill({
+        contentType: "application/pdf", body: reviewPdf(),
+    }));
+    await page.goto(cli);
+    await expect(page.getByRole("img", { name: "Rendered source page 1" })).toBeVisible();
+
+    const files = page.getByRole("complementary", { name: "Batch files" });
+    const footer = files.locator("footer");
+    const source = page.getByRole("region", { name: "Source document", exact: true });
+    const toolbar = source.getByRole("group", { name: "Source document toolbar" });
+    for (const name of ["Collapse file list", "Expand file list"]) {
+        for (const [colorScheme, fill] of [["light", "rgb(255, 255, 255)"], ["dark", "rgb(30, 34, 43)"]] as const) {
+            await page.emulateMedia({ colorScheme });
+            await expect(footer).toHaveCSS("background-color", fill);
+            await expect(source).toHaveCSS("background-color", fill);
+            const border = await toolbar.evaluate(element => getComputedStyle(element).borderTopColor);
+            await expect(footer).toHaveCSS("border-top-color", border);
+            const [fileBar, sourceBar] = await Promise.all([footer.boundingBox(), toolbar.boundingBox()]);
+            if (!fileBar || !sourceBar) throw new Error("Both bottom bars must be visible.");
+            expect(fileBar.height).toBe(44);
+            expect(fileBar.height).toBe(sourceBar.height);
+            expect(Math.abs(fileBar.y - sourceBar.y)).toBeLessThanOrEqual(1);
+        }
+        await files.getByRole("button", { name }).click();
+    }
+});
+
 test("CLI keeps the Theme popup accessible in expanded and collapsed Files", async ({ page }) => {
     await page.setViewportSize({ width: 700, height: 600 });
     await page.route("**/frontend/app/session.json", route => route.fulfill({

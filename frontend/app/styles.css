@@ -8,7 +8,8 @@ body { font-family: "Segoe UI", sans-serif; color: #243145; background: #f4f5f7;
 .cli-host[data-cu-theme-mode="dark"] { color-scheme: dark; background: #1e222b; color: #e7ebf2; }
 .cli-host[data-cu-theme-mode="dark"] .cli-workspace > [role="alert"] { color: #ffadb7; }
 .cli-batch { --files-bg: #f8f9fc; --files-text: #243145; --files-muted: #53617a; --files-border: #d9dfea; --files-active: #ede9fb; --files-accent: #5c389f; --files-unavailable: #9b2730;
-    --analysis-surface: #fff; --analysis-input-border: #8493a8; --analysis-action: #5c389f;
+    --analysis-surface: #fff; --analysis-input-border: #8493a8; --analysis-action: var(--cu-light-selected-bg);
+    --files-footer-bg: var(--cu-light-surface); --files-footer-border: var(--cu-light-border);
     display: grid; grid-template-columns: clamp(180px, 17vw, 244px) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); height: 100%; }
 .cli-batch-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .cli-batch-main > .cli-host { flex: 1; min-height: 0; height: auto; }
@@ -22,7 +23,8 @@ body { font-family: "Segoe UI", sans-serif; color: #243145; background: #f4f5f7;
     background: var(--files-bg); color: var(--files-text); border-inline-end: 1px solid var(--files-border); }
 .cli-batch[data-cu-theme-mode="dark"] {
     --files-bg: #1e222b; --files-text: #e7ebf2; --files-muted: #aab4c7; --files-border: #414959; --files-active: #34294d; --files-accent: #d1baff; --files-unavailable: #ffadb7;
-    --analysis-surface: #262c37; --analysis-input-border: #78869a; --analysis-action: #6c4aab; }
+    --analysis-surface: #262c37; --analysis-input-border: #78869a; --analysis-action: var(--cu-dark-selected-bg);
+    --files-footer-bg: var(--cu-dark-surface); --files-footer-border: var(--cu-dark-border); }
 .cli-batch[data-cu-theme-mode="dark"] :is(.cli-files, .cli-change-analyzer) { color-scheme: dark; }
 .cli-files-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--files-border); }
 .cli-batch[data-collapsed="true"] .cli-files-header { justify-content: center; padding-inline: 0; }
@@ -32,25 +34,26 @@ body { font-family: "Segoe UI", sans-serif; color: #243145; background: #f4f5f7;
 .cli-files button:focus-visible { outline: 2px solid var(--files-accent); outline-offset: 1px; }
 .cli-files-header button { display: grid; place-items: center; width: 26px; height: 26px; flex: none; }
 .cli-files-content { display: flex; flex: 1; flex-direction: column; min-height: 0; padding: 8px; }
-.cli-files-content .cli-files-add { flex: none; margin-block-end: 8px; border: 1px solid var(--files-border); font-size: 13px; font-weight: 600; }
+.cli-files-content .cli-files-add { flex: none; margin-block-end: 8px; border: 1px solid var(--files-border); font-size: 14px; font-weight: 600; }
 .cli-batch[data-collapsed="true"] .cli-files-content .cli-files-add { align-self: center; }
 .cli-files-add:disabled, .cli-on-demand-empty button:disabled { opacity: .6; cursor: default; }
 .cli-files-content > .cli-files-add-error { overflow: auto; max-block-size: 25%; white-space: pre-line; flex-shrink: 1; }
-.cli-on-demand-empty { display: grid; place-items: center; padding: 20px; text-align: center; }
+.cli-on-demand-empty { display: grid; place-items: center; padding: 20px; text-align: center; font-size: 14px; }
 .cli-on-demand-empty section { box-sizing: border-box; width: min(100%, 440px); padding: 28px 22px;
     border: 1px dashed var(--analysis-input-border); border-radius: 10px; background: var(--analysis-surface); }
 .cli-on-demand-empty .cu-icon { width: 28px; height: 28px; color: var(--files-accent); }
-.cli-on-demand-empty h2 { font-size: 18px; margin: 10px 0 8px; }
-.cli-on-demand-empty p { margin: 0 0 16px; font-size: 14px; line-height: 1.5; color: var(--files-muted); }
+.cli-on-demand-empty h2 { font-size: inherit; margin: 10px 0 8px; }
+.cli-on-demand-empty p { margin: 0 0 16px; line-height: 1.5; color: var(--files-muted); }
 .cli-on-demand-empty button { padding: 8px 14px; border: 0; border-radius: 5px; background: var(--analysis-action);
-    color: white; font: inherit; font-weight: 600; cursor: pointer; }
+    color: var(--files-accent); font: inherit; font-weight: 600; cursor: pointer; }
 .cli-download-result { flex: none; display: flex; align-items: center; gap: 8px; padding: 6px 10px;
     border-block-end: 1px solid var(--files-border); background: var(--analysis-surface); font-size: 13px; }
 .cli-download-result a { flex: none; margin-inline-start: auto; padding: 4px 7px; color: var(--files-accent); }
 .cli-download-result .cli-file-analysis-error { color: var(--files-unavailable); overflow-wrap: anywhere; }
 .cli-files-footer { --cu-border: var(--files-border); --cu-surface-raised: var(--analysis-surface);
     --cu-focus: var(--files-accent); --cu-hover-bg: var(--files-active); --cu-selected-bg: var(--files-active);
-    flex: none; padding: 8px 10px; border-block-start: 1px solid var(--files-border); font-size: 12px; }
+    box-sizing: border-box; display: flex; align-items: center; flex: none; height: var(--cu-bottom-toolbar-height);
+    padding: 0 10px; background: var(--files-footer-bg); border-block-start: 1px solid var(--files-footer-border); font-size: 12px; }
 .cli-files-footer .cu-inline-error { color: var(--files-unavailable); overflow-wrap: anywhere; }
 .cli-batch[data-collapsed="true"] .cli-files-footer { position: relative; display: grid; place-items: center; padding-inline: 0; }
 .cli-batch[data-collapsed="true"] .cli-files-footer .cu-theme-setting > :is(.cu-theme-panel, .cu-inline-error) {
@@ -78,13 +81,13 @@ body { font-family: "Segoe UI", sans-serif; color: #243145; background: #f4f5f7;
     border: 1px solid var(--analysis-input-border); border-radius: 5px;
     background: var(--files-bg); color: var(--files-text); font: inherit; }
 .cli-batch .cli-file-analysis-card select.cli-api-version-select:focus-visible { outline: none; border-color: var(--files-accent); }
-.cli-file-analysis-card button:focus-visible { outline: 2px solid var(--files-accent); outline-offset: 2px; }
+.cli-on-demand-empty button:focus-visible, .cli-file-analysis-card button:focus-visible { outline: 2px solid var(--files-accent); outline-offset: 2px; }
 .cli-file-analysis-hint { margin: 0; min-height: 1.4em; }
 .cli-file-analysis-actions { display: flex; align-items: center; justify-content: flex-end; min-height: 36px; }
 .cli-file-analysis-actions [role="status"] { color: var(--files-muted); font-weight: 600; }
 .cli-file-analysis-card button { padding: 6px 14px; border: 0; background: var(--analysis-action);
-    color: white; font-weight: 600; cursor: pointer; }
-.cli-file-analysis-card button:not(:disabled):hover { filter: brightness(1.1); }
+    color: var(--files-accent); font-weight: 600; cursor: pointer; }
+.cli-on-demand-empty button:not(:disabled):hover, .cli-file-analysis-card button:not(:disabled):hover { filter: brightness(1.1); }
 .cli-file-analysis-card button:disabled { opacity: .6; cursor: default; }
 .cli-analyzer-picker { min-width: 0; }
 .cli-file-analysis-card button.cli-analyzer-trigger { display: flex; align-items: center; justify-content: space-between;
@@ -175,7 +178,8 @@ body { font-family: "Segoe UI", sans-serif; color: #243145; background: #f4f5f7;
     .cli-host[data-cu-theme-mode="system"] .cli-workspace > [role="alert"] { color: #ffadb7; }
     .cli-batch[data-cu-theme-mode="system"] {
         --files-bg: #1e222b; --files-text: #e7ebf2; --files-muted: #aab4c7; --files-border: #414959; --files-active: #34294d; --files-accent: #d1baff; --files-unavailable: #ffadb7;
-        --analysis-surface: #262c37; --analysis-input-border: #78869a; --analysis-action: #6c4aab; }
+        --analysis-surface: #262c37; --analysis-input-border: #78869a; --analysis-action: var(--cu-dark-selected-bg);
+        --files-footer-bg: var(--cu-dark-surface); --files-footer-border: var(--cu-dark-border); }
     .cli-batch[data-cu-theme-mode="system"] :is(.cli-files, .cli-change-analyzer) { color-scheme: dark; }
     .cli-batch[data-cu-theme-mode="system"] :is(.cli-files, .cli-file-analysis-card) .cu-contents-entry-icon {
         --cu-contents-icon-color: var(--cu-contents-icon-dark);
