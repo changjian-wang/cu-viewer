@@ -326,6 +326,9 @@ function BatchViewer({ initial, base, theme }: { initial: BatchEntry; base: URL;
     const inFlight = useRef(new Set<string>());
     const addingFiles = useRef(false);
     const picker = useRef<HTMLInputElement>(null);
+    const addFilesButton = useRef<HTMLButtonElement>(null);
+    const chooseFilesButton = useRef<HTMLButtonElement>(null);
+    const fileListToggle = useRef<HTMLButtonElement>(null);
     const [collapsed, setCollapsed] = useState(false);
     const [showAPIVersion, setShowAPIVersion] = useState(false);
     const [query, setQuery] = useState("");
@@ -407,6 +410,9 @@ function BatchViewer({ initial, base, theme }: { initial: BatchEntry; base: URL;
                 if (next.kind !== "batch" || (next.onDemand === true) !== onDemand) {
                     throw new Error("The CLI did not return this file session.");
                 }
+                if (next.files.length && chooseFilesButton.current?.matches(":focus-visible")) {
+                    addFilesButton.current?.focus({ preventScroll: true });
+                }
                 setBatch(next);
                 if (next.onDemand || next.analyzers || (next.apiVersions &&
                     next.files.some(file => file.status === "pending" || file.status === "analyzing"))) {
@@ -482,7 +488,7 @@ function BatchViewer({ initial, base, theme }: { initial: BatchEntry; base: URL;
         });
     };
 
-    const submit = (action: AnalysisAction, analyzer: string) => {
+    const submit = (action: AnalysisAction, analyzer: string, trigger: Element | null) => {
         const checking = action === "check-analysis";
         if (!active || !documentBase || (!checking && !analyzers?.includes(analyzer)) || inFlight.current.has(active.id) ||
             currentSubmission(active, submissions[active.id])?.status === "accepted" || disconnected) return;
@@ -492,6 +498,11 @@ function BatchViewer({ initial, base, theme }: { initial: BatchEntry; base: URL;
         if (!allowed) return;
         const id = active.id;
         inFlight.current.add(id);
+        if (trigger?.matches(":focus-visible")) {
+            const target = fileList.current?.querySelector<HTMLButtonElement>('button[aria-current="true"]') ??
+                addFilesButton.current ?? fileListToggle.current;
+            target?.focus();
+        }
         const attempt = { analyzer, token, checking };
         setSubmissions(current => ({ ...current, [id]: { ...attempt, status: "submitting" } }));
         void requestFileAnalysis(new URL(action, documentBase), analyzer, token, checking ? undefined : selectedVersion).then(() => {
@@ -502,7 +513,9 @@ function BatchViewer({ initial, base, theme }: { initial: BatchEntry; base: URL;
         }).finally(() => { inFlight.current.delete(id); });
     };
 
-    const chooseFiles = () => picker.current?.click();
+    const chooseFiles = () => {
+        if (!addingFiles.current && !disconnected) picker.current?.click();
+    };
     const intakeDisabled = adding || disconnected;
     return <div className="cli-batch" data-collapsed={collapsed} data-cu-theme-mode={mode}
         onDragOver={onDemand ? event => {
@@ -518,7 +531,7 @@ function BatchViewer({ initial, base, theme }: { initial: BatchEntry; base: URL;
         <aside className="cli-files" aria-label="Batch files">
             <div className="cli-files-header">
                 {!collapsed && <h1>Files</h1>}
-                <button type="button" title={collapsed ? "Expand file list" : "Collapse file list"}
+                <button ref={fileListToggle} type="button" title={collapsed ? "Expand file list" : "Collapse file list"}
                     aria-label={collapsed ? "Expand file list" : "Collapse file list"}
                     aria-controls="cli-batch-list" aria-expanded={!collapsed}
                     onClick={() => { setFileMenu(undefined); setCollapsed(!collapsed); }}>
@@ -535,8 +548,8 @@ function BatchViewer({ initial, base, theme }: { initial: BatchEntry; base: URL;
                             addFiles(Array.from(event.currentTarget.files ?? []));
                             event.currentTarget.value = "";
                         }} />
-                    <button type="button" className="cli-files-add" aria-label="Add files" title="Add files"
-                        disabled={intakeDisabled} onClick={chooseFiles}>
+                    <button ref={addFilesButton} type="button" className="cli-files-add" aria-label="Add files" title="Add files"
+                        disabled={disconnected} aria-disabled={adding || undefined} onClick={chooseFiles}>
                         <ViewerIcon name="plus" />{!collapsed && (adding ? "Adding files..." : "Add files")}
                     </button>
                 </>}
@@ -642,7 +655,8 @@ function BatchViewer({ initial, base, theme }: { initial: BatchEntry; base: URL;
                         <ViewerIcon name="file" />
                         <h2 id="cli-add-files-title">Add files to get started</h2>
                         <p>Choose files or drop them here. Files stay on this computer until you select Analyze file.</p>
-                        <button type="button" disabled={intakeDisabled} onClick={chooseFiles}>Choose files</button>
+                        <button ref={chooseFilesButton} type="button" disabled={disconnected}
+                            aria-disabled={adding || undefined} onClick={chooseFiles}>Choose files</button>
                     </section>
                 </div>
             </main>
@@ -800,7 +814,7 @@ function AnalyzerCatalogNotice({ catalog }: { catalog: CatalogStatus }) {
 
 function FileAnalysis({ file, analyzers, submission, disabled, onSubmit, fixedAnalyzer, filter, versionChoice, catalog }: {
     file: BatchFile; analyzers: string[]; submission: Submission | undefined; disabled: boolean;
-    onSubmit: (action: AnalysisAction, analyzer: string) => void;
+    onSubmit: (action: AnalysisAction, analyzer: string, trigger: Element | null) => void;
     filter: AnalyzerFilter;
     fixedAnalyzer: string | undefined; versionChoice: VersionChoice | undefined; catalog: CatalogStatus | undefined;
 }) {
@@ -837,11 +851,14 @@ function FileAnalysis({ file, analyzers, submission, disabled, onSubmit, fixedAn
             {submission?.status === "error" && <p className="cli-file-analysis-error" role="alert">{submission.message}</p>}
             {attempt?.token && <div className="cli-file-analysis-actions">
                 <button type="button" disabled={disabled || analyzing || submitting}
-                    onClick={() => onSubmit("check-analysis", attempt.analyzerId)}>Check analysis status</button>
+                    onClick={event => onSubmit("check-analysis", attempt.analyzerId, event.currentTarget)}>Check analysis status</button>
             </div>}
         </div> : <form onSubmit={event => {
             event.preventDefault();
-            if (selected && !catalog && !disabled && !submitting && !analyzing) onSubmit("analyze", selected);
+            if (selected && !catalog && !disabled && !submitting && !analyzing) {
+                const focused = event.currentTarget.ownerDocument.activeElement;
+                onSubmit("analyze", selected, event.currentTarget.contains(focused) ? focused : null);
+            }
         }}>
             {failed && <p className="cli-file-analysis-error" role="alert">{file.message}</p>}
             {versionChoice && !analyzing && <APIVersionPicker id="cli-file-api-version" choice={versionChoice}

@@ -40,6 +40,18 @@ export async function ready(page: Page): Promise<void> {
     await expect(page.getByRole("alert")).toHaveCount(0);
 }
 
+export async function tabTo(page: Page, target: Locator): Promise<void> {
+    for (let count = 0; count < 180; count++) {
+        await page.keyboard.press("Tab");
+        if (await target.evaluate(element => element === document.activeElement)) {
+            await expect(target).toBeFocused();
+            expect(await target.evaluate(element => element.matches(":focus-visible"))).toBe(true);
+            return;
+        }
+    }
+    throw new Error("The target control is not reachable in the keyboard Tab order.");
+}
+
 export async function fitSource(page: Page, mode: "page" | "width"): Promise<void> {
     await page.getByRole("combobox", { name: "Zoom", exact: true }).selectOption(mode);
     await ready(page);

@@ -7,15 +7,19 @@ export function ResizeHandle({ label, value, min, max, step, defaultValue, onCha
     const drag = useRef<{ start: number; value: number } | null>(null);
     const [active, setActive] = useState(false);
     const bound = (next: number): number => Math.min(max, Math.max(min, next));
+    const reset = (): void => onChange(bound(defaultValue));
     const finish = (): void => { drag.current = null; setActive(false); };
     return <div role="separator" aria-label={label} aria-orientation="vertical" aria-valuenow={Math.round(value)}
         aria-valuemin={Math.round(min)} aria-valuemax={Math.round(max)} tabIndex={0}
         className={`cu-resizer ${className}${active ? " is-resizing" : ""}`}
-        onDoubleClick={() => onChange(bound(defaultValue))}
+        onDoubleClick={reset}
         onKeyDown={event => {
             if (event.key === "Escape" && drag.current) {
                 event.preventDefault(); event.stopPropagation();
                 onChange(bound(drag.current.value)); finish();
+            } else if (event.key === "Enter") {
+                event.preventDefault(); event.stopPropagation();
+                reset();
             } else if (event.key === "ArrowLeft" || event.key === "ArrowRight" || event.key === "Home" || event.key === "End") {
                 event.preventDefault(); event.stopPropagation();
                 onChange(event.key === "Home" ? min : event.key === "End" ? max :

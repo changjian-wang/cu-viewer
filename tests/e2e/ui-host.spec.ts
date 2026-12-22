@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
 import { inspectJson } from "../../frontend/src/model/resultLimits";
-import { contrast, expandField, openFieldsSettings, ready, screenshotPixels, selectContent, selectResultView } from "./viewerAssertions";
+import { contrast, expandField, openFieldsSettings, ready, screenshotPixels, selectContent, selectResultView, tabTo } from "./viewerAssertions";
 import { reviewPdf, standardFontPdf } from "./pdfFixtures";
 
 const host = `/@fs/${resolve("tests", "e2e", "source-inputs.html").replaceAll("\\", "/")}`;
@@ -34,6 +34,98 @@ async function openCli(page: Page, result: unknown, labels: unknown, initialOrde
     await page.goto(cli);
     return writes;
 }
+
+test("CLI keyboard intake keeps focus while adding and after the empty screen is replaced", async ({ page }) => {
+    const name = "invoice-multipage.pdf";
+    let added = false;
+    let finishUpload!: () => void;
+    const uploading = new Promise<void>(resolve => { finishUpload = resolve; });
+    await page.route("**/frontend/app/session.json", route => route.fulfill({ json: {
+        onDemand: true, analyzers: ["prebuilt-invoice"],
+        files: added ? [{ id: "1", name, directory: "", status: "pending" }] : [],
+    } }));
+    await page.route("**/frontend/app/files", async route => {
+        expect(route.request().method()).toBe("POST");
+        await uploading;
+        added = true;
+        await route.fulfill({ status: 201 });
+    });
+
+    await page.goto(cli);
+    const choose = page.getByRole("button", { name: "Choose files", exact: true });
+    const add = page.getByRole("button", { name: "Add files", exact: true });
+    await expect(choose).toBeEnabled();
+    await tabTo(page, choose);
+    let chooserCount = 0;
+    page.on("filechooser", () => { chooserCount++; });
+    const chooser = page.waitForEvent("filechooser");
+    try {
+        await page.keyboard.press("Enter");
+        await (await chooser).setFiles(resolve("tests", "fixtures", "labels", name));
+        await expect(choose).toBeDisabled();
+        await expect(choose).toBeFocused();
+        await page.keyboard.press("Enter");
+        expect(chooserCount).toBe(1);
+    } finally {
+        finishUpload();
+    }
+    await expect(page.getByRole("button", { name: `${name}, Pending`, exact: true })).toBeVisible();
+    await expect(add).toBeFocused();
+});
+
+test("CLI keyboard analysis and retry leave focus on the active file until results can be inspected", async ({ page }) => {
+    const name = "invoice-multipage.pdf";
+    const attempts: string[] = [];
+    let status: "pending" | "failed" | "ready" = "pending";
+    const result = { apiVersion: "2025-11-01", contents: [{
+        kind: "document", unit: "inch", fields: { InvoiceNumber: text("INV-MP-2026-012") },
+    }] };
+    await page.route("**/frontend/app/session.json", route => route.fulfill({ json: {
+        onDemand: true, analyzers: ["prebuilt-invoice"],
+        files: [{ id: "1", name, directory: "", status,
+            ...(status === "failed" ? { message: "Synthetic analysis failure.",
+                analysisAttempt: { analyzerId: "prebuilt-invoice", token: "RETRYTOKEN" } } : {}) }],
+    } }));
+    await page.route("**/frontend/app/documents/1/analyze", route => {
+        expect(route.request().method()).toBe("POST");
+        const analyzer: unknown = route.request().postDataJSON();
+        if (typeof analyzer !== "string") throw new Error("Expected an analyzer ID in the request.");
+        attempts.push(analyzer);
+        status = attempts.length === 1 ? "failed" : "ready";
+        return route.fulfill({ status: 202 });
+    });
+    await page.route("**/frontend/app/documents/1/session.json", route => route.fulfill({ json: {
+        source: `./source/${name}`, name, result,
+    } }));
+    await page.route(`**/frontend/app/documents/1/source/${name}`, route => route.fulfill({
+        contentType: "application/pdf", body: fixture(name),
+    }));
+
+    await page.goto(cli);
+    const analyzer = page.getByRole("button", { name: "Analyzer", exact: true });
+    await expect(analyzer).toBeEnabled();
+    await tabTo(page, analyzer);
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("combobox", { name: "Search analyzers" })).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Enter");
+    await expect(analyzer).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(page.getByRole("button", { name: "Analyze file", exact: true })).toBeFocused();
+    await page.keyboard.press("Enter");
+
+    const retry = page.getByRole("button", { name: "Retry analysis", exact: true });
+    await expect(retry).toBeEnabled();
+    await expect(page.getByRole("button", { name: `${name}, Failed`, exact: true })).toBeFocused();
+    await tabTo(page, retry);
+    await page.keyboard.press("Enter");
+
+    const download = page.getByRole("link", { name: "Download JSON", exact: true });
+    await expect(download).toBeVisible();
+    await expect(page.getByRole("button", { name, exact: true })).toBeFocused();
+    await tabTo(page, download);
+    expect(attempts).toEqual(["prebuilt-invoice", "prebuilt-invoice"]);
+});
 
 test("CLI shows a disconnected session notice above the workspace without moving the Files list", async ({ page }) => {
     let disconnected = false;

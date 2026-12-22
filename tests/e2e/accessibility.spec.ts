@@ -1,21 +1,9 @@
 import { resolve } from "node:path";
 import { expect, test } from "@playwright/test";
-import type { Locator, Page } from "@playwright/test";
-import { checkPolygon, ready, rotateSource, fitSource } from "./viewerAssertions";
+import type { Page } from "@playwright/test";
+import { checkPolygon, ready, rotateSource, fitSource, tabTo } from "./viewerAssertions";
 import { croppedRotatedPdf } from "./pdfFixtures";
 import { openValueMenu } from "./uiRedesignFixtures";
-
-async function tabTo(page: Page, target: Locator): Promise<void> {
-    for (let count = 0; count < 180; count++) {
-        await page.keyboard.press("Tab");
-        if (await target.evaluate(element => element === document.activeElement)) {
-            await expect(target).toBeFocused();
-            expect(await target.evaluate(element => element.matches(":focus-visible"))).toBe(true);
-            return;
-        }
-    }
-    throw new Error("The target control is not reachable in the keyboard Tab order.");
-}
 
 async function polygonBounds(page: Page) {
     const polygon = await page.getByTestId("source-overlay").locator("polygon").first().boundingBox();
