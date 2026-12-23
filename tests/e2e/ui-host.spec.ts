@@ -543,10 +543,25 @@ test("CLI uses the chosen API version for analyzers and shows per-result version
     await expect(popup.getByRole("option")).toHaveText(["newer-only"]);
     await popup.getByRole("option", { name: "newer-only" }).click();
     expect(submissions).toEqual([]);
+    await tabTo(page, showVersions);
+    for (const [colorScheme, color] of [["dark", "rgb(209, 186, 255)"], ["light", "rgb(92, 56, 159)"]] as const) {
+        await page.emulateMedia({ colorScheme });
+        await expect(showVersions).toHaveCSS("outline-color", color);
+        await expect(showVersions).toHaveCSS("outline-style", "solid");
+        await expect(showVersions).toHaveCSS("outline-width", "2px");
+        await expect(showVersions).toHaveCSS("outline-offset", "1px");
+        const background = await sidebar.evaluate(element => getComputedStyle(element).backgroundColor);
+        expect(contrast(color, background)).toBeGreaterThanOrEqual(3);
+    }
     const source = page.getByRole("region", { name: "Source document", exact: true });
     const before = await Promise.all([sidebar.boundingBox(), source.boundingBox()]);
-    await showVersions.check();
+    await page.keyboard.press("Space");
+    await expect(showVersions).toBeChecked();
+    await expect(showVersions).toBeFocused();
     const saved = files.getByRole("button", { name: `saved.pdf, Reused result, API version: ${ga}` });
+    await page.keyboard.press("Tab");
+    await expect(saved).toBeFocused();
+    await expect(showVersions).toHaveCSS("outline-style", "none");
     const [filename, metadata] = await Promise.all([
         saved.getByText("saved.pdf", { exact: true }).boundingBox(),
         saved.getByText(ga, { exact: true }).boundingBox(),

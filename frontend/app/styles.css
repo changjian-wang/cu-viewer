@@ -29,7 +29,8 @@ body { font-family: "Segoe UI", sans-serif; color: #243145; background: #f4f5f7;
 .cli-files-header h1 { margin: 0; padding-inline-start: 2px; font-size: 14px; font-weight: 650; }
 .cli-files button { padding: 0; border: 0; border-radius: 5px; background: transparent; color: inherit; font: inherit; cursor: pointer; }
 .cli-files button:hover, .cli-files button[aria-current="true"] { background: var(--files-active); color: var(--files-accent); }
-.cli-files button:focus-visible { outline: 2px solid var(--files-accent); outline-offset: 1px; }
+.cli-files button:focus-visible,
+.cli-files-versions input:focus-visible { outline: 2px solid var(--files-accent); outline-offset: 1px; }
 .cli-files-header button { display: grid; place-items: center; width: 26px; height: 26px; flex: none; }
 .cli-files-content { display: flex; flex: 1; flex-direction: column; min-height: 0; padding: 8px; }
 .cli-files-content .cli-files-add { flex: none; margin-block-end: 8px; padding: var(--cli-text-button-padding);
