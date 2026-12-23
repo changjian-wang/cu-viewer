@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import type { LoadedSource } from "./source";
 import { useSourceRendering } from "./useSourceRendering";
+import type { SourceRenderStatus } from "./useSourceRendering";
 
 const available = { width: 800, height: 650 };
 const canvasContext = Object.getOwnPropertyDescriptor(HTMLCanvasElement.prototype, "getContext");
@@ -16,12 +17,12 @@ function source(render: LoadedSource["render"]): LoadedSource {
 }
 
 function Harness({ source, onRenderReady, pageNumber = 1, zoom = 1, rotation = 0, loading = false, error = null }: {
-    source: LoadedSource | null; onRenderReady: (ready: boolean) => void; pageNumber?: number;
+    source: LoadedSource | null; onRenderReady: (status: SourceRenderStatus) => void; pageNumber?: number;
     zoom?: number; rotation?: number; loading?: boolean; error?: string | null;
 }) {
     const rendering = useSourceRendering({
         source, page: source?.pages.find(page => page.pageNumber === pageNumber),
-        pageNumber, zoom, rotation, available, loading, error, onRenderReady,
+        pageNumber, zoom, rotation, available, loading, error, onRenderStatus: onRenderReady,
     });
     return <><div ref={rendering.renderedPage} data-testid="frame" data-ready={rendering.ready}
         data-preview={rendering.hasPreview} data-layers={rendering.layersReady}
@@ -70,7 +71,7 @@ describe("source rendering ownership", () => {
         expect(screen.getByTestId("frame").getAttribute("data-preview")).toBe("true");
         expect(screen.getByTestId("frame").style.visibility).toBe("visible");
         expect(screen.getByTestId("canvas").getAttribute("width")).toBe("200");
-        expect(onRenderReady).toHaveBeenLastCalledWith(false);
+        expect(onRenderReady).toHaveBeenLastCalledWith({ pageNumber: 1, status: "loading" });
         rerender(<Harness source={loaded} zoom={3} onRenderReady={onRenderReady} />);
         await waitFor(() => expect(jobs).toHaveLength(3));
         expect(jobs[1]!.signal.aborted).toBe(true);
@@ -84,7 +85,7 @@ describe("source rendering ownership", () => {
         expect(screen.getByTestId("frame").getAttribute("data-layers")).toBe("true");
         expect(screen.getByTestId("canvas").getAttribute("width")).toBe("600");
         expect(drawImage).toHaveBeenCalledTimes(2);
-        expect(onRenderReady).toHaveBeenLastCalledWith(true);
+        expect(onRenderReady).toHaveBeenLastCalledWith({ pageNumber: 1, status: "ready" });
         expect(jobs.every(job => job.canvas.width === 0 && job.canvas.height === 0)).toBe(true);
     });
 
@@ -104,7 +105,7 @@ describe("source rendering ownership", () => {
         expect(screen.getByTestId("frame").getAttribute("data-preview")).toBe("false");
         expect(screen.getByTestId("frame").style.visibility).toBe("hidden");
         expect(screen.getByTestId("frame").getAttribute("data-ready")).toBe("false");
-        expect(onRenderReady).toHaveBeenLastCalledWith(false);
+        expect(onRenderReady).toHaveBeenLastCalledWith({ pageNumber: 1, status: "loading" });
         expect(drawImage).toHaveBeenCalledOnce();
     });
 
@@ -169,19 +170,19 @@ describe("source rendering ownership", () => {
             canvas.width = 200; canvas.height = 100;
             return Promise.resolve({ width: 100, height: 50 });
         });
-        const onRenderReady = vi.fn();
+        const onRenderReady = vi.fn<(status: SourceRenderStatus) => void>();
         const { rerender } = render(<Harness source={loaded} onRenderReady={onRenderReady} />);
         await waitFor(() => expect(screen.getByTestId("frame").getAttribute("data-preview")).toBe("true"));
         rerender(<Harness source={loaded} zoom={2} onRenderReady={onRenderReady} />);
         expect((await screen.findByRole("alert")).textContent).toBe("Zoom render failed");
         expect(screen.getByTestId("frame").getAttribute("data-preview")).toBe("false");
-        expect(onRenderReady).toHaveBeenLastCalledWith(false);
+        expect(onRenderReady).toHaveBeenLastCalledWith({ pageNumber: 1, status: "error" });
         rerender(<Harness source={loaded} zoom={3} onRenderReady={onRenderReady} />);
         await waitFor(() => expect(calls).toBe(3));
         expect(screen.getByTestId("frame").getAttribute("data-preview")).toBe("false");
         expect(screen.getByTestId("frame").getAttribute("data-ready")).toBe("false");
         expect(drawImage).toHaveBeenCalledOnce();
-        expect(onRenderReady.mock.calls.filter(([ready]) => ready)).toHaveLength(1);
+        expect(onRenderReady.mock.calls.filter(([renderStatus]) => renderStatus.status === "ready")).toHaveLength(1);
     });
 
     it("commits the rendered raster and releases its scratch canvas", async () => {
@@ -197,13 +198,13 @@ describe("source rendering ownership", () => {
         await waitFor(() => expect(screen.getByTestId("frame").getAttribute("data-ready")).toBe("true"));
         expect(screen.getByTestId("canvas").getAttribute("width")).toBe("200");
         expect(drawImage).toHaveBeenCalledOnce();
-        expect(onRenderReady.mock.calls).toEqual([[false], [true]]);
+        expect(onRenderReady.mock.calls).toEqual([[{ pageNumber: 1, status: "loading" }], [{ pageNumber: 1, status: "ready" }]]);
         expect(scratch?.width).toBe(0);
         expect(scratch?.height).toBe(0);
     });
 
     it("cancels obsolete work and never commits a stale source completion", async () => {
-        const onRenderReady = vi.fn();
+        const onRenderReady = vi.fn<(status: SourceRenderStatus) => void>();
         let signal: AbortSignal | undefined;
         let complete!: (value: { width: number; height: number }) => void;
         const first = source((_page, _canvas, _zoom, _rotation, renderSignal) => {
@@ -223,7 +224,7 @@ describe("source rendering ownership", () => {
         await act(async () => { complete({ width: 300, height: 400 }); await Promise.resolve(); });
         expect(screen.getByTestId("frame").style.width).toBe("100px");
         expect(drawImage).toHaveBeenCalledOnce();
-        expect(onRenderReady.mock.calls.filter(([ready]) => ready)).toHaveLength(1);
+        expect(onRenderReady.mock.calls.filter(([renderStatus]) => renderStatus.status === "ready")).toHaveLength(1);
     });
 
     it("aborts pending work on unmount without reporting success", async () => {
@@ -237,7 +238,7 @@ describe("source rendering ownership", () => {
         await waitFor(() => expect(signal).toBeDefined());
         unmount();
         expect(signal?.aborted).toBe(true);
-        expect(onRenderReady).toHaveBeenCalledExactlyOnceWith(false);
+        expect(onRenderReady).toHaveBeenCalledExactlyOnceWith({ pageNumber: 1, status: "loading" });
     });
 
     it("surfaces render failures and keeps the raster unavailable", async () => {
@@ -246,7 +247,7 @@ describe("source rendering ownership", () => {
         render(<Harness source={loaded} onRenderReady={onRenderReady} />);
         expect((await screen.findByRole("alert")).textContent).toBe("Render failed");
         expect(screen.getByTestId("frame").getAttribute("data-ready")).toBe("false");
-        expect(onRenderReady.mock.calls.some(([ready]) => ready)).toBe(false);
+        expect(onRenderReady).toHaveBeenLastCalledWith({ pageNumber: 1, status: "error" });
     });
 
     it("reports a missing page rather than starting a render", async () => {

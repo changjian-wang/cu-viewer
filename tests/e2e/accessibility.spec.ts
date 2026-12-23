@@ -319,6 +319,59 @@ test("cross-page selection and value-menu navigation preserve the exact zoom and
     }
 });
 
+test("keyboard field location announces the rendered destination once without moving focus", async ({ page }) => {
+    await page.getByLabel("Choose source file").setInputFiles(resolve("tests", "fixtures", "labels", "invoice-multipage.pdf"));
+    await page.getByLabel("Choose saved Analyze JSON").setInputFiles({
+        name: "synthetic-cross-page-status.json", mimeType: "application/json",
+        buffer: Buffer.from(JSON.stringify({
+            apiVersion: "2025-11-01", contents: [{ kind: "document", unit: "inch",
+                pages: [1, 2].map(pageNumber => ({ pageNumber, width: 8.5, height: 11 })),
+                fields: { ItemCode: { type: "string", valueString: "MP-011", source: "D(2,1.41553,4.16276,0.35710,0.11458)" } },
+            }],
+        })),
+    });
+    await ready(page);
+    const pane = page.getByRole("region", { name: "Extraction results" });
+    const field = pane.getByRole("button", { name: "ItemCode", exact: true });
+    const value = pane.getByRole("button", { name: "Select value of ItemCode", exact: true });
+    const status = pane.getByRole("status");
+    const renderedPage = page.getByTestId("source-canvas");
+    const updates = await status.evaluateHandle(region => {
+        const messages: { message: string; renderedPage: string | null }[] = [];
+        new MutationObserver(() => {
+            const message = region.textContent?.trim() ?? "";
+            if (message.startsWith("Source page ")) messages.push({
+                message, renderedPage: region.ownerDocument.querySelector('[data-testid="source-canvas"]')?.getAttribute("aria-label") ?? null,
+            });
+        }).observe(region, { subtree: true, childList: true, characterData: true });
+        return messages;
+    });
+    const announcement = { message: "Source page 2. Pinned: ItemCode", renderedPage: "Rendered source page 2" };
+    await field.hover();
+    await tabTo(page, field);
+    await expect(renderedPage).toHaveAccessibleName("Rendered source page 1");
+    await expect(status).toHaveText("No field selected");
+
+    await page.keyboard.press("ArrowDown");
+    await expect(value).toBeFocused();
+    await expect(status).toHaveText(announcement.message);
+    expect(await updates.jsonValue()).toEqual([announcement]);
+
+    await page.keyboard.press("Enter");
+    await ready(page);
+    await expect(value).toBeFocused();
+    const previous = page.getByRole("button", { name: "Previous page", exact: true });
+    await tabTo(page, previous);
+    await page.keyboard.press("Enter");
+    await expect(renderedPage).toHaveAccessibleName("Rendered source page 1");
+    expect(await updates.jsonValue()).toEqual([announcement]);
+
+    await tabTo(page, field);
+    await page.keyboard.press("ArrowDown");
+    await expect.poll(() => updates.jsonValue()).toEqual([announcement, announcement]);
+    await expect(value).toBeFocused();
+});
+
 test("Info supports keyboard expansion without obsolete copy controls in the Tab order", async ({ page }) => {
     const value = "Returned first";
     await page.getByLabel("Choose saved Analyze JSON").setInputFiles({

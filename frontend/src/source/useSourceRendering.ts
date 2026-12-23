@@ -2,6 +2,11 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { PageSize } from "./geometry";
 import type { LoadedSource, SourcePage } from "./source";
 
+export interface SourceRenderStatus {
+    pageNumber: number;
+    status: "loading" | "ready" | "error";
+}
+
 interface SourceRenderingOptions {
     source: LoadedSource | null;
     page: SourcePage | undefined;
@@ -11,11 +16,11 @@ interface SourceRenderingOptions {
     available: PageSize;
     loading: boolean;
     error: string | null;
-    onRenderReady: (ready: boolean) => void;
+    onRenderStatus: (status: SourceRenderStatus) => void;
 }
 
 export function useSourceRendering({ source, page, pageNumber, zoom, rotation, available, loading, error,
-    onRenderReady }: SourceRenderingOptions) {
+    onRenderStatus }: SourceRenderingOptions) {
     const canvas = useRef<HTMLCanvasElement>(null);
     const renderedPage = useRef<HTMLDivElement>(null);
     const [rendered, setRendered] = useState<{
@@ -45,11 +50,14 @@ export function useSourceRendering({ source, page, pageNumber, zoom, rotation, a
         const controller = new AbortController();
         setRendered(previous => previous?.source === source ? previous : null);
         setRenderError(null);
-        onRenderReady(false);
         if (!source || !page) {
-            if (source && !page) setRenderError("The requested page is not present in this source.");
+            if (source && !page) {
+                setRenderError("The requested page is not present in this source.");
+                onRenderStatus({ pageNumber, status: "error" });
+            } else onRenderStatus({ pageNumber, status: "loading" });
             return () => controller.abort();
         }
+        onRenderStatus({ pageNumber, status: "loading" });
         const scratch = document.createElement("canvas");
         void Promise.resolve().then(() => source.render(pageNumber, scratch, zoom, rotation, controller.signal)).then(size => {
             if (controller.signal.aborted || !canvas.current) return;
@@ -60,18 +68,18 @@ export function useSourceRendering({ source, page, pageNumber, zoom, rotation, a
             if (!context) throw new Error("Visible canvas rendering is unavailable.");
             context.drawImage(scratch, 0, 0);
             setRendered({ key: renderKey, source, page, rotation, dpr, size });
-            onRenderReady(true);
+            onRenderStatus({ pageNumber, status: "ready" });
         }).catch((failure: unknown) => {
             if (controller.signal.aborted) return;
             setRendered(null);
             setRenderError(failure instanceof Error ? failure.message : String(failure));
-            onRenderReady(false);
+            onRenderStatus({ pageNumber, status: "error" });
         }).finally(() => {
             scratch.width = 0;
             scratch.height = 0;
         });
         return () => controller.abort();
-    }, [source, pageNumber, zoom, rotation, renderKey, dpr, page, onRenderReady]);
+    }, [source, pageNumber, zoom, rotation, renderKey, dpr, page, onRenderStatus]);
 
     // Zoom may scale the compatible raster; page and rotation changes keep its committed size.
     return { canvas, renderedPage, renderKey, dpr, ready, hasPreview, renderError, layerFrame, layersReady, projectionSize,

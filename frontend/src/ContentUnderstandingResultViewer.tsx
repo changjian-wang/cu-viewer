@@ -23,6 +23,7 @@ import { inspectJson, validateLargeJson } from "./model/resultLimits";
 import type { JsonValidation } from "./model/resultLimits";
 import type { LoadedSource } from "./source/source";
 import { hasSourcePage, loadSource, unavailableSourcePageMessage } from "./source/source";
+import type { SourceRenderStatus } from "./source/useSourceRendering";
 import type { CuField, CuParseIssue } from "./model/types";
 import { availableResultTabs, isFieldView } from "./model/resultViews";
 import type { ResultView } from "./model/resultViews";
@@ -230,14 +231,16 @@ export function ResultViewer(props: Omit<ContentUnderstandingResultViewerProps, 
         observer.observe(element);
         return () => observer.disconnect();
     }, []);
-    const [renderReady, setRenderReady] = useState(false);
-    const [reveal, setReveal] = useState<{ sequence: number; origin: FieldSelectionOrigin; revealSource: boolean } | null>(null);
+    const [renderStatus, setRenderStatus] = useState<SourceRenderStatus | null>(null);
+    const [reveal, setReveal] = useState<{
+        sequence: number; origin: FieldSelectionOrigin; revealSource: boolean; announcementPage: number | null;
+    } | null>(null);
     const [tableLocationState, setTableLocation] = useState<(TableFieldLocation & { context: object; focused: boolean }) | null>(null);
     const revealRequest = reveal?.sequence ?? null;
     const revealSequence = useRef(0);
     useEffect(() => {
         setSourceState(null);
-        setRenderReady(false);
+        setRenderStatus(null);
         setReveal(null);
         setJsonSource(null);
         clearMarkdown();
@@ -271,7 +274,6 @@ export function ResultViewer(props: Omit<ContentUnderstandingResultViewerProps, 
         clearMarkdown();
         setMarkdownSearch(null);
     }, [props.result, props.labels]);
-    const onRenderReady = useCallback((ready: boolean) => setRenderReady(ready), []);
     const isPageAvailable = (pageNumber: number | undefined): boolean => hasSourcePage(source?.pages, pageNumber);
     const available = (field: CuField | null, regionIndex = 0): boolean =>
         isPageAvailable(fieldRegion(field, regionIndex)?.pageNumber);
@@ -328,6 +330,8 @@ export function ResultViewer(props: Omit<ContentUnderstandingResultViewerProps, 
         const regions = fieldRegions(field);
         const currentIndex = regions.findIndex(region => region.pageNumber === state.pageNumber && isPageAvailable(region.pageNumber));
         const index = regionIndex ?? Math.max(0, currentIndex >= 0 ? currentIndex : regions.findIndex(region => isPageAvailable(region.pageNumber)));
+        const destination = regions[index]?.pageNumber;
+        const pageAvailable = isPageAvailable(destination);
         const focused = viewer.current?.ownerDocument.activeElement;
         const fieldFocus = focused && viewer.current?.contains(focused) && focusedFieldId(focused) === field.id ? focused : null;
         const retainPreview = Boolean(!isFieldGroup(field) && fieldFocus?.matches(":focus-visible"));
@@ -337,8 +341,10 @@ export function ResultViewer(props: Omit<ContentUnderstandingResultViewerProps, 
             pointerFieldFocus.current = fieldFocus;
         }
         if (retainPreview) previewOrigin.current = "focus";
-        dispatch({ type: "select", field, regionIndex: index, pageAvailable: available(field, index), retainPreview });
-        setReveal({ sequence: ++revealSequence.current, origin, revealSource });
+        dispatch({ type: "select", field, regionIndex: index, pageAvailable, retainPreview });
+        const announcementPage = origin === "results" && isFieldView(view) && pageAvailable && destination !== state.pageNumber
+            ? destination ?? null : null;
+        setReveal({ sequence: ++revealSequence.current, origin, revealSource, announcementPage });
     };
     const selectTable = (field: CuField, index: number, revealSource = false): void => {
         if (!content) throw new Error("Source table navigation requires a current result content.");
@@ -507,7 +513,7 @@ export function ResultViewer(props: Omit<ContentUnderstandingResultViewerProps, 
                 setMarkdownPinned(current => current?.request === null || !current ? current : { ...current, request: null });
                 setMarkdownSearch(current => !current || current.request === null ? current : { ...current, request: null });
                 dispatch({ type: "page", pageNumber });
-            }} onRenderReady={onRenderReady}
+            }} onRenderStatus={setRenderStatus}
         />}
         {awaitingAnalysis ? <section className="cu-pending-analysis" aria-label="File analysis"
             aria-busy={previewedSource !== sourceInput}>
@@ -548,13 +554,19 @@ export function ResultViewer(props: Omit<ContentUnderstandingResultViewerProps, 
                 hasLabels && contentIndex > 0 ? "Labels are associated with the first result content. This content is not compared." : null}
             view={view} onViewChange={next => {
                 if (view === "schema" && next !== view) setSchemaOnlySelection(null);
+                if (next !== view) setReveal(current => current?.announcementPage != null ? { ...current, announcementPage: null } : current);
                 setView(next); setJsonSource(null); clearMarkdown(); setMarkdownSearch(null); dismissPreview();
             }}
             workflow={workflow} preferences={preferences} selectionRequest={revealRequest}
             sourceSelection={reveal?.origin === "source"} sourceTableSelection={reveal?.origin === "source-table"}
             tableLocation={tableLocation} tableScope={tableLocation?.focused ? tableLocation : null}
             onShowAllFields={() => setTableLocation(current => current ? { ...current, focused: false } : current)} onLocate={selectField}
-            previewId={hovered && active && renderReady && available(active) &&
+            sourceLocation={reveal && reveal.announcementPage !== null ? {
+                pageNumber: reveal.announcementPage,
+                request: reveal.sequence,
+                status: renderStatus?.pageNumber === reveal.announcementPage ? renderStatus.status : "loading",
+            } : undefined}
+            previewId={hovered && active && renderStatus?.status === "ready" && available(active) &&
                 activeRegions.some(region => region.pageNumber === state.pageNumber) ? previewId : undefined}
             source={source}
             content={analysisContent} issues={[...(boundLabels ? labelData.model?.issues ?? [] : []), ...(parsed.model?.issues ?? []), ...sourceIssues]}

@@ -17,6 +17,7 @@ import type { SourceOutline } from "../source/sourceOverlays";
 import { availableRegionPages, getResultRevealOffset, isValueSourceField, monetarySourcePairs, outsetSourceFrame, SOURCE_POPOVER_GAP, sourceObjectPreviewFrame, sourcePopoverPoints, sourceSelectionFrames } from "../source/sourceOverlays";
 import { SourcePopover } from "./SourcePopover";
 import { useSourceRendering } from "../source/useSourceRendering";
+import type { SourceRenderStatus } from "../source/useSourceRendering";
 import { SourceToolbar } from "./SourceToolbar";
 import { SourceDocumentControls } from "./SourceDocumentControls";
 import { ViewerIcon } from "./ViewerIcon";
@@ -69,7 +70,7 @@ interface SourcePaneProps {
     regionIndex: number;
     revealRequest: number | null;
     onPage: (pageNumber: number) => void;
-    onRenderReady: (ready: boolean) => void;
+    onRenderStatus: (status: SourceRenderStatus) => void;
     settings: ReviewSettings;
     onSettings: (settings: ReviewSettings) => void;
     theme: ViewerThemePreference | undefined;
@@ -115,7 +116,7 @@ export function SourcePane(props: SourcePaneProps) {
     const minZoom = Math.min(0.25, fitPageZoom, zoom), maxZoom = Math.max(3, fitPageZoom, zoom);
     const { canvas, renderedPage, renderKey, dpr, ready, hasPreview, renderError, layerFrame, layersReady, projectionSize, size, displayedPageNumber } =
         useSourceRendering({ source: props.source, page, pageNumber, zoom, rotation, available,
-            loading: props.loading, error: props.error, onRenderReady: props.onRenderReady });
+            loading: props.loading, error: props.error, onRenderStatus: props.onRenderStatus });
     const temporaryPage = pageNumber !== props.pageNumber;
     const markdownPinned = props.markdownPinned;
     const markdownSearch = props.markdownSearch;

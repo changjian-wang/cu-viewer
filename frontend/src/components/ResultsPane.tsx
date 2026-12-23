@@ -60,6 +60,7 @@ interface ResultsPaneProps {
     issues: CuParseIssue[];
     error: string | null;
     selected: CuField | null;
+    sourceLocation?: { pageNumber: number; request: number; status: "loading" | "ready" | "error" } | undefined;
     hovered: CuField | null;
     sourceReady: boolean;
     isPageAvailable: (pageNumber: number) => boolean;
@@ -94,6 +95,24 @@ function initialJsonView(): JsonPaneState {
 }
 
 export function ResultsPane(props: ResultsPaneProps) {
+    const { selected, sourceLocation } = props;
+    const { pageNumber: locatedPage, request: locationRequest, status: locationStatus } = sourceLocation ?? {};
+    const [selectionStatus, setSelectionStatus] = useState<{
+        field: CuField | null; pageNumber?: number; request?: number;
+    }>(() => ({ field: selected }));
+    useEffect(() => {
+        if (selected && locationStatus === "loading") return;
+        setSelectionStatus(current => {
+            if (selected && locationStatus === "ready" && locatedPage !== undefined && locationRequest !== undefined) {
+                return current.request === locationRequest ? current :
+                    { field: selected, pageNumber: locatedPage, request: locationRequest };
+            }
+            return current.field === selected ? current : { field: selected };
+        });
+    }, [selected, locatedPage, locationRequest, locationStatus]);
+    const selectionText = selectionStatus.field
+        ? `${selectionStatus.pageNumber === undefined ? "" : `Source page ${selectionStatus.pageNumber}. `}Pinned: ${fieldLabel(selectionStatus.field)}`
+        : "No field selected";
     const jsonState = useMemo(initialJsonView, [props.result, props.jsonContext]);
     const [jsonFieldReveal, setJsonFieldReveal] = useState<{ context: object; field: CuField; path: string } | null>(null);
     const fieldSelectionForResult = useRef<CuField | null>(null);
@@ -332,7 +351,9 @@ export function ResultsPane(props: ResultsPaneProps) {
         {props.contents.length > 1 && <ContentsPicker contents={props.contents} index={props.contentIndex}
             hasPreview={props.hasContentPreview} onChange={props.onContentChange} />}
         <ResultTabs tabs={tabs} view={view} baseId={tabBaseId} panelId={panelId} onViewChange={changeView} />
-        <span className="cu-visually-hidden" role="status">{props.selected ? `Pinned: ${fieldLabel(props.selected)}` : "No field selected"}</span>
+        <span className="cu-visually-hidden" role="status" aria-atomic="true">
+            <span key={selectionStatus.request}>{selectionText}</span>
+        </span>
         <div
             id={panelId}
             role="tabpanel"
