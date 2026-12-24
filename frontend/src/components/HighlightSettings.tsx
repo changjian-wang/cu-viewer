@@ -17,7 +17,9 @@ export function HighlightSettings({ anchor, settings, onChange, onClose, fieldRe
         panel.current?.querySelector("input")?.focus({ preventScroll: true });
     }, []);
     return <section className="cu-highlighting-settings" ref={panel} role="dialog" aria-label="Source settings"
-        onKeyDown={onKeyDown}>
+        onKeyDown={onKeyDown} onBlur={event => {
+            if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget) && event.relatedTarget !== anchor) onClose(false);
+        }}>
         <header><h2>Settings</h2><button type="button" className="cu-icon-button"
             aria-label="Close source settings" onClick={() => onClose(true)}><ViewerIcon name="close" /></button></header>
         <label className="cu-threshold-label" htmlFor={`${id}-threshold`}>Confidence threshold</label>

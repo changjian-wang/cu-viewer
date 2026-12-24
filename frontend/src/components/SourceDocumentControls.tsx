@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
+import { canDetectSelectOpen } from "../interaction/keyboardNavigation";
 import type { LoadedSource } from "../source/source";
 import { ViewerIcon } from "./ViewerIcon";
 
@@ -50,6 +51,7 @@ export function SourceDocumentControls({ source, pageNumber, zoom, minZoom, maxZ
                     title={zoom <= minZoom ? "Minimum zoom reached" : "Zoom out"}
                     onClick={() => onZoom(zoom / 1.25)}><ViewerIcon name="minus" /></button>
                 <select className="cu-zoom-select" aria-label="Zoom" disabled={!ready} value={String(percentage)}
+                    aria-description={canDetectSelectOpen() ? "With the list closed, Left and Right move through the toolbar." : undefined}
                     title={fit === "page" ? "Fit page" : fit === "width" ? "Fit width" : "Manual zoom"}
                     onChange={event => {
                         if (event.target.value === "page" || event.target.value === "width") onFit(event.target.value);

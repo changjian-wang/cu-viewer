@@ -78,6 +78,7 @@ function MarkdownToolbar({ page, pages, onChange, lineBreaks, search, clearLocat
     const settingsId = useId();
     const [settingsOpen, setSettingsOpen] = useState(false);
     const settingsButton = useRef<HTMLButtonElement>(null);
+    const pageNumber = useRef<HTMLInputElement>(null);
     const edited = useRef(false);
     const currentPage = useRef(page);
     useEffect(() => {
@@ -101,7 +102,13 @@ function MarkdownToolbar({ page, pages, onChange, lineBreaks, search, clearLocat
         }
         commit(number - 1);
     };
-    const step = (offset: number): void => commit(Math.max(0, Math.min(pages - 1, currentPage.current + offset)));
+    const step = (offset: number, trigger: HTMLButtonElement): void => {
+        const next = Math.max(0, Math.min(pages - 1, currentPage.current + offset));
+        if ((next === 0 || next === pages - 1) && trigger.matches(":focus-visible")) {
+            pageNumber.current?.focus({ preventScroll: true });
+        }
+        commit(next);
+    };
     return <footer className={`cu-markdown-toolbar cu-source-view-toolbar${search ? " cu-markdown-search-toolbar" : ""}${pages > 1 ? " is-paged" : ""}`} role="group"
         aria-label={pages > 1 ? "Markdown pagination" : "Markdown toolbar"}>
         {search && <label className="cu-search-box"><ViewerIcon name="search" />
@@ -118,17 +125,17 @@ function MarkdownToolbar({ page, pages, onChange, lineBreaks, search, clearLocat
         </label>}
         {pages > 1 && <div className="cu-page-controls">
             <button type="button" className="cu-icon-button" aria-label="Previous Markdown page" disabled={page === 0}
-                title={page === 0 ? "First Markdown page" : "Previous Markdown page"} onClick={() => step(-1)}>
+                title={page === 0 ? "First Markdown page" : "Previous Markdown page"} onClick={event => step(-1, event.currentTarget)}>
                 <ViewerIcon name="left" />
             </button>
-            <input aria-label="Markdown page number" inputMode="numeric" value={text}
+            <input ref={pageNumber} aria-label="Markdown page number" inputMode="numeric" value={text}
                 aria-invalid={Boolean(error)} aria-describedby={error ? errorId : undefined}
                 onChange={event => { edited.current = true; setText(event.target.value); }}
                 onKeyDown={event => { if (event.key === "Enter") applyPage(); }}
                 onBlur={() => { if (edited.current) applyPage(); }} />
             <span aria-label="Total Markdown pages">/ {pages}</span>
             <button type="button" className="cu-icon-button" aria-label="Next Markdown page" disabled={page === pages - 1}
-                title={page === pages - 1 ? "Last Markdown page" : "Next Markdown page"} onClick={() => step(1)}>
+                title={page === pages - 1 ? "Last Markdown page" : "Next Markdown page"} onClick={event => step(1, event.currentTarget)}>
                 <ViewerIcon name="right" />
             </button>
             <span className="cu-visually-hidden" role="status">Page {page + 1} of {pages}</span>

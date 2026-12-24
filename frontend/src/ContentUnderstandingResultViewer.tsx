@@ -11,7 +11,8 @@ import { ResultsPane } from "./components/ResultsPane";
 import { SourcePane } from "./components/SourcePane";
 import { ResizeHandle } from "./components/ResizeHandle";
 import { fieldRegion, fieldRegions, initialInteraction, interaction, isFieldGroup, selectableFields } from "./interaction/interaction";
-import { focusedFieldId } from "./interaction/fieldNavigation";
+import { fieldValueFocusTarget, focusedFieldId } from "./interaction/fieldNavigation";
+import { focusFirstTabStop, focusNavigationTarget, isUnmodifiedKey } from "./interaction/keyboardNavigation";
 import { CuResultParseError, parseCuResult } from "./model/parseCuResult";
 import { parseLabels } from "./model/parseLabels";
 import { compareFields } from "./model/fieldComparison";
@@ -40,6 +41,12 @@ const comparisonReviewSettings = { ...defaultReviewSettings, paneRatio: 0.45 };
 const escapePointerFocusAttribute = "data-escape-pointer-focus";
 const jsonSourceHoverDelay = 300;
 
+function sourceFocusTarget(viewer: HTMLElement, fieldId: string, regionIndex: number): SVGElement | undefined {
+    const regions = [...viewer.querySelectorAll<SVGElement>(".cu-source-regions [data-outline-id]")]
+        .filter(region => region.getAttribute("data-outline-id") === fieldId);
+    return regions.find(region => region.getAttribute("data-region-index") === String(regionIndex)) ?? regions[0];
+}
+
 interface JsonSourceInteraction {
     context: object;
     preview: { path: string; target: JsonSourceTarget | null; page?: { number: number; ready: boolean } } | null;
@@ -61,6 +68,8 @@ export function ResultViewer(props: Omit<ContentUnderstandingResultViewerProps, 
     showThemeSetting?: boolean;
     pendingAnalysis?: ReactNode;
     loadAnalyzerDefinition?: AnalyzerDefinitionLoader | undefined;
+    resultsEntryRef?: ((entry: HTMLElement | null) => void) | undefined;
+    sourceEntryRef?: ((entry: HTMLElement | null) => void) | undefined;
 }) {
     const { scheme, preference: theme } = useViewerTheme(props.theme);
     const [sourceState, setSourceState] = useState<{
@@ -82,6 +91,10 @@ export function ResultViewer(props: Omit<ContentUnderstandingResultViewerProps, 
         ? (entry?.path === undefined ? null : props.contentSources.get(entry.path) ?? null)
         : props.source;
     const sourceInput = sourceFor(analysisContent);
+    const [sourceInstance, setSourceInstance] = useState({ input: sourceInput, key: 0 });
+    if (sourceInstance.input !== sourceInput) {
+        setSourceInstance({ input: sourceInput, key: sourceInstance.key + 1 });
+    }
     const [previewedSource, setPreviewedSource] = useState<ContentUnderstandingResultViewerProps["source"] | null>(null);
     const onPreviewSettled = useCallback(() => setPreviewedSource(sourceInput), [sourceInput]);
     const awaitingAnalysis = props.pendingAnalysis !== undefined;
@@ -215,6 +228,20 @@ export function ResultViewer(props: Omit<ContentUnderstandingResultViewerProps, 
     [outlineContent, view, state.pageNumber, preferences.settings, comparison, boundLabels, labelData.model, fieldReview]);
     const previewId = useId();
     const viewer = useRef<HTMLDivElement>(null);
+    const sourceEntry = useRef<HTMLElement>(null);
+    const pendingEntry = useRef<HTMLElement>(null);
+    const enterPendingAnalysis = useRef(false);
+    useLayoutEffect(() => {
+        if (!enterPendingAnalysis.current || previewedSource !== sourceInput) return;
+        enterPendingAnalysis.current = false;
+        const entry = pendingEntry.current;
+        if (entry && entry.ownerDocument.activeElement === entry) focusFirstTabStop(entry);
+    }, [previewedSource, sourceInput]);
+    const attachSourceEntry = useCallback((element: HTMLElement | null): void => {
+        sourceEntry.current = element;
+        props.sourceEntryRef?.(element);
+    }, [props.sourceEntryRef]);
+    const sourceEntryShortcuts = props.sourceEntryRef ? "ArrowLeft ArrowRight ArrowDown" : "ArrowRight ArrowDown";
     const pointerFieldFocus = useRef<Element | null>(null);
     const previewOrigin = useRef<"pointer" | "focus">("pointer");
     const dismissPreview = useCallback(() => {
@@ -232,6 +259,8 @@ export function ResultViewer(props: Omit<ContentUnderstandingResultViewerProps, 
         return () => observer.disconnect();
     }, []);
     const [renderStatus, setRenderStatus] = useState<SourceRenderStatus | null>(null);
+    const pendingSourceFocus = useRef<{ trigger: Element; pageNumber: number; fieldId: string; regionIndex: number } | null>(null);
+    const [evidenceNavigationMessage, setEvidenceNavigationMessage] = useState("");
     const [reveal, setReveal] = useState<{
         sequence: number; origin: FieldSelectionOrigin; revealSource: boolean; announcementPage: number | null;
     } | null>(null);
@@ -346,6 +375,22 @@ export function ResultViewer(props: Omit<ContentUnderstandingResultViewerProps, 
             ? destination ?? null : null;
         setReveal({ sequence: ++revealSequence.current, origin, revealSource, announcementPage });
     };
+    const focusSourceRegion = useCallback((pageNumber: number): void => {
+        const request = pendingSourceFocus.current, element = viewer.current;
+        if (!request || !element || request.pageNumber !== pageNumber) return;
+        pendingSourceFocus.current = null;
+        if (element.ownerDocument.activeElement !== request.trigger) return;
+        const region = sourceFocusTarget(element, request.fieldId, request.regionIndex);
+        if (region) region.focus();
+        else setEvidenceNavigationMessage("The matching source region is unavailable.");
+    }, []);
+    useLayoutEffect(() => {
+        const request = pendingSourceFocus.current;
+        if (request && renderStatus?.pageNumber === request.pageNumber && renderStatus.status === "error") {
+            pendingSourceFocus.current = null;
+            setEvidenceNavigationMessage("The matching source region is unavailable.");
+        }
+    }, [renderStatus]);
     const selectTable = (field: CuField, index: number, revealSource = false): void => {
         if (!content) throw new Error("Source table navigation requires a current result content.");
         const match = matchTableFields(content, field);
@@ -452,18 +497,104 @@ export function ResultViewer(props: Omit<ContentUnderstandingResultViewerProps, 
         data-pending-analysis={awaitingAnalysis || undefined}
         ref={viewer} style={layout} onBlurCapture={event => {
         if (event.target === pointerFieldFocus.current) resetPointerFieldFocus();
+        if (event.target === pendingSourceFocus.current?.trigger) pendingSourceFocus.current = null;
+        if (event.target === pendingEntry.current) enterPendingAnalysis.current = false;
     }} onKeyDownCapture={event => {
         if (event.key !== "Escape" && !event.nativeEvent.isComposing) resetPointerFieldFocus();
     }} onKeyDown={event => {
+        const { target, key, currentTarget: element } = event;
+        if ((target === sourceEntry.current || (target instanceof SVGElement && target.matches("polygon[data-table-id]") &&
+            target.closest(".cu-viewer") === element)) && isUnmodifiedKey(event, "ArrowRight")) {
+            const firstTab = element.querySelector<HTMLButtonElement>(".cu-result-tablist > [role='tab']");
+            if (firstTab) {
+                event.preventDefault();
+                firstTab.click();
+                return;
+            }
+            if (focusNavigationTarget(pendingEntry.current ?? element.querySelector<HTMLElement>(".cu-result-panel"))) {
+                event.preventDefault();
+                return;
+            }
+        }
+        if (isUnmodifiedKey(event, "ArrowDown")) {
+            if (target === pendingEntry.current) {
+                if (focusFirstTabStop(pendingEntry.current)) {
+                    event.preventDefault();
+                    return;
+                }
+                if (previewedSource !== sourceInput) {
+                    enterPendingAnalysis.current = true;
+                    event.preventDefault();
+                    return;
+                }
+            } else if (previewUnavailable && target === sourceEntry.current && focusFirstTabStop(sourceEntry.current)) {
+                event.preventDefault();
+                return;
+            }
+        }
+        if (target === pendingEntry.current && isUnmodifiedKey(event, "ArrowLeft") && focusNavigationTarget(sourceEntry.current)) {
+            event.preventDefault();
+            return;
+        }
+        if (!event.defaultPrevented && !event.nativeEvent.isComposing && event.shiftKey &&
+            !event.altKey && !event.ctrlKey && !event.metaKey && target instanceof Element &&
+            target.closest(".cu-viewer") === element) {
+            const id = focusedFieldId(target);
+            if (id && key === "ArrowLeft" && target.closest(".cu-result-panel")) {
+                event.preventDefault();
+                setEvidenceNavigationMessage("");
+                const field = active?.id === id ? active : fields.find(candidate => candidate.id === id);
+                const regions = fieldRegions(field ?? null);
+                const selectedIndex = selected?.id === id ? state.selectedRegionIndex : -1;
+                const index = isPageAvailable(regions[selectedIndex]?.pageNumber) ? selectedIndex :
+                    regions.findIndex(region => region.pageNumber === state.pageNumber && isPageAvailable(region.pageNumber));
+                const destinationIndex = index >= 0 ? index : regions.findIndex(region => isPageAvailable(region.pageNumber));
+                const region = regions[destinationIndex];
+                if (!field || !region) {
+                    setEvidenceNavigationMessage("No available source region for this result.");
+                    return;
+                }
+                if (region.pageNumber === state.pageNumber && renderStatus?.status === "ready" &&
+                    renderStatus.pageNumber === region.pageNumber) {
+                    const targetRegion = sourceFocusTarget(element, id, destinationIndex);
+                    if (targetRegion) targetRegion.focus();
+                    else setEvidenceNavigationMessage("The matching source region is unavailable.");
+                } else {
+                    pendingSourceFocus.current = {
+                        trigger: target, pageNumber: region.pageNumber, fieldId: id, regionIndex: destinationIndex,
+                    };
+                    selectField(field, destinationIndex);
+                }
+                return;
+            }
+            if (id && key === "ArrowRight" && target.matches("polygon[data-outline-id]")) {
+                event.preventDefault();
+                setEvidenceNavigationMessage("");
+                const results = element.querySelector<HTMLElement>(".cu-result-panel");
+                const field = fieldValueFocusTarget(results, id) ??
+                    [...(results?.querySelectorAll<HTMLElement>("[data-review-focus]") ?? [])]
+                        .find(control => control.dataset.reviewFocus === id);
+                if (field) field.focus();
+                else setEvidenceNavigationMessage("The matching result is not visible. Select the source region first.");
+                return;
+            }
+        }
         if (event.key !== "Escape" || event.defaultPrevented || event.nativeEvent.isComposing ||
             (event.target instanceof Element && event.target.closest("dialog[open], .cu-pending-analysis"))) return;
+        const leaveSource = isUnmodifiedKey(event, "Escape") && target instanceof Element &&
+            target.closest(".cu-viewer") === element && target.closest(".cu-document-container") &&
+            !workflow.menu && !workflow.inspected && !selected && !hovered && !jsonSource &&
+            !markdownPreview && !markdownPinned && !tableLocation && !pendingSourceFocus.current;
         event.preventDefault();
+        pendingSourceFocus.current = null;
         handleEscape();
+        if (leaveSource) focusNavigationTarget(sourceEntry.current);
     }}>
         {preferences.error && <div className="cu-preference-error cu-inline-error" role="alert">{preferences.error}
             {preferences.storageError ? <button type="button" onClick={preferences.reset}>Reset browser preferences</button> :
                 <span>Update fieldOrder or defaultFieldOrder in the host.</span>}</div>}
-        {previewUnavailable ? <section className="cu-source-pane" aria-label="Source document">
+        {previewUnavailable ? <section className="cu-source-pane" aria-label="Source document"
+            ref={attachSourceEntry} tabIndex={-1} aria-keyshortcuts={sourceEntryShortcuts}>
             <p className="cu-source-unavailable" role="status">
                 Source preview unavailable.{analysisContent?.markdown?.trim() ? " Showing Markdown." : ""}
             </p>
@@ -473,7 +604,8 @@ export function ResultViewer(props: Omit<ContentUnderstandingResultViewerProps, 
                 <ViewerThemeSetting preference={theme} />
             </footer>}
         </section> : <SourcePane
-            key={source?.name ?? "loading"}
+            key={sourceInstance.key}
+            entryRef={attachSourceEntry} entryShortcuts={sourceEntryShortcuts}
             source={source} loading={!matchingSource} error={matchingSource?.error ?? null}
             onPreviewSettled={awaitingAnalysis ? onPreviewSettled : undefined}
             content={content} labelContent={boundLabels ? labelData.model?.content : undefined}
@@ -513,9 +645,10 @@ export function ResultViewer(props: Omit<ContentUnderstandingResultViewerProps, 
                 setMarkdownPinned(current => current?.request === null || !current ? current : { ...current, request: null });
                 setMarkdownSearch(current => !current || current.request === null ? current : { ...current, request: null });
                 dispatch({ type: "page", pageNumber });
-            }} onRenderStatus={setRenderStatus}
+            }} onRenderStatus={setRenderStatus} onSourceRegionsReady={focusSourceRegion}
         />}
-        {awaitingAnalysis ? <section className="cu-pending-analysis" aria-label="File analysis"
+        {awaitingAnalysis ? <section ref={pendingEntry} className="cu-pending-analysis" aria-label="File analysis"
+            tabIndex={-1} aria-keyshortcuts="ArrowLeft ArrowDown"
             aria-busy={previewedSource !== sourceInput}>
             {previewedSource === sourceInput ? props.pendingAnalysis : null}
         </section> : <ResizeHandle label="Source and results width" className="cu-pane-resizer"
@@ -524,6 +657,8 @@ export function ResultViewer(props: Omit<ContentUnderstandingResultViewerProps, 
             onChange={next => preferences.changeSettings({ ...preferences.settings, paneRatio: next / (width - 8) })} />}
         {!awaitingAnalysis && <ResultsPane
             result={props.result}
+            entryRef={props.resultsEntryRef}
+            onFocusSource={() => focusNavigationTarget(sourceEntry.current)}
             loadAnalyzerDefinition={props.loadAnalyzerDefinition}
             linkedFieldRequest={linkedField}
             onSelectLinkedField={field => {
@@ -578,5 +713,6 @@ export function ResultViewer(props: Omit<ContentUnderstandingResultViewerProps, 
             onLeave={leavePreview}
             onSelect={selectField}
         />}
+        <span className="cu-visually-hidden" role="status">{evidenceNavigationMessage}</span>
     </div></ViewerColorSchemeContext.Provider>;
 }

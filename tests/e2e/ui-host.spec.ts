@@ -56,6 +56,10 @@ test("CLI keyboard intake keeps focus while adding and after the empty screen is
     const add = page.getByRole("button", { name: "Add files", exact: true });
     await expect(choose).toBeEnabled();
     await tabTo(page, choose);
+    await page.keyboard.press("ArrowLeft");
+    await expect(add).toBeFocused();
+    await page.keyboard.press("ArrowRight");
+    await expect(choose).toBeFocused();
     let chooserCount = 0;
     page.on("filechooser", () => { chooserCount++; });
     const chooser = page.waitForEvent("filechooser");
@@ -73,10 +77,12 @@ test("CLI keyboard intake keeps focus while adding and after the empty screen is
     await expect(add).toBeFocused();
 });
 
-test("CLI keyboard analysis and retry leave focus on the active file until results can be inspected", async ({ page }) => {
+test("CLI keyboard analysis and retry keep focus by the action and then enter the results", async ({ page }) => {
     const name = "invoice-multipage.pdf";
     const attempts: string[] = [];
     let status: "pending" | "failed" | "ready" = "pending";
+    let releaseResult!: () => void;
+    const loadingResult = new Promise<void>(resolve => { releaseResult = resolve; });
     const result = { apiVersion: "2025-11-01", contents: [{
         kind: "document", unit: "inch", fields: { InvoiceNumber: text("INV-MP-2026-012") },
     }] };
@@ -94,9 +100,10 @@ test("CLI keyboard analysis and retry leave focus on the active file until resul
         status = attempts.length === 1 ? "failed" : "ready";
         return route.fulfill({ status: 202 });
     });
-    await page.route("**/frontend/app/documents/1/session.json", route => route.fulfill({ json: {
-        source: `./source/${name}`, name, result,
-    } }));
+    await page.route("**/frontend/app/documents/1/session.json", async route => {
+        await loadingResult;
+        await route.fulfill({ json: { source: `./source/${name}`, name, result } });
+    });
     await page.route(`**/frontend/app/documents/1/source/${name}`, route => route.fulfill({
         contentType: "application/pdf", body: fixture(name),
     }));
@@ -116,15 +123,390 @@ test("CLI keyboard analysis and retry leave focus on the active file until resul
 
     const retry = page.getByRole("button", { name: "Retry analysis", exact: true });
     await expect(retry).toBeEnabled();
-    await expect(page.getByRole("button", { name: `${name}, Failed`, exact: true })).toBeFocused();
+    const actions = page.getByRole("group", { name: "Analysis actions", exact: true });
+    await expect(actions).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(retry).toBeFocused();
+    await page.keyboard.press("ArrowUp");
+    await expect(analyzer).toBeFocused();
+    await page.keyboard.press("ArrowLeft");
+    await expect(page.getByRole("region", { name: "Source document", exact: true })).toBeFocused();
     await tabTo(page, retry);
     await page.keyboard.press("Enter");
 
-    const download = page.getByRole("link", { name: "Download JSON", exact: true });
-    await expect(download).toBeVisible();
-    await expect(page.getByRole("button", { name, exact: true })).toBeFocused();
-    await tabTo(page, download);
+    try {
+        await expect(page.getByText("Loading source and saved data...", { exact: true })).toBeFocused();
+    } finally {
+        releaseResult();
+    }
+    const results = page.getByRole("region", { name: "Extraction results", exact: true });
+    await expect(results).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(results.getByRole("tab", { selected: true })).toBeFocused();
+    await expect(page.getByRole("link", { name: "Download JSON", exact: true })).toBeVisible();
     expect(attempts).toEqual(["prebuilt-invoice", "prebuilt-invoice"]);
+});
+
+test("CLI checking status does not reclaim focus after leaving and the ready file can navigate through the source", async ({ page }) => {
+    let completed = false;
+    let releaseCheck!: () => void;
+    const check = new Promise<void>(resolve => { releaseCheck = resolve; });
+    await page.route("**/frontend/app/session.json", route => route.fulfill({ json: {
+        onDemand: true, analyzers: ["prebuilt-invoice"], files: [
+            { id: "1", name: "audit.pdf", directory: "", ...(completed ? { status: "ready" } : {
+                status: "unconfirmed", message: "Synthetic status check available.",
+                analysisAttempt: { analyzerId: "prebuilt-invoice", token: "RESUME" },
+            }) },
+        ],
+    } }));
+    await page.route("**/frontend/app/documents/1/check-analysis", async route => {
+        await check;
+        completed = true;
+        await route.fulfill({ status: 202 });
+    });
+    await page.route("**/frontend/app/documents/1/session.json", route => route.fulfill({ json: {
+        source: null, name: "audit.pdf", result: { apiVersion: "2025-11-01", contents: [
+            { kind: "document", fields: { Name: text("Synthetic") } },
+        ] },
+    } }));
+    await page.goto(cli);
+
+    await tabTo(page, page.getByRole("button", { name: "Check analysis status", exact: true }));
+    await page.keyboard.press("Enter");
+    const search = page.getByRole("searchbox", { name: "Search files", exact: true });
+    try {
+        await expect(page.getByRole("group", { name: "Analysis actions", exact: true })).toBeFocused();
+        await tabTo(page, search);
+    } finally {
+        releaseCheck();
+    }
+    const results = page.getByRole("region", { name: "Extraction results", exact: true });
+    await expect(results.getByRole("tab", { name: "Fields", exact: true })).toBeVisible();
+    await expect(search).toBeFocused();
+
+    const row = page.getByRole("button", { name: "audit.pdf", exact: true });
+    const source = page.getByRole("region", { name: "Source document", exact: true });
+    await tabTo(page, row);
+    await page.keyboard.press("ArrowRight");
+    await expect(source).toBeFocused();
+    await page.keyboard.press("ArrowLeft");
+    await expect(row).toBeFocused();
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("ArrowRight");
+    await expect(results.getByRole("tab", { selected: true })).toBeFocused();
+});
+
+test("CLI arrows travel from file rows through PDF and result tabs and down into visible content", async ({ page }) => {
+    await page.route("**/frontend/app/session.json", route => route.fulfill({ json: {
+        onDemand: true, analyzers: ["prebuilt-invoice"], themeUrl: "./theme",
+        files: [
+            { id: "1", name: "audit.pdf", directory: "", status: "ready" },
+            { id: "2", name: "notes.pdf", directory: "", status: "ready" },
+        ],
+    } }));
+    await page.route("**/frontend/app/theme", route => route.fulfill({ json: "light" }));
+    await page.route("**/frontend/app/documents/*/session.json", route => route.fulfill({ json: {
+        source: "./source/audit.pdf", name: "audit.pdf", result: { apiVersion: "2025-11-01", contents: [{
+            kind: "document", markdown: "# Synthetic Markdown", fields: { Alpha: text("first"), Bravo: text("second") },
+        }] },
+    } }));
+    await page.route("**/frontend/app/documents/*/source/audit.pdf", route => route.fulfill({
+        contentType: "application/pdf", body: reviewPdf(),
+    }));
+    await page.goto(cli);
+    await ready(page);
+    const first = page.getByRole("button", { name: "audit.pdf", exact: true });
+    const second = page.getByRole("button", { name: "notes.pdf", exact: true });
+    const source = page.getByRole("region", { name: "Source document", exact: true });
+    const viewport = page.getByRole("group", { name: "Source viewport", exact: true });
+    const fields = page.getByRole("tab", { name: "Fields", exact: true });
+    const markdown = page.getByRole("tab", { name: "Markdown", exact: true });
+    const collapse = page.getByRole("button", { name: "Collapse file list", exact: true });
+    const add = page.getByRole("button", { name: "Add files", exact: true });
+    const filter = page.getByRole("searchbox", { name: "Search files", exact: true });
+    const versions = page.getByRole("checkbox", { name: "Show API version", exact: true });
+    await tabTo(page, collapse);
+    await page.keyboard.press("ArrowDown");
+    await expect(add).toBeFocused();
+    await page.keyboard.press("ArrowUp");
+    await expect(collapse).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("ArrowDown");
+    await expect(filter).toBeFocused();
+    await page.keyboard.type("audit");
+    await page.keyboard.press("ArrowDown");
+    await expect(filter).toBeFocused();
+    await filter.clear();
+    await page.keyboard.press("ArrowDown");
+    await expect(versions).toBeFocused();
+    await page.keyboard.press("ArrowRight");
+    await expect(source).toBeFocused();
+    await page.keyboard.press("ArrowLeft");
+    await expect(versions).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(first).toBeFocused();
+    await page.keyboard.press("ArrowUp");
+    await expect(versions).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("End");
+    await expect(second).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(page.getByRole("button", { name: "Theme", exact: true })).toBeFocused();
+    await page.keyboard.press("ArrowUp");
+    await expect(second).toBeFocused();
+    await page.keyboard.press("Home");
+    await expect(first).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(second).toBeFocused();
+    await expect(first).toHaveAttribute("aria-current", "true");
+    await page.keyboard.press("ArrowRight");
+    await expect(source).toBeFocused();
+    await page.keyboard.press("ArrowRight");
+    await expect(fields).toBeFocused();
+    await page.keyboard.press("ArrowRight");
+    await expect(markdown).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(page.getByRole("region", { name: "Markdown content", exact: true })).toBeFocused();
+
+    await page.keyboard.press("ArrowUp");
+    await expect(markdown).toBeFocused();
+    await page.keyboard.press("ArrowLeft");
+    await expect(fields).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(page.getByRole("button", { name: "Alpha", exact: true })).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(page.getByRole("button", { name: "Select value of Bravo", exact: true })).toBeFocused();
+    await page.keyboard.press("ArrowUp");
+    await expect(page.getByRole("button", { name: "Select value of Alpha", exact: true })).toBeFocused();
+    await page.keyboard.press("ArrowUp");
+    await expect(fields).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(page.getByRole("button", { name: "Alpha", exact: true })).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    const bravo = page.getByRole("button", { name: "Select value of Bravo", exact: true });
+    await expect(bravo).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(page.getByRole("searchbox", { name: "Search fields or values", exact: true })).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
+    await expect(page.getByRole("button", { name: "Bravo", exact: true })).toBeFocused();
+
+    await tabTo(page, page.getByRole("button", { name: "Previous field", exact: true }));
+    await page.keyboard.press("ArrowUp");
+    await expect(fields).toBeFocused();
+    await page.keyboard.press("ArrowLeft");
+    await expect(source).toBeFocused();
+    await page.keyboard.press("ArrowLeft");
+    await expect(second).toBeFocused();
+    await page.keyboard.press("ArrowUp");
+    await expect(first).toBeFocused();
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("ArrowDown");
+    await expect(viewport).toBeFocused();
+    await page.keyboard.press("ArrowRight");
+    await expect(viewport).toBeFocused();
+    await expect(bravo).toHaveAttribute("aria-pressed", "true");
+    await page.keyboard.press("Escape");
+    await expect(bravo).toHaveAttribute("aria-pressed", "false");
+    await expect(viewport).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(source).toBeFocused();
+    await page.keyboard.press("ArrowLeft");
+    await expect(first).toBeFocused();
+
+    const zoom = page.getByRole("combobox", { name: "Zoom", exact: true });
+    const zoomIn = page.getByRole("button", { name: "Zoom in", exact: true });
+    const zoomOut = page.getByRole("button", { name: "Zoom out", exact: true });
+    await tabTo(page, zoomIn);
+    const zoomValue = await zoom.inputValue();
+    await page.keyboard.press("ArrowLeft");
+    await expect(zoom).toBeFocused();
+    await page.keyboard.press("ArrowLeft");
+    await expect(zoomOut).toBeFocused();
+    await page.keyboard.press("ArrowRight");
+    await expect(zoom).toBeFocused();
+    await page.keyboard.press("ArrowRight");
+    await expect(zoomIn).toBeFocused();
+    await expect(zoom).toHaveValue(zoomValue);
+    await page.keyboard.press("ArrowRight");
+    await expect(page.getByRole("button", { name: "Rotate 90°", exact: true })).toBeFocused();
+    await page.keyboard.press("ArrowUp");
+    await expect(source).toBeFocused();
+    const settings = page.getByRole("button", { name: "Source settings", exact: true });
+    await tabTo(page, settings);
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("spinbutton", { name: "Confidence threshold", exact: true })).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(page.getByRole("dialog", { name: "Source settings", exact: true })).toHaveCount(0);
+});
+
+for (const leave of [false, true]) {
+    test(`CLI keyboard ${leave ? "does not reclaim focus" : "enters the viewport from the same source entry"} after PDF loading`, async ({ page }) => {
+        let release!: () => void;
+        const loading = new Promise<void>(resolve => { release = resolve; });
+        await page.route("**/frontend/app/session.json", route => route.fulfill({ json: {
+            source: "./source/audit.pdf", name: "audit.pdf", result: { apiVersion: "2025-11-01", contents: [{
+                kind: "document", fields: { Alpha: text("first") },
+            }] },
+        } }));
+        await page.route("**/frontend/app/source/audit.pdf", async route => {
+            await loading;
+            await route.fulfill({ contentType: "application/pdf", body: reviewPdf() });
+        });
+        const fields = page.getByRole("tab", { name: "Fields", exact: true });
+        const source = page.getByRole("region", { name: "Source document", exact: true });
+        const viewport = page.getByRole("group", { name: "Source viewport", exact: true });
+        try {
+            await page.goto(cli);
+            await expect(source).toHaveAttribute("aria-busy", "true");
+            await tabTo(page, fields);
+            await page.keyboard.press("ArrowLeft");
+            await expect(source).toBeFocused();
+            await page.keyboard.press("ArrowDown");
+            await expect(source).toBeFocused();
+            if (leave) {
+                await page.keyboard.press("ArrowRight");
+                await expect(fields).toBeFocused();
+            }
+        } finally { release(); }
+        await ready(page);
+        await expect(leave ? fields : viewport).toBeFocused();
+    });
+}
+
+test("CLI paints all four sides of the focused PDF and result frames above their content", async ({ page }) => {
+    await page.route("**/frontend/app/session.json", route => route.fulfill({ json: {
+        source: "./source/audit.pdf", name: "audit.pdf", result: { apiVersion: "2025-11-01", contents: [{
+            kind: "document", markdown: "# Synthetic result", fields: { Alpha: text("first"), Bravo: text("second") },
+        }] },
+    } }));
+    await page.route("**/frontend/app/source/audit.pdf", route => route.fulfill({
+        contentType: "application/pdf", body: reviewPdf(),
+    }));
+    await page.goto(cli);
+    await ready(page);
+    const source = page.getByRole("region", { name: "Source document", exact: true });
+    const fields = page.getByRole("tab", { name: "Fields", exact: true });
+    const panel = page.getByRole("tabpanel", { name: "Fields", exact: true });
+    for (const [theme, sourceColor, resultColor] of [
+        ["light", [55, 111, 172], [0, 120, 212]], ["dark", [137, 186, 255], [137, 186, 255]],
+    ] as const) {
+        await page.emulateMedia({ colorScheme: theme });
+        await expect(page.locator(".cu-viewer")).toHaveAttribute("data-cu-theme", theme);
+        await tabTo(page, fields);
+        await page.keyboard.press("ArrowLeft");
+        await expect(source).toBeFocused();
+        for (const [target, color] of [[source, sourceColor], [panel, resultColor]] as const) {
+            if (target === panel) await tabTo(page, panel);
+            const box = await target.boundingBox();
+            if (!box) throw new Error("Missing focused region bounds.");
+            const left = Math.floor(box.x) + 1, right = Math.floor(box.x + box.width) - 1;
+            const top = Math.floor(box.y) + 1, bottom = Math.floor(box.y + box.height) - 1;
+            const frame = await target.evaluate(element => {
+                const style = getComputedStyle(element, "::after");
+                return { keyboard: element.matches(":focus-visible"), border: style.borderTop, zIndex: style.zIndex };
+            });
+            expect(frame).toEqual({ keyboard: true, border: `2px solid rgb(${color.join(", ")})`, zIndex: "20" });
+            const edges = [
+                ["top", { x: left + 3, y: top, width: right - left - 5, height: 1 }],
+                ["right", { x: right, y: top + 3, width: 1, height: bottom - top - 5 }],
+                ["bottom", { x: left + 3, y: bottom, width: right - left - 5, height: 1 }],
+                ["left", { x: left, y: top + 3, width: 1, height: bottom - top - 5 }],
+            ] as const;
+            for (const [edge, clip] of edges) {
+                const { data } = await screenshotPixels(page, clip);
+                const mismatches = data.filter((value, index) => index % 4 !== 3 && value !== color[index % 4]).length;
+                expect(mismatches, `${theme} ${target === source ? "source" : "result"} ${edge} border`).toBe(0);
+            }
+        }
+    }
+});
+
+test("CLI keyboard can jump to a matched source region across pages and back to the field value", async ({ page }) => {
+    await page.route("**/frontend/app/session.json", route => route.fulfill({ json: {
+        source: "./source/audit.pdf", name: "audit.pdf", result: { apiVersion: "2025-11-01", contents: [{
+            kind: "document", unit: "inch", pages: [1, 2].map(pageNumber => ({ pageNumber, width: 8.5, height: 11 })),
+            fields: { CrossPage: { ...text("Second page value"), source: "D(2,0.7,1.8,2,0.25)" } },
+        }] },
+    } }));
+    await page.route("**/frontend/app/source/audit.pdf", route => route.fulfill({
+        contentType: "application/pdf", body: reviewPdf(),
+    }));
+    await page.goto(cli);
+    await ready(page);
+    await expect(page.getByTestId("source-canvas")).toHaveAccessibleName("Rendered source page 1");
+
+    await tabTo(page, page.getByRole("button", { name: "CrossPage", exact: true }));
+    await page.keyboard.press("Shift+ArrowLeft");
+    const region = page.getByRole("button", { name: "Select source of CrossPage, region 1", exact: true });
+    await expect(region).toBeFocused();
+    await expect(page.getByTestId("source-canvas")).toHaveAccessibleName("Rendered source page 2");
+    await page.keyboard.press("Shift+ArrowRight");
+    const value = page.getByRole("button", { name: "Select value of CrossPage", exact: true });
+    await expect(value).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(value).toBeFocused();
+});
+
+test("CLI keyboard reaches search directly from long paragraph and figure lists", async ({ page }) => {
+    await page.route("**/frontend/app/session.json", route => route.fulfill({ json: {
+        source: null, name: "audit.pdf", result: { apiVersion: "2025-11-01", contents: [{
+            kind: "document",
+            paragraphs: Array.from({ length: 32 }, (_, index) => ({ content: `Synthetic paragraph ${index + 1}` })),
+            figures: Array.from({ length: 32 }, (_, index) => ({ id: `figure-${index + 1}`, description: `Synthetic figure ${index + 1}` })),
+        }] },
+    } }));
+    await page.goto(cli);
+
+    const paragraphs = page.getByRole("tab", { name: "Paragraphs", exact: true });
+    const paragraph = page.getByRole("button", { name: "Select Paragraph 1", exact: true });
+    const paragraphPage = page.getByRole("tabpanel", { name: "Paragraphs", exact: true })
+        .getByRole("button", { name: "Collapse No source region", exact: true });
+    await tabTo(page, paragraphs);
+    await page.keyboard.press("ArrowDown");
+    await expect(paragraphPage).toBeFocused();
+    await page.keyboard.press("ArrowLeft");
+    await expect(paragraph).toHaveCount(0);
+    await page.keyboard.press("ArrowUp");
+    await expect(paragraphs).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(page.getByRole("button", { name: "Expand No source region", exact: true })).toBeFocused();
+    await page.keyboard.press("ArrowRight");
+    await expect(paragraphPage).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(paragraph).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(page.getByRole("button", { name: "Select Paragraph 2", exact: true })).toBeFocused();
+    await page.keyboard.press("ArrowUp");
+    await expect(paragraph).toBeFocused();
+    await page.keyboard.press("ArrowUp");
+    await expect(paragraphPage).toBeFocused();
+    await page.keyboard.press("ArrowUp");
+    await expect(paragraphs).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Control+f");
+    const paragraphSearch = page.getByRole("searchbox", { name: "Search paragraphs", exact: true });
+    await expect(paragraphSearch).toBeFocused();
+    await page.keyboard.type("paragraph 32");
+    await expect(page.getByRole("button", { name: "Select Paragraph 32", exact: true })).toBeVisible();
+    await expect(paragraph).toHaveCount(0);
+
+    await tabTo(page, paragraphs);
+    await page.keyboard.press("ArrowRight");
+    await expect(page.getByRole("tab", { name: "Figures", exact: true })).toBeFocused();
+    const figure = page.getByRole("button", { name: "Select Figure 1", exact: true });
+    await page.keyboard.press("ArrowDown");
+    await expect(page.getByRole("tabpanel", { name: "Figures", exact: true })
+        .getByRole("button", { name: "Collapse No source region", exact: true })).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(figure).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(page.getByRole("button", { name: "Select Figure 2", exact: true })).toBeFocused();
+    await page.keyboard.press("Control+f");
+    const figureSearch = page.getByRole("searchbox", { name: "Search figures", exact: true });
+    await expect(figureSearch).toBeFocused();
+    await page.keyboard.type("figure 32");
+    await expect(page.getByRole("button", { name: "Select Figure 32", exact: true })).toBeVisible();
+    await expect(figure).toHaveCount(0);
 });
 
 test("CLI shows a disconnected session notice above the workspace without moving the Files list", async ({ page }) => {
@@ -148,8 +530,10 @@ test("CLI shows a disconnected session notice above the workspace without moving
     await expect(notice).toHaveCount(0);
     const connectedRow = await row.boundingBox();
 
+    await tabTo(page, row);
     disconnected = true;
     await expect(notice).toBeVisible();
+    await expect(row).toBeFocused();
     await expect(files.getByRole("alert")).toHaveCount(0);
     await expect(source.getByRole("alert")).toHaveText(message);
     await expect(retry).toBeDisabled();
@@ -166,6 +550,67 @@ test("CLI shows a disconnected session notice above the workspace without moving
     await files.getByRole("button", { name: "Collapse file list" }).click();
     await expect(notice).toBeVisible();
     await expect(row).toBeVisible();
+});
+
+test("CLI keyboard reaches API version and Analyzer when connected and keeps a focus target when disconnected", async ({ page }) => {
+    const ga = "2025-11-01", preview = "2026-06-01-preview";
+    let disconnected = false;
+    await page.route("**/frontend/app/session.json", route => disconnected ? route.abort("connectionrefused") : route.fulfill({
+        json: { onDemand: true, apiVersions: [ga, preview], defaultApiVersion: ga, files: [
+            { id: "1", name: "audit.pdf", directory: "", status: "pending", previewUrl: "./source/audit.pdf" },
+        ] },
+    }));
+    await page.route("**/frontend/app/documents/1/source/audit.pdf", route => route.fulfill({
+        contentType: "application/pdf", body: reviewPdf(),
+    }));
+    await page.route(url => url.pathname.endsWith("/frontend/app/analyzers"), route => {
+        const apiVersion = new URL(route.request().url()).searchParams.get("api-version");
+        return route.fulfill({ json: { apiVersion, analyzers: [apiVersion === ga ? "ga-only" : "preview-only"] } });
+    });
+    await page.goto(cli);
+    await ready(page);
+    const version = page.getByRole("combobox", { name: "API version", exact: true });
+    const analyzer = page.getByRole("button", { name: "Analyzer", exact: true });
+    const search = page.getByRole("combobox", { name: "Search analyzers", exact: true });
+    const notice = page.getByRole("alert").filter({ hasText: "Viewer disconnected. Reopen it from the CLI." });
+    const file = page.getByRole("button", { name: "audit.pdf, Pending", exact: true });
+    await tabTo(page, file);
+    await page.keyboard.press("ArrowRight");
+    await expect(page.getByRole("region", { name: "Source document", exact: true })).toBeFocused();
+    await page.keyboard.press("ArrowLeft");
+    await expect(file).toBeFocused();
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("ArrowRight");
+    await expect(page.getByRole("region", { name: "File analysis", exact: true })).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(version).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(version).toHaveValue(preview);
+    await expect(version).toBeFocused();
+    await expect(analyzer).toBeEnabled();
+    await page.keyboard.press("ArrowDown");
+    await expect(analyzer).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(search).toBeFocused();
+    await expect(page.getByRole("listbox", { name: "Analyzers", exact: true }).getByRole("option"))
+        .toHaveText("preview-only");
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Enter");
+    await expect(analyzer).toHaveText("preview-only");
+    await expect(analyzer).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(search).toBeFocused();
+
+    disconnected = true;
+    await expect(notice).toBeFocused();
+    await expect(notice).toHaveCSS("outline-width", "2px");
+    await expect(version).toBeDisabled();
+    await expect(analyzer).toBeDisabled();
+    await expect(search).toHaveCount(0);
+    await page.keyboard.press("ArrowDown");
+    await expect(page.getByRole("region", { name: "Source document", exact: true })).toBeFocused();
+    await page.keyboard.press("ArrowLeft");
+    await expect(file).toBeFocused();
 });
 
 test("CLI Files use regular-weight filenames in light and dark themes", async ({ page }) => {
@@ -308,7 +753,11 @@ test("CLI keeps the Theme popup accessible in expanded and collapsed Files", asy
     if (!expandedFiles || !expandedPanel || !trigger) throw new Error("The expanded Theme popup is not visible.");
     expect(expandedPanel.x + expandedPanel.width).toBeLessThanOrEqual(expandedFiles.x + expandedFiles.width);
     expect(expandedPanel.y + expandedPanel.height).toBeLessThan(trigger.y);
-    await dark.press("Escape");
+    await page.keyboard.press("ArrowUp");
+    await expect(panel.getByRole("button", { name: "Light", exact: true })).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(dark).toBeFocused();
+    await page.keyboard.press("Escape");
     await expect(theme).toBeFocused();
 
     await files.getByRole("button", { name: "Collapse file list" }).click();
@@ -349,12 +798,21 @@ test("CLI previews only the selected PDF or image before offering an analyzer", 
         await page.goto(cli);
         await expect(source.getByRole("heading", { name: "Loading source..." })).toBeVisible();
         await expect(analyzer).toHaveCount(0);
+        const analysis = page.getByRole("region", { name: "File analysis", exact: true });
+        await tabTo(page, page.getByRole("button", { name: "invoice.pdf, Pending", exact: true }));
+        await page.keyboard.press("ArrowRight");
+        await expect(source).toBeFocused();
+        await page.keyboard.press("ArrowRight");
+        await expect(analysis).toBeFocused();
+        await page.keyboard.press("ArrowDown");
+        await expect(analysis).toBeFocused();
     } finally {
         releasePdf();
     }
 
     await expect(source.getByRole("img", { name: "Rendered source page 1" })).toBeVisible();
     await expect(analyzer).toHaveText("Choose an analyzer");
+    await expect(analyzer).toBeFocused();
     await analyzer.click();
     await page.getByRole("option", { name: "prebuilt-layout", exact: true }).click();
     expect([...requests]).toEqual(["GET 1/source/invoice.pdf"]);
@@ -387,6 +845,62 @@ test("CLI keeps manual analysis available when a pending file cannot be previewe
     await expect(analyzer).toHaveText("Choose an analyzer");
     await expect(analyzer).toBeEnabled();
 });
+
+for (const changeAnalyzer of [false, true]) {
+    test(`CLI analyzer catalog retry moves keyboard focus to ${changeAnalyzer ? "New analyzer" : "Analyzer"} after loading`, async ({ page }) => {
+        const apiVersion = "2025-11-01";
+        let retryStarted = false;
+        let retryRequests = 0;
+        let finishCatalog!: () => void;
+        const pending = new Promise<void>(resolve => { finishCatalog = resolve; });
+        await page.route("**/frontend/app/session.json", route => route.fulfill({ json: {
+            onDemand: true, apiVersions: [apiVersion], defaultApiVersion: apiVersion, files: [
+                { id: "1", name: "audit.pdf", directory: "", ...(changeAnalyzer ? {
+                    status: "ready", resultState: { analyzerId: "prebuilt-layout", version: 1, changeToken: "REVIEW" },
+                } : { status: "pending" }) },
+            ],
+        } }));
+        await page.route("**/frontend/app/documents/1/session.json", route => route.fulfill({ json: {
+            source: null, name: "audit.pdf", result: { apiVersion, contents: [{ kind: "document", markdown: "# Synthetic result" }] },
+        } }));
+        await page.route(url => url.pathname.endsWith("/frontend/app/analyzers"), async route => {
+            if (!retryStarted) {
+                await route.fulfill({ status: 503, contentType: "text/plain", body: "Synthetic catalog unavailable." });
+                return;
+            }
+            retryRequests++;
+            await pending;
+            await route.fulfill({ json: { apiVersion, analyzers: ["prebuilt-invoice"] } });
+        });
+        try {
+            await page.goto(cli);
+            if (changeAnalyzer) {
+                await tabTo(page, page.getByRole("button", { name: "More actions for audit.pdf", exact: true }));
+                await page.keyboard.press("Enter");
+                await expect(page.getByRole("menuitem", { name: "Change analyzer\u2026", exact: true })).toBeFocused();
+                await page.keyboard.press("Enter");
+            }
+            const retry = page.getByRole("button", { name: "Retry analyzer list", exact: true });
+            await expect(retry).toBeVisible();
+            await tabTo(page, retry);
+            if (changeAnalyzer) {
+                await page.keyboard.press("ArrowDown");
+                await expect(page.getByRole("button", { name: "Cancel", exact: true })).toBeFocused();
+                await page.keyboard.press("ArrowUp");
+                await expect(retry).toBeFocused();
+            }
+            retryStarted = true;
+            await page.keyboard.press("Enter");
+            await expect(page.getByText("Loading analyzers...", { exact: true })).toBeVisible();
+            await expect(retry).toBeDisabled();
+            await expect(retry).toBeFocused();
+        } finally {
+            finishCatalog();
+        }
+        await expect(page.getByRole("button", { name: changeAnalyzer ? "New analyzer" : "Analyzer", exact: true })).toBeFocused();
+        expect(retryRequests).toBe(1);
+    });
+}
 
 test("CLI Analyzer searches and filters custom options without submitting", async ({ page }) => {
     await page.setViewportSize({ width: 690, height: 440 });
@@ -598,7 +1112,62 @@ test("CLI keeps a pinned API version read-only", async ({ page }) => {
     const version = page.getByRole("combobox", { name: "API version", exact: true });
     await expect(version).toHaveValue(pinned);
     await expect(version).toBeDisabled();
+    await expect(page.getByRole("button", { name: "Analyzer", exact: true })).toBeDisabled();
     await expect(page.getByRole("button", { name: "Analyze file", exact: true })).toBeEnabled();
+});
+
+test("CLI Change analyzer moves down from the last API version only when the native list is closed", async ({ page }) => {
+    const ga = "2025-11-01", preview = "2026-06-01-preview";
+    await page.route("**/frontend/app/session.json", route => route.fulfill({ json: {
+        onDemand: true, apiVersions: [ga, preview], defaultApiVersion: ga,
+        files: [{ id: "1", name: "invoice.pdf", directory: "", status: "ready", resultState: {
+            analyzerId: "prebuilt-layout", version: 1, changeToken: "TOKEN",
+        } }],
+    } }));
+    await page.route("**/frontend/app/documents/1/session.json", route => route.fulfill({ json: {
+        name: "invoice.pdf", source: null, result: { apiVersion: ga, contents: [
+            { kind: "document", markdown: "# Saved invoice result" },
+        ] },
+    } }));
+    await page.route(url => url.pathname.endsWith("/frontend/app/analyzers"), route => route.fulfill({ json: {
+        apiVersion: new URL(route.request().url()).searchParams.get("api-version"), analyzers: ["prebuilt-invoice"],
+    } }));
+    const attempts: string[] = [];
+    await page.route("**/frontend/app/documents/1/reanalyze", route => {
+        attempts.push(route.request().method());
+        return route.fulfill({ status: 202 });
+    });
+
+    await page.goto(cli);
+    await page.getByRole("button", { name: "More actions for invoice.pdf", exact: true }).press("ArrowDown");
+    await page.getByRole("menuitem", { name: "Change analyzer\u2026", exact: true }).press("Enter");
+    const dialog = page.getByRole("dialog", { name: "Change analyzer", exact: true });
+    const version = dialog.getByRole("combobox", { name: "API version", exact: true });
+    const analyzer = dialog.getByRole("button", { name: "New analyzer", exact: true });
+    await expect(version).toHaveValue(ga);
+    await expect(version).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(version).toHaveValue(preview);
+    await expect(version).toBeFocused();
+    await expect(analyzer).toBeEnabled();
+
+    const openVersion = version.and(dialog.locator("select:open"));
+    await page.keyboard.press("Alt+ArrowDown");
+    await expect(openVersion).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(openVersion).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(openVersion).toHaveCount(0);
+    await expect(version).toBeFocused();
+    await expect(version).toHaveValue(preview);
+
+    await expect(analyzer).toBeEnabled();
+    await page.keyboard.press("ArrowDown");
+    await expect(analyzer).toBeFocused();
+    await page.keyboard.press("ArrowUp");
+    await expect(version).toBeFocused();
+    await expect(version).toHaveValue(preview);
+    expect(attempts).toEqual([]);
 });
 
 test("CLI Change analyzer requires a manual choice and keeps the existing result", async ({ page }) => {
@@ -623,18 +1192,37 @@ test("CLI Change analyzer requires a manual choice and keeps the existing result
 
     const saved = page.getByRole("heading", { name: "Saved invoice result" });
     await expect(saved).toBeVisible();
-    await page.getByRole("button", { name: "More actions for invoice.pdf" }).click();
+    const more = page.getByRole("button", { name: "More actions for invoice.pdf" });
+    const change = page.getByRole("menuitem", { name: "Change analyzer…" });
+    await tabTo(page, more);
+    await page.keyboard.press("ArrowDown");
+    await expect(change).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(more).toBeFocused();
+    await more.click();
     await page.getByRole("menuitem", { name: "Change analyzer…" }).click();
     const dialog = page.getByRole("dialog", { name: "Change analyzer", exact: true });
     const select = dialog.getByRole("button", { name: "New analyzer", exact: true });
+    const cancel = dialog.getByRole("button", { name: "Cancel", exact: true });
     const submit = dialog.getByRole("button", { name: "Reanalyze file" });
     await expect(select).toHaveText("Choose an analyzer");
     await expect(select).toBeFocused();
     await expect(select).toHaveCSS("outline-style", "none");
     await expect(dialog.getByRole("button", { name: "Use recommendation" })).toHaveCount(0);
     await expect(submit).toBeDisabled();
-    await select.click();
+    await page.keyboard.press("Shift+Tab");
+    await expect(cancel).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(select).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(cancel).toBeFocused();
+    await page.keyboard.press("ArrowRight");
+    await expect(cancel).toBeFocused();
+    await page.keyboard.press("ArrowUp");
+    await expect(select).toBeFocused();
+    await page.keyboard.press("Alt+ArrowDown");
     const search = dialog.getByRole("combobox", { name: "Search analyzers" });
+    await expect(search).toBeFocused();
     await search.fill("layout");
     await expect(dialog.getByRole("option")).toHaveCount(0);
     await search.fill("Invoice");
@@ -643,6 +1231,16 @@ test("CLI Change analyzer requires a manual choice and keeps the existing result
     await expect(dialog.getByRole("option")).toHaveText(["prebuilt-invoice"]);
     await dialog.getByRole("option", { name: "prebuilt-invoice", exact: true }).click();
     await expect(select).toHaveText("prebuilt-invoice");
+    await expect(select).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(cancel).toBeFocused();
+    await page.keyboard.press("ArrowRight");
+    await expect(submit).toBeFocused();
+    await page.keyboard.press("ArrowLeft");
+    await expect(cancel).toBeFocused();
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("ArrowUp");
+    await expect(select).toBeFocused();
     expect(requests).toEqual([]);
     await submit.click();
     await expect(dialog).toHaveCount(0);
@@ -848,6 +1446,199 @@ for (const mode of ["unlabeled", "comparison"] as const) {
     });
 }
 
+test("CLI keyboard navigates JSON branches and leaves while keeping actions reachable by Tab", async ({ page }) => {
+    await page.route("**/frontend/app/session.json", route => route.fulfill({ json: {
+        source: null, name: "audit.pdf", result: {
+            status: "Succeeded",
+            result: { apiVersion: "2025-11-01", contents: [{ kind: "document", markdown: "# Synthetic result" }] },
+            auditNote: "Keyboard test line. ".repeat(220), ending: "Last item",
+        },
+    } }));
+    let releaseTree!: () => void;
+    const waitForTree = new Promise<void>(resolve => { releaseTree = resolve; });
+    await page.route(url => url.pathname.endsWith("/frontend/src/components/JsonPane.tsx"), async route => {
+        await waitForTree;
+        await route.continue();
+    });
+    const resultTab = page.getByRole("tab", { name: "Result", exact: true });
+    try {
+        await page.goto(cli);
+        await tabTo(page, page.getByRole("tab", { selected: true }));
+        await page.keyboard.press("End");
+        await expect(resultTab).toBeFocused();
+        await expect(page.getByText("Loading Result view\u2026", { exact: true })).toBeVisible();
+        await page.keyboard.press("ArrowDown");
+        await expect(page.getByRole("tabpanel", { name: "Result", exact: true })).toBeFocused();
+    } finally {
+        releaseTree();
+    }
+
+    const tree = page.getByRole("tree", { name: "Original Analyze result JSON", exact: true });
+    const row = (path: string) => tree.locator(`[data-json-path="${path}"]`);
+    const root = row("").getByRole("button", { name: "Collapse JSON node", exact: true });
+    await expect(root).toBeFocused();
+    await page.keyboard.press("ArrowUp");
+    await expect(resultTab).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(root).toBeFocused();
+    await page.keyboard.press("ArrowRight");
+    await expect(row("/status")).toBeFocused();
+    await expect(row("/status")).toHaveCSS("outline-style", "solid");
+    await page.keyboard.press("Tab");
+    const result = row("/result").getByRole("button", { name: "Expand JSON node", exact: true });
+    await expect(result).toBeFocused();
+    await page.keyboard.press("ArrowRight");
+    await expect(row("/result")).toHaveAttribute("aria-expanded", "true");
+    await page.keyboard.press("ArrowRight");
+    await expect(row("/result/apiVersion")).toBeFocused();
+    await page.keyboard.press("ArrowLeft");
+    await expect(row("/result").getByRole("button", { name: "Collapse JSON node", exact: true })).toBeFocused();
+    await page.keyboard.press("ArrowLeft");
+    await expect(row("/result")).toHaveAttribute("aria-expanded", "false");
+    await page.keyboard.press("ArrowDown");
+    const full = row("/auditNote").getByRole("button", { name: "View full text for /auditNote", exact: true });
+    await expect(full).toBeFocused();
+    await page.keyboard.press("Enter");
+    const dialog = page.getByRole("dialog");
+    const reader = dialog.getByRole("region", { name: "Full JSON string", exact: true });
+    const copy = dialog.getByRole("button", { name: "Copy full text", exact: true });
+    const close = dialog.getByRole("button", { name: "Close full text", exact: true });
+    await expect(reader).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(copy).toBeFocused();
+    await page.keyboard.press("ArrowUp");
+    await expect(reader).toBeFocused();
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Tab");
+    await expect(close).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(dialog.getByRole("searchbox", { name: "Search full text", exact: true })).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
+    await page.keyboard.press("Shift+Tab");
+    await expect(copy).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(full).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(row("/ending")).toBeFocused();
+    await page.keyboard.press("ArrowUp");
+    await expect(full).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("ArrowDown");
+    await expect(page.getByRole("searchbox", { name: "Search result JSON", exact: true })).toBeFocused();
+});
+
+test("CLI keyboard keeps focus at both ends of a paged Markdown document", async ({ page }) => {
+    const markdown = `# First page\n\n${"Synthetic text. ".repeat(3_500)}\n\n<!-- PageBreak -->\n\n# Second page`;
+    await page.route("**/frontend/app/session.json", route => route.fulfill({ json: {
+        source: "./source/audit.pdf", name: "audit.pdf",
+        result: { apiVersion: "2025-11-01", contents: [{ kind: "document", markdown }] },
+    } }));
+    await page.route("**/frontend/app/source/audit.pdf", route => route.fulfill({
+        contentType: "application/pdf", body: reviewPdf(),
+    }));
+    await page.goto(cli);
+
+    const previous = page.getByRole("button", { name: "Previous Markdown page", exact: true });
+    const next = page.getByRole("button", { name: "Next Markdown page", exact: true });
+    const number = page.getByRole("textbox", { name: "Markdown page number", exact: true });
+    await expect(next).toBeEnabled();
+    await tabTo(page, next);
+    await page.keyboard.press("Enter");
+    await expect(number).toHaveValue("2");
+    await expect(next).toBeDisabled();
+    await expect(number).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
+    await expect(previous).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(number).toHaveValue("1");
+    await expect(previous).toBeDisabled();
+    await expect(number).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(next).toBeFocused();
+});
+
+test("CLI keyboard keeps focus within JSON pagination when reaching the first or last page", async ({ page }) => {
+    await page.route("**/frontend/app/session.json", route => route.fulfill({ json: {
+        source: null, name: "audit.pdf", result: {
+            result: { contents: [{ kind: "document", markdown: "# Synthetic result" }] },
+            auditEntries: Array.from({ length: 205 }, (_, i) => `Entry ${i + 1}`),
+        },
+    } }));
+    await page.goto(cli);
+
+    await tabTo(page, page.getByRole("tab", { selected: true }));
+    await page.keyboard.press("End");
+    const tree = page.getByRole("tree", { name: "Original Analyze result JSON", exact: true });
+    const entries = tree.locator('[data-json-path="/auditEntries"]').getByRole("button", { name: "Expand JSON node", exact: true });
+    await tabTo(page, entries);
+    await page.keyboard.press("ArrowRight");
+    const pagination = tree.getByRole("group", { name: "JSON entries at /auditEntries pagination", exact: true });
+    const button = (direction: string) => pagination.getByRole("button", {
+        name: `${direction} JSON entries at /auditEntries page`, exact: true,
+    });
+    const count = (range: string) => pagination.getByText(`Entries ${range} of 205`, { exact: true });
+    await tabTo(page, button("Last"));
+    await page.keyboard.press("Enter");
+    await expect(button("Last")).toBeDisabled();
+    await expect(count("201-205")).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
+    await expect(button("Previous")).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(count("101-200")).toBeVisible();
+    await expect(button("Previous")).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
+    await expect(button("First")).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(button("First")).toBeDisabled();
+    await expect(count("1-100")).toBeFocused();
+    await expect(count("1-100")).toHaveCSS("outline-style", "solid");
+    await page.keyboard.press("Tab");
+    await expect(button("Next")).toBeFocused();
+});
+
+for (const moveFocus of [false, true]) {
+    test(`CLI Config keyboard ${moveFocus ? "does not reclaim focus after leaving" : "continues in the panel"} when loading finishes`, async ({ page }) => {
+        let requests = 0;
+        let resolveDefinition!: () => void;
+        const definition = new Promise<void>(resolve => { resolveDefinition = resolve; });
+        await page.route("**/frontend/app/session.json", route => route.fulfill({ json: {
+            source: null, name: "audit.pdf", schemaUrl: "./schema/",
+            result: { apiVersion: "2025-11-01", contents: [{ kind: "document", fields: { Name: text("Synthetic") } }] },
+        } }));
+        await page.route("**/frontend/app/schema/0", async route => {
+            requests++;
+            await definition;
+            await route.fulfill({ json: { analyzerId: "synthetic", fieldSchema: { fields: { Name: { type: "string" } } } } });
+        });
+        await page.goto(cli);
+
+        await tabTo(page, page.getByRole("tab", { selected: true }));
+        await page.keyboard.press("End");
+        const config = page.getByRole("tabpanel", { name: "Config", exact: true });
+        const extract = config.getByRole("button", { name: "Extract schema", exact: true });
+        const theme = page.getByRole("button", { name: "Theme", exact: true });
+        try {
+            await tabTo(page, extract);
+            await page.keyboard.press("Enter");
+            await expect(extract).toBeDisabled();
+            await expect(extract).toBeFocused();
+            await page.keyboard.press("Enter");
+            if (moveFocus) await tabTo(page, theme);
+        } finally {
+            resolveDefinition();
+        }
+        const tree = config.getByRole("tree", { name: "Analyzer configuration JSON", exact: true });
+        await expect(tree).toBeVisible();
+        expect(requests).toBe(1);
+        if (moveFocus) await expect(theme).toBeFocused();
+        else {
+            await expect(config).toBeFocused();
+            await page.keyboard.press("Tab");
+            await expect(tree.getByRole("button", { name: "Collapse JSON node", exact: true })).toBeFocused();
+        }
+    });
+}
+
 test("CLI Config loads on demand and links exact nested field instances across the result and source", async ({ page }) => {
     const name = "Item/~";
     const id = (index: number) => `/contents/0/fields/Entries/valueArray/${index}/valueObject/Item~1~0`;
@@ -991,7 +1782,12 @@ test("CLI Config reads fieldless definitions separately and retries a failed loo
     const extract = pane.getByRole("button", { name: "Get Analyzer Configuration", exact: true });
     const tree = pane.getByRole("tree", { name: "Analyzer configuration JSON", exact: true });
     try {
-        await pane.getByRole("tab", { name: "Config", exact: true }).click();
+        const config = pane.getByRole("tab", { name: "Config", exact: true });
+        await config.click();
+        await page.keyboard.press("ArrowDown");
+        await expect(extract).toBeFocused();
+        await page.keyboard.press("ArrowUp");
+        await expect(config).toBeFocused();
         expect(requests).toEqual([]);
         await extract.click();
         await firstStarted;

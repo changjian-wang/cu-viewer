@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
 import type { ResultTab, ResultView } from "../model/resultViews";
+import { isUnmodifiedKey } from "../interaction/keyboardNavigation";
 
 interface ResultTabsProps {
     tabs: readonly ResultTab[];
@@ -8,6 +9,8 @@ interface ResultTabsProps {
     baseId: string;
     panelId: string;
     onViewChange: (view: ResultView) => void;
+    onFocusSource?: (() => boolean) | undefined;
+    onFocusContent?: (() => boolean) | undefined;
 }
 
 function displayedTabs(tabs: readonly ResultTab[], view: ResultView | undefined, count: number): ResultTab[] {
@@ -23,7 +26,7 @@ function focusTab(tab: HTMLButtonElement | null | undefined): void {
     tab.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
 
-export function ResultTabs({ tabs, view, baseId, panelId, onViewChange }: ResultTabsProps) {
+export function ResultTabs({ tabs, view, baseId, panelId, onViewChange, onFocusSource, onFocusContent }: ResultTabsProps) {
     const bar = useRef<HTMLElement>(null);
     const more = useRef<HTMLButtonElement>(null);
     const tabRefs = useRef<Partial<Record<ResultView, HTMLButtonElement | null>>>({});
@@ -109,9 +112,16 @@ export function ResultTabs({ tabs, view, baseId, panelId, onViewChange }: Result
     };
     const onTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>, current: ResultView): void => {
         const index = tabs.findIndex(tab => tab.id === current);
+        if ((isUnmodifiedKey(event, "ArrowDown") && onFocusContent?.()) ||
+            (index === 0 && isUnmodifiedKey(event, "ArrowLeft") && onFocusSource?.())) {
+            event.preventDefault();
+            return;
+        }
         let next: ResultTab | undefined;
-        if (event.key === "ArrowRight") next = tabs[(index + 1) % tabs.length];
-        else if (event.key === "ArrowLeft") next = tabs[(index - 1 + tabs.length) % tabs.length];
+        if (isUnmodifiedKey(event, "ArrowRight")) {
+            next = tabs[index + 1] ?? (onFocusSource ? undefined : tabs[0]);
+            if (!next) event.preventDefault();
+        } else if (isUnmodifiedKey(event, "ArrowLeft")) next = tabs[index - 1] ?? (onFocusSource ? undefined : tabs.at(-1));
         else if (event.key === "Home") next = tabs[0];
         else if (event.key === "End") next = tabs.at(-1);
         if (!next) return;
@@ -148,6 +158,7 @@ export function ResultTabs({ tabs, view, baseId, panelId, onViewChange }: Result
                 type="button"
                 role="tab"
                 aria-controls={panelId}
+                aria-keyshortcuts={onFocusContent ? "ArrowLeft ArrowRight ArrowDown" : undefined}
                 aria-selected={view === tab.id}
                 aria-hidden={shown.includes(tab) ? undefined : true}
                 tabIndex={view === tab.id ? 0 : -1}
@@ -166,11 +177,18 @@ export function ResultTabs({ tabs, view, baseId, panelId, onViewChange }: Result
                 type="button"
                 className="cu-result-tab-more"
                 aria-label="More result views"
+                aria-keyshortcuts="ArrowLeft ArrowUp ArrowDown"
                 aria-haspopup="menu"
                 aria-expanded={menuOpen}
                 aria-controls={menuOpen ? menuId : undefined}
                 onClick={() => { menuStart.current = "first"; setMenuOpen(open => !open); }}
                 onKeyDown={event => {
+                    if (isUnmodifiedKey(event, "ArrowLeft") && view) {
+                        event.preventDefault();
+                        setMenuOpen(false);
+                        focusTab(tabRefs.current[view]);
+                        return;
+                    }
                     if (event.key === "Escape" && menuOpen) {
                         event.preventDefault();
                         event.stopPropagation();

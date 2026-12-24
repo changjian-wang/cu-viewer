@@ -1,5 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
-import type { CSSProperties } from "react";
+import type { CSSProperties, RefObject } from "react";
 import { ViewerIcon } from "../src/components/ViewerIcon";
 import { usePanelDismiss } from "../src/interaction/usePanelDismiss";
 
@@ -15,9 +15,11 @@ interface AnalyzerChoice {
     filter: AnalyzerFilter;
 }
 
-export function AnalyzerPicker({ id, analyzers, value, onChange, filter, disabled, placeholder = "Choose an analyzer" }: AnalyzerChoice & {
+export function AnalyzerPicker({ id, analyzers, value, onChange, filter, disabled, buttonRef,
+    placeholder = "Choose an analyzer" }: AnalyzerChoice & {
     id: string;
     disabled: boolean;
+    buttonRef?: RefObject<HTMLButtonElement | null>;
     placeholder?: string;
 }) {
     const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null);
@@ -31,12 +33,13 @@ export function AnalyzerPicker({ id, analyzers, value, onChange, filter, disable
     return <div className="cli-analyzer-picker" onBlur={event => {
         if (anchor && !event.currentTarget.contains(event.relatedTarget)) close(false);
     }}>
-        <button id={id} type="button" className="cli-analyzer-trigger" disabled={disabled}
+        <button ref={buttonRef} id={id} type="button" className="cli-analyzer-trigger" disabled={disabled}
             aria-haspopup="dialog" aria-controls={open ? popupId : undefined} aria-expanded={open}
             aria-describedby={value ? `${id}-value` : undefined} title={value || undefined}
             onClick={event => setAnchor(open ? null : event.currentTarget)}
             onKeyDown={event => {
                 if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+                if (event.nativeEvent.isComposing || (event.currentTarget.closest("dialog[open]") && !event.altKey)) return;
                 event.preventDefault();
                 setAnchor(event.currentTarget);
             }}>

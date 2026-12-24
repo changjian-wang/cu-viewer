@@ -1,7 +1,7 @@
 import { resolve } from "node:path";
 import { expect, test } from "@playwright/test";
 import { loadReviewFixture } from "./uiRedesignFixtures";
-import { expandField, openFieldsSettings, ready, setShowConfidence } from "./viewerAssertions";
+import { expandField, openFieldsSettings, ready, setShowConfidence, tabTo } from "./viewerAssertions";
 import { standardFontPdf } from "./pdfFixtures";
 
 test.use({ reducedMotion: "reduce" });
@@ -232,6 +232,12 @@ test("Show Confidence text, row space and switch use native toggling without dis
     await ready(page);
     const panel = await openFieldsSettings(page);
     const checkbox = panel.getByRole("switch", { name: "Show Confidence", exact: true });
+    const close = panel.getByRole("button", { name: "Close fields settings", exact: true });
+    await expect(checkbox).toBeFocused();
+    await page.keyboard.press("ArrowUp");
+    await expect(close).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(checkbox).toBeFocused();
     const label = panel.locator("label.cu-confidence-toggle");
     const box = await label.boundingBox();
     if (!box) throw new Error("The Confidence label is missing.");
@@ -289,6 +295,8 @@ test("Fields Settings uses the shared compact switch and actionable full-width r
     }
     await expect(page.getByRole("button", { name: "AmountDue", exact: true })).toHaveAttribute("aria-expanded", "false");
     await confidence.focus();
+    await page.keyboard.press("Tab");
+    await expect(panel.getByRole("switch", { name: "Use Customized Field Order", exact: true })).toBeFocused();
     for (const name of names) {
         await page.keyboard.press("Tab");
         const button = actions.getByRole("button", { name, exact: true });
@@ -540,7 +548,7 @@ for (const mode of ["unlabeled", "reference", "comparison"] as const) {
         await expect(amountDue).toHaveAttribute("aria-expanded", "false");
         await expect(row("AmountDue")).toHaveClass(/is-selected/);
         await expectPosition(3, 4);
-        await page.keyboard.press("ArrowUp");
+        await amountDue.press("ArrowUp");
         await expect(row("TotalAmount")).toHaveClass(/is-selected/);
         await expect(total).toHaveAttribute("aria-expanded", "false");
         await expectPosition(2, 4);
@@ -590,7 +598,7 @@ for (const mode of ["unlabeled", "reference", "comparison"] as const) {
         await expect(total).toHaveAttribute("aria-expanded", "true");
         await page.getByRole("button", { name: "Next field", exact: true }).click();
         await expectPosition(1, expandedCount - 3);
-        await page.keyboard.press("ArrowDown");
+        await total.press("ArrowDown");
         await page.keyboard.press("ArrowDown");
         if (mode !== "reference") await page.keyboard.press("ArrowDown");
         await expectPosition(expandedCount - 3, expandedCount - 3);
@@ -621,37 +629,63 @@ async function loadOrderedFields(page: Parameters<typeof ready>[0]): Promise<voi
     await expect(page.getByRole("button", { name: "Alpha", exact: true })).toBeVisible();
 }
 
-test("the keyboard and bottom bar advance through the same field values and wrap at both ends", async ({ page }) => {
+test("the field toolbar keeps focus during repeated navigation and wraps in both directions", async ({ page }) => {
     await loadOrderedFields(page);
     const position = page.locator(".cu-field-navigation > span");
     const next = page.getByRole("button", { name: "Next field", exact: true });
     const previous = page.getByRole("button", { name: "Previous field", exact: true });
     await expect(position).toHaveText("— / 10 fields");
+    await tabTo(page, next);
     for (const [index, id] of orderedIds.entries()) {
-        if (index === 0) await page.getByRole("button", { name: "Alpha", exact: true }).press("ArrowDown");
-        else if (index % 2 === 0) await page.keyboard.press("ArrowDown");
-        else await next.click();
+        await page.keyboard.press(index === 1 ? "Space" : "Enter");
+        await expect(next).toBeFocused();
         await expect(position).toHaveText(`${index + 1} / 10 fields`);
         const group = id.endsWith("/Group") || id.endsWith("/Rows");
         if (group) await expect(page.locator(`.cu-fields-table > tbody > tr[data-field-id="${id}"]`)).toHaveClass(/is-group-selected/);
         else await expect(page.locator(`[data-review-focus="${id}"][aria-pressed="true"]`)).toHaveCount(1);
-        const value = page.locator(`[data-field-value-focus="${id}"]`);
-        await expect(await value.count() ? value : page.locator(`.cu-field-name[data-review-focus="${id}"]`)).toBeFocused();
-        if (index % 2 === 0) {
-            await expect(value.locator("..")).toHaveCSS("outline-color", "rgb(55, 111, 172)");
-            await expect(value.locator("..")).toHaveCSS("outline-width", "1px");
-            await expect(value.locator("..")).toHaveCSS("border-top-left-radius", "5px");
-        }
     }
-    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Enter");
+    await expect(next).toBeFocused();
     await expect(position).toHaveText("1 / 10 fields");
-    await page.keyboard.press("ArrowUp");
+    await previous.press("Enter");
+    await expect(previous).toBeFocused();
     await expect(position).toHaveText("10 / 10 fields");
-    await previous.click();
+    await page.keyboard.press("Enter");
+    await expect(previous).toBeFocused();
     await expect(position).toHaveText("9 / 10 fields");
     const grid = page.getByRole("table", { name: "Rows values", exact: true });
     await expect(grid.getByRole("columnheader")).toHaveText(["#", "B", "A", "C"]);
     await expect(grid.getByRole("rowheader")).toHaveText(["1", "2"]);
+});
+
+test("Fields arrows move by row and column in arrays and leave through the vertical edges", async ({ page }) => {
+    await loadOrderedFields(page);
+    const alpha = page.getByRole("button", { name: "Alpha", exact: true });
+    const alphaValue = page.getByRole("button", { name: "Select value of Alpha", exact: true });
+    await alpha.press("ArrowRight");
+    await expect(alphaValue).toBeFocused();
+    await page.keyboard.press("ArrowLeft");
+    await expect(alpha).toBeFocused();
+
+    const rows = page.getByRole("button", { name: "Rows", exact: true });
+    const grid = page.getByRole("table", { name: "Rows values", exact: true });
+    const cell = (row: number, column: string) => grid.getByRole("button", {
+        name: `Select value of Rows / Item ${row} / ${column}`, exact: true,
+    });
+    await rows.press("ArrowDown");
+    await expect(cell(1, "B")).toBeFocused();
+    await page.keyboard.press("ArrowRight");
+    await expect(cell(1, "A")).toBeFocused();
+    await page.keyboard.press("ArrowRight");
+    await expect(cell(1, "A")).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(cell(2, "A")).toBeFocused();
+    await page.keyboard.press("ArrowLeft");
+    await expect(cell(2, "B")).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(page.getByRole("button", { name: "Select value of Last", exact: true })).toBeFocused();
+    await cell(2, "C").press("ArrowUp");
+    await expect(rows).toBeFocused();
 });
 
 test("real root and nested drags reindex the same selected field and Reset Field Order restores navigation", async ({ page }) => {
@@ -718,7 +752,7 @@ test("search navigation includes visible matching-path groups without persisting
     await expect(position).toHaveAttribute("title", /3 visible fields in this navigation range/);
     await page.getByRole("button", { name: "Next field", exact: true }).click();
     await expect(position).toHaveText("1 / 3 fields");
-    await page.keyboard.press("ArrowDown");
+    await page.getByRole("button", { name: "Group", exact: true }).press("ArrowDown");
     await expect(position).toHaveText("2 / 3 fields");
     await page.keyboard.press("ArrowDown");
     await expect(position).toHaveText("3 / 3 fields");
@@ -845,6 +879,10 @@ test("field details stay above the toolbar without breaking bottom symmetry", as
     const inspector = await details.boundingBox();
     if (!inspector || !original) throw new Error("The details and toolbar must both be laid out.");
     expect(inspector.y + inspector.height).toBeLessThanOrEqual(original.y);
+    const value = details.locator('[aria-label="Full extracted value"]');
+    await tabTo(page, details.getByRole("button", { name: "Copy full value", exact: true }));
+    await page.keyboard.press("ArrowUp");
+    await expect(value).toBeFocused();
     const markdown = page.getByRole("tab", { name: "Markdown", exact: true });
     await markdown.click();
     await expect(markdown).toBeFocused();

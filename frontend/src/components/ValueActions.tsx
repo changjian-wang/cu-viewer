@@ -1,5 +1,6 @@
 import { displayValue, fieldLabel } from "../interaction/interaction";
 import { confidenceDescription, isFieldGroup } from "../interaction/reviewFields";
+import { focusPanelOnArrow } from "../interaction/keyboardNavigation";
 import type { ValueWorkflow } from "../interaction/useValueWorkflow";
 import type { CuField } from "../model/types";
 import { ViewerIcon } from "./ViewerIcon";
@@ -34,7 +35,10 @@ export function ValueDetails({ workflow, threshold, onClose }: {
     if (!field) return null;
     const value = isFieldGroup(field) && field.hasValue ? JSON.stringify(field.value, null, 2) : displayValue(field);
     return <section className="cu-value-inspector" role="region" aria-label="Full value and confidence"
-        onKeyDown={event => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); onClose(); } }}>
+        onKeyDown={event => {
+            if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); onClose(); }
+            else focusPanelOnArrow(event);
+        }}>
         <header><h3>{fieldLabel(field)}</h3><button type="button" className="cu-icon-button"
             aria-label="Close full value details" onClick={onClose}><ViewerIcon name="close" /></button></header>
         <div className="cu-inspector-value" ref={content} tabIndex={0} aria-label="Full extracted value">{value}</div>

@@ -330,7 +330,7 @@ test("UI-40 keyboard navigation retains a single cell-level focus ring and menu 
     const second = grid.getByRole("button", { name: "Select value of TaxDetails / Item 1 / Amount / CurrencyCode", exact: true });
     const cell = grid.locator(".cu-cell-content:has(.cu-cell-value:focus-visible)");
     await first.click();
-    await first.press("ArrowDown");
+    await first.press("ArrowRight");
     await expect(second).toBeFocused();
     await expect(cell).toHaveCount(1);
     await expect(cell).toHaveCSS("outline-style", "solid");
@@ -350,6 +350,68 @@ test("UI-40 keyboard navigation retains a single cell-level focus ring and menu 
     await first.click();
     await expect(cell).toHaveCount(0);
     await expect(grid.locator("td.is-selected-cell")).toHaveCSS("outline-style", "none");
+});
+
+test("comparison arrays keep their column through virtual rows and connect both layouts with arrows", async ({ page }) => {
+    await page.goto("/?sample=labels");
+    await ready(page);
+    const text = (valueString: string) => ({ type: "string", valueString });
+    const fields = (side: string) => ({
+        First: text(`${side} first`),
+        Second: text(`${side} second`),
+        Rows: { type: "array", valueArray: Array.from({ length: 105 }, (_, index) => ({
+            type: "object", valueObject: {
+                Item: text(`${side} item ${index + 1}`),
+                ...(index === 0 || index === 1 || index === 104 ? { Price: text(`${side} price ${index + 1}`) } : {}),
+            },
+        })) },
+    });
+    await page.getByLabel("Choose local label JSON").setInputFiles({
+        name: "arrows.labels.json", mimeType: "application/json",
+        buffer: Buffer.from(JSON.stringify({ fieldLabels: fields("Label") })),
+    });
+    await page.getByLabel("Choose saved Analyze JSON").setInputFiles({
+        name: "arrows.result.json", mimeType: "application/json",
+        buffer: Buffer.from(JSON.stringify({ apiVersion: "2025-11-01", contents: [{ kind: "document", fields: fields("Extracted") }] })),
+    });
+    const grid = page.getByRole("treegrid", { name: "Compared fields", exact: true });
+    const value = (side: string, name: string) => grid.getByRole("button", { name: `Select ${side} value of ${name}`, exact: true });
+    const cell = (side: "label" | "extracted", row: number, column: string) => value(side, `Rows / Item ${row} / ${column}`);
+    const step = async (key: string, target: Locator): Promise<void> => {
+        await page.keyboard.press(key);
+        await expect(target).toBeFocused();
+    };
+
+    await grid.getByRole("button", { name: "First", exact: true }).press("ArrowRight");
+    await expect(value("label", "First")).toBeFocused();
+    await step("ArrowRight", value("extracted", "First"));
+    await step("ArrowLeft", value("label", "First"));
+    await step("ArrowDown", value("label", "Second"));
+
+    const sideBySide = grid.getByRole("button", { name: "Side by side", exact: true });
+    const stacked = grid.getByRole("button", { name: "Stacked", exact: true });
+    const lastLabelPrice = cell("label", 105, "Price");
+    await expect(lastLabelPrice).toHaveCount(0);
+    await cell("label", 1, "Item").press("ArrowRight");
+    await expect(cell("label", 1, "Price")).toBeFocused();
+    await step("ArrowRight", cell("extracted", 1, "Item"));
+    await step("ArrowLeft", cell("label", 1, "Price"));
+    await step("ArrowDown", cell("label", 2, "Price"));
+    await step("ArrowDown", lastLabelPrice);
+    await expect(lastLabelPrice).toBeInViewport();
+    await step("ArrowUp", cell("label", 2, "Price"));
+    await step("ArrowUp", cell("label", 1, "Price"));
+    await step("ArrowUp", sideBySide);
+    await step("ArrowRight", stacked);
+    await expect(sideBySide).toHaveAttribute("aria-pressed", "true");
+    await page.keyboard.press("Enter");
+    await expect(stacked).toHaveAttribute("aria-pressed", "true");
+    await step("ArrowDown", cell("label", 1, "Item"));
+    await step("ArrowRight", cell("label", 1, "Price"));
+    await step("ArrowDown", cell("label", 2, "Price"));
+    await step("ArrowDown", lastLabelPrice);
+    await step("ArrowDown", cell("extracted", 1, "Price"));
+    await step("ArrowUp", lastLabelPrice);
 });
 
 test("UI-40 source selection briefly emphasizes array backgrounds rather than drawing a second border", async ({ page }) => {

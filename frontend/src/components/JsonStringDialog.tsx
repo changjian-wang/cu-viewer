@@ -3,6 +3,7 @@ import { ViewerIcon } from "./ViewerIcon";
 import { JsonStringText } from "./JsonStringText";
 import { CopyButton } from "./CopyButton";
 import { JsonMatchNavigation } from "./JsonMatchNavigation";
+import { focusPanelOnArrow, keepDialogTabFocus } from "../interaction/keyboardNavigation";
 import { indexedTextMatch, indexLiteralText } from "../model/textSearch";
 import type { TextSearchIndex } from "../model/textSearch";
 
@@ -65,10 +66,14 @@ export function JsonStringDialog({ selection, onClose }: {
                 event.stopPropagation();
                 // Search inputs otherwise consume Escape before native dialog cancellation.
                 if (!event.nativeEvent.isComposing) { event.preventDefault(); onClose(); }
+                return;
             }
             if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") {
                 event.preventDefault(); event.stopPropagation(); searchInput.current?.focus();
+                return;
             }
+            keepDialogTabFocus(event);
+            focusPanelOnArrow(event);
         }}
         onCancel={event => { event.preventDefault(); event.stopPropagation(); onClose(); }}>
         <header>

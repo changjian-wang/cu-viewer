@@ -109,10 +109,7 @@ export function ParagraphsPane({ paragraphs, selected, hovered, previewId, onHov
         } else if (!navigating) return;
         if (selectionRequest) handledReveal.current = selectionRequest;
         emphasis.current?.cancel(); emphasis.current = emphasizeFieldTarget(button);
-        if (navigating) {
-            pendingNavigation.current = null;
-            button.focus({ preventScroll: true });
-        }
+        if (navigating) pendingNavigation.current = null;
     }, [selectionRequest, sourceSelection, selected, paragraphs, handledReveal, items, collapsed, matches, filtering]);
     const togglePage = (groupId: string): void => {
         const groups = new Set(collapsed);
@@ -146,7 +143,7 @@ export function ParagraphsPane({ paragraphs, selected, hovered, previewId, onHov
                 if (!open && !startsPage) return null;
                 return <li key={paragraph.id}>
                     {startsPage && <h2 className="cu-paragraph-page" aria-label={pageLabel}>
-                        <button type="button" className="cu-paragraph-page-toggle" aria-expanded={open}
+                        <button type="button" className="cu-paragraph-page-toggle" data-detail-group="" aria-expanded={open}
                             aria-label={`${open ? "Collapse" : "Expand"} ${pageLabel}`} disabled={filtering}
                             title={filtering ? "Automatically expanded while filtering." : undefined} onClick={() => togglePage(groupId)}>
                             <ViewerIcon name={open ? "down" : "right"} /><span>{pageLabel}</span>
@@ -191,8 +188,9 @@ export function ParagraphsPane({ paragraphs, selected, hovered, previewId, onHov
                 event.preventDefault(); event.stopPropagation(); closeSettings(true);
             }
         }}>
-            <label className="cu-search-box" title="Search paragraph names or content"><ViewerIcon name="search" />
-                <input type="search" aria-label="Search paragraphs" placeholder="Search paragraphs..." value={query}
+            <label className="cu-search-box" title="Search paragraph names or content (Ctrl+F or Command+F)"><ViewerIcon name="search" />
+                <input type="search" aria-label="Search paragraphs" aria-keyshortcuts="Control+F Meta+F"
+                    placeholder="Search paragraphs..." value={query}
                     onChange={event => setSearch({ paragraphs, query: event.target.value })} /></label>
             <div className="cu-field-navigation" role="group" aria-label="Paragraph navigation">
                 <button type="button" className="cu-icon-button" aria-label="Previous paragraph" disabled={!navigation.length}

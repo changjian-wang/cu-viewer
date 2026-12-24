@@ -98,10 +98,7 @@ export function FiguresPane({ figures, content, source, selected, hovered, onHov
         } else if (!navigating) return;
         if (selectionRequest) handledReveal.current = selectionRequest;
         emphasis.current?.cancel(); emphasis.current = emphasizeFieldTarget(button);
-        if (navigating) {
-            pendingNavigation.current = null;
-            button.focus({ preventScroll: true });
-        }
+        if (navigating) pendingNavigation.current = null;
     }, [selectionRequest, sourceSelection, selected, figures, handledReveal, items, collapsed, matches, filtering]);
     const togglePage = (groupId: string): void => {
         const groups = new Set(collapsed);
@@ -139,7 +136,7 @@ export function FiguresPane({ figures, content, source, selected, hovered, onHov
                 ].filter(Boolean).join(" ");
                 return <li key={figure.id}>
                     {startsPage && <h2 className="cu-figure-page" aria-label={pageLabel}>
-                        <button type="button" className="cu-figure-page-toggle" aria-expanded={open}
+                        <button type="button" className="cu-figure-page-toggle" data-detail-group="" aria-expanded={open}
                             aria-label={`${open ? "Collapse" : "Expand"} ${pageLabel}`} disabled={filtering}
                             title={filtering ? "Automatically expanded while filtering." : undefined} onClick={() => togglePage(groupId)}>
                             <ViewerIcon name={open ? "down" : "right"} /><span>{pageLabel}</span>
@@ -183,8 +180,9 @@ export function FiguresPane({ figures, content, source, selected, hovered, onHov
                 event.preventDefault(); event.stopPropagation(); closeSettings(true);
             }
         }}>
-            <label className="cu-search-box" title="Search figure names, IDs, types, captions, descriptions or footnotes">
-                <ViewerIcon name="search" /><input type="search" aria-label="Search figures" placeholder="Search figures..." value={query}
+            <label className="cu-search-box" title="Search figure names, IDs, types, captions, descriptions or footnotes (Ctrl+F or Command+F)">
+                <ViewerIcon name="search" /><input type="search" aria-label="Search figures" aria-keyshortcuts="Control+F Meta+F"
+                    placeholder="Search figures..." value={query}
                     onChange={event => setSearch({ figures, query: event.target.value })} />
             </label>
             <div className="cu-field-navigation" role="group" aria-label="Figure navigation">

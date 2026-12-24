@@ -2,7 +2,9 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "re
 import type { Dispatch, KeyboardEvent, ReactNode, SetStateAction } from "react";
 import type { ViewerFieldOrder } from "../index";
 import { displayValue, fieldDisplayName, fieldLabel, fieldRegions } from "../interaction/interaction";
-import { emphasizeFieldTarget, fieldValueFocusTarget, focusFieldRowOnClick, navigateFieldOnArrow, revealFieldTarget } from "../interaction/fieldNavigation";
+import { emphasizeFieldTarget, fieldAfterArray, fieldValueFocusTarget, focusFieldRowOnClick, navigateArrayOnArrow,
+    navigateFieldOnArrow, revealFieldTarget } from "../interaction/fieldNavigation";
+import { leaveRowsAtBoundary, toggleDisclosureOnArrow } from "../interaction/keyboardNavigation";
 import { useFieldDragAutoScroll } from "../interaction/useFieldDragAutoScroll";
 import { appearance, collapsedReturnedValue, confidenceDescription, extractedValueTitle, fieldEntries, formatScore, initialExpandedFields, inlineArrayProjection, isFieldGroup,
     isTableValue, leafFields, matchingLeaves, moveField, orderedFields, orderedVisibleFields, SOURCE_REVIEW_DESCRIPTION, standaloneFieldAppearance,
@@ -59,6 +61,7 @@ export interface FieldsPaneProps {
     tableSelection: boolean;
     tableScope: TableFieldLocation | null;
     onShowAllFields?: (() => void) | undefined;
+    onLeaveRows?: ((direction: -1 | 1) => boolean) | undefined;
     handledReveal: { current: number | null };
     preferenceError: boolean;
 }
@@ -206,6 +209,8 @@ function StandardFieldsPane(props: FieldsPaneProps) {
             event.preventDefault(); event.stopPropagation();
             dragging.current = null; setDragId(null); setDropTarget(null); setNotice("Reorder cancelled."); return;
         }
+        if (!filtering && !dragging.current && event.currentTarget instanceof HTMLButtonElement &&
+            toggleDisclosureOnArrow(event, event.currentTarget)) return;
         if (event.altKey && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
             event.preventDefault(); event.stopPropagation();
             const entry = byId.get(field.id);
@@ -224,13 +229,18 @@ function StandardFieldsPane(props: FieldsPaneProps) {
             if (next) { event.preventDefault(); next.focus({ preventScroll: true }); revealButton(next); }
         }
     };
-    const chooseNext = (direction: number): void => {
-        const field = navigation[currentIndex < 0 ? direction > 0 ? 0 : navigation.length - 1 :
-            (currentIndex + direction + navigation.length) % navigation.length];
-        if (!field) return;
-        pendingFocus.current = { id: field.id, force: true };
+    const selectForNavigation = (field: CuField, moveFocus: boolean): void => {
+        pendingFocus.current = moveFocus ? { id: field.id, force: true } : null;
         props.setReview(current => ({ ...current, focused: field.id }));
         props.onSelect(field);
+    };
+    const chooseNext = (direction: -1 | 1, focusedId?: string | null, trigger?: HTMLElement): void => {
+        const focusedIndex = focusedId ? navigation.findIndex(field => field.id === focusedId) : -1;
+        if (leaveRowsAtBoundary(focusedIndex, navigation.length, direction, props.onLeaveRows)) return;
+        const index = focusedIndex >= 0 ? focusedIndex : currentIndex;
+        const field = navigation[index < 0 ? direction > 0 ? 0 : navigation.length - 1 :
+            (index + direction + navigation.length) % navigation.length];
+        if (field) selectForNavigation(field, trigger !== undefined);
     };
     const valueTitle = (field: CuField): string => props.labelMode ? "Reference label value" :
         props.fieldReview ? extractedValueTitle(field, settings.threshold) : confidenceDescription(field, settings.threshold);
@@ -259,6 +269,7 @@ function StandardFieldsPane(props: FieldsPaneProps) {
         onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) props.onLeave(field); }}>
         {field.needsSourceReview && <SourceReviewIcon />}
         <button type="button" className="cu-cell-value" aria-label={`Select value of ${fieldLabel(field)}`}
+            aria-keyshortcuts={fieldRegions(field).length ? "Shift+ArrowLeft" : undefined}
             aria-describedby={descriptionId(field)}
             title={props.fieldReview && !props.labelMode ? valueTitle(field) :
                 field.needsSourceReview ? SOURCE_REVIEW_DESCRIPTION : undefined}
@@ -278,13 +289,23 @@ function StandardFieldsPane(props: FieldsPaneProps) {
         const groupMember = highlightedBlock && (field.id === highlightedBlock.id || field.id.startsWith(`${highlightedBlock.id}/`));
         return <tr className={`cu-inline-detail-row${relatedBlock.has(field.id) ? " is-table-block" : ""}${groupMember ? " is-group-member" : ""}`} key={`${field.id}:grid`}><td colSpan={settings.columns}>
             <div className="cu-inline-table-wrap" data-array-id={field.id} ref={element => { if (element) element.scrollLeft = props.tableScroll.get(field.id) ?? 0; }}
-                onScroll={event => { props.tableScroll.set(field.id, event.currentTarget.scrollLeft); }}>
+                onScroll={event => { props.tableScroll.set(field.id, event.currentTarget.scrollLeft); }}
+                onKeyDown={event => navigateArrayOnArrow(event, projection, next => {
+                    if (!matches.has(next.id)) return false;
+                    selectForNavigation(next, true);
+                    return true;
+                }, ({ axis, direction }) => {
+                    if (axis === "horizontal") return;
+                    const next = direction < 0 ? field : fieldAfterArray(navigation, field.id, item => item.id);
+                    if (next) selectForNavigation(next, true);
+                    else props.onLeaveRows?.(direction);
+                })}>
                 <table className="cu-items-table" aria-label={`${fieldLabel(field)} values`}>
                     <thead><tr><th scope="col">#</th>{projection.columns.map(column => <th key={column.key} scope="col"
                         className={column.key === selectedColumn ? "is-location-column" : undefined}>{column.label}</th>)}</tr></thead>
                     <tbody>{projection.rows.map(row => {
                         if (![...row.cells.values()].some(child => matches.has(child.id))) return null;
-                        return <tr key={row.field.id}><th scope="row"
+                        return <tr key={row.field.id} data-array-row={row.index}><th scope="row"
                             className={[row === selectedRow ? "is-location-row" : "",
                                 groupMember ? "is-group-member" : "",
                                 relatedBlock.has(row.field.id) ? "is-table-context" : ""].filter(Boolean).join(" ")}>{row.index + 1}</th>{projection.columns.map(column => {
@@ -316,6 +337,8 @@ function StandardFieldsPane(props: FieldsPaneProps) {
             const summary = group ? collapsed ? collapsedReturnedValue(field, scopeIds ?? undefined) : displayValue(field) : undefined;
             const name = fieldDisplayName(field);
             const hasSource = fieldRegions(field).length > 0;
+            const shortcuts = [group && field.children.length && !filtering ? "ArrowLeft ArrowRight" : "",
+                hasSource ? "Shift+ArrowLeft" : ""].filter(Boolean).join(" ");
             const member = highlightedBlock && field.id.startsWith(`${highlightedBlock.id}/`);
             const selectedProxy = Boolean(group && !open && props.selected?.id.startsWith(`${field.id}/`));
             const hovered = props.hovered?.id === field.id ||
@@ -373,10 +396,12 @@ function StandardFieldsPane(props: FieldsPaneProps) {
                         }} onDragEnd={() => { dragging.current = null; setDragId(null); setDropTarget(null); }}><ViewerIcon name="grip" /></button>
                     {group && field.children.length ? <button type="button" className="cu-expand" tabIndex={-1}
                         aria-label={`${open ? "Collapse" : "Expand"} ${name}`} aria-expanded={open} disabled={filtering}
-                        title={filtering ? "Automatically expanded while filtering." : undefined} onClick={expand}><ViewerIcon name={open ? "down" : "right"} /></button> :
+                        title={filtering ? "Automatically expanded while filtering." : undefined} onClick={expand}
+                        onKeyDown={event => onFieldKey(event, field)}><ViewerIcon name={open ? "down" : "right"} /></button> :
                         <span className="cu-expand-spacer" />}
                     <button type="button" className={`cu-field-name${field.needsSourceReview ? " needs-source-review" : ""}`} data-review-focus={field.id}
                         aria-describedby={descriptionId(field)}
+                        aria-keyshortcuts={shortcuts || undefined}
                         aria-pressed={group ? undefined : props.selected?.id === field.id}
                         aria-expanded={group && field.children.length ? open : undefined}
                         aria-label={name} title={field.needsSourceReview ? `${fieldLabel(field)} — ${SOURCE_REVIEW_DESCRIPTION}` : fieldLabel(field)}
@@ -397,6 +422,7 @@ function StandardFieldsPane(props: FieldsPaneProps) {
                             summary ?? <span className="cu-value-chip is-missing cu-summary-placeholder">{displayValue()}</span> : value(field)}</button> :
                         group ? <span className="cu-summary-value">{summary}</span> :
                         <button type="button" className="cu-field-value" tabIndex={-1} aria-label={`Select value of ${fieldLabel(field)}`}
+                            aria-keyshortcuts={hasSource ? "Shift+ArrowLeft" : undefined}
                             aria-describedby={descriptionId(field)} data-field-value-focus={field.id}
                             onKeyDown={event => onFieldKey(event, field)}
                             aria-pressed={props.selected?.id === field.id} onClick={() => props.onSelect(field)}>{value(field)}</button>}

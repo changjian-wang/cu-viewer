@@ -3,13 +3,14 @@ import type { ReactNode, RefObject } from "react";
 import type { LoadedSource } from "../source/source";
 import type { ReviewSettings } from "../interaction/reviewFields";
 import type { ViewerThemePreference } from "../interaction/viewerTheme";
+import { arrowDirection, canDetectSelectOpen, focusAdjacentNavigationTarget, isUnmodifiedKey } from "../interaction/keyboardNavigation";
 import { HighlightSettings } from "./HighlightSettings";
 import { HighlightLegend } from "./HighlightLegend";
 import { getFileIconName, ViewerIcon } from "./ViewerIcon";
 import { ViewerThemeSetting } from "./ViewerThemeSetting";
 
 export function SourceToolbar({ source, toolbarRef, settings, summaryId, onSettings, onControlFocus, children, showLegend,
-    showSettings = true, labelMode = false, fieldReview = false, comparisonAvailable = false, compactLegend = false, theme }: {
+    showSettings = true, labelMode = false, fieldReview = false, comparisonAvailable = false, compactLegend = false, theme, onFocusEntry }: {
     labelMode?: boolean;
     fieldReview?: boolean;
     comparisonAvailable?: boolean;
@@ -21,6 +22,7 @@ export function SourceToolbar({ source, toolbarRef, settings, summaryId, onSetti
     toolbarRef: RefObject<HTMLElement | null>; settings: ReviewSettings; onSettings: (settings: ReviewSettings) => void;
     summaryId: string;
     onControlFocus: (target?: HTMLElement) => void;
+    onFocusEntry?: () => boolean;
     children?: ReactNode;
 }) {
     const id = useId();
@@ -41,7 +43,18 @@ export function SourceToolbar({ source, toolbarRef, settings, summaryId, onSetti
         <footer className="cu-source-toolbar cu-source-toolbar-bottom" role="group" aria-label="Source document toolbar"
             ref={toolbarRef} onClickCapture={() => onControlFocus()}
             onKeyDown={event => {
-                if (event.key === "Escape" && overlay) { event.preventDefault(); event.stopPropagation(); close(true); }
+                if (overlay && isUnmodifiedKey(event, "Escape")) { event.preventDefault(); event.stopPropagation(); close(true); return; }
+                const { target, currentTarget } = event;
+                if (!(target instanceof HTMLElement) || !currentTarget.contains(target) || target.closest('[role="dialog"]')) return;
+                const button = target instanceof HTMLButtonElement;
+                const direction = arrowDirection(event, "horizontal");
+                const closedZoom = direction && target instanceof HTMLSelectElement && target.matches(".cu-zoom-select") &&
+                    canDetectSelectOpen() && !target.matches(":open");
+                if ((button && isUnmodifiedKey(event, "ArrowUp") && onFocusEntry?.()) ||
+                    (direction && (button || closedZoom) && focusAdjacentNavigationTarget(
+                        [...currentTarget.querySelectorAll<HTMLElement>("button, input, select")]
+                            .filter(control => !control.closest('[role="dialog"]')), target, direction,
+                    ))) event.preventDefault();
             }}>
             <div className="cu-source-identity">
                 {theme && <ViewerThemeSetting preference={theme} onOpen={() => setOverlay(null)} />}

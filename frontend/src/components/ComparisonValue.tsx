@@ -40,6 +40,7 @@ export function ComparisonValue({ node, side, props, arrayCell = false }: {
         <button type="button" className="cu-field-value" data-review-focus={field.id} data-source-field-id={field.id}
             data-field-value-focus={field.id}
             aria-label={`Select ${side === "label" ? "label" : "extracted"} value of ${name}`}
+            aria-keyshortcuts={hasSource ? "Shift+ArrowLeft" : undefined}
             aria-description={needsReview ? SOURCE_REVIEW_DESCRIPTION : undefined}
             aria-pressed={props.selected === field}
             title={title}

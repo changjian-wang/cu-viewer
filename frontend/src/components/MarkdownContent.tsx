@@ -321,7 +321,7 @@ export const MarkdownFlow = memo(function MarkdownFlow({ client, flow, nested = 
     if (flow.virtual) return <VirtualFlow client={client} flow={flow} nested={nested} showLineBreaks={showLineBreaks} />;
     return nested ? <StaticFlow client={client} flow={flow} /> :
         <div className="cu-rich-result-scroll" data-markdown-flow={flow.id}
-            tabIndex={locatorRef ? 0 : undefined} role={locatorRef ? "region" : undefined} aria-label={locatorRef ? "Markdown content" : undefined}>
+            tabIndex={locatorRef ? 0 : -1} role="region" aria-label="Markdown content">
             {locatorRef && <div ref={locatorRef} />}
             <article className="cu-markdown" data-show-line-breaks={showLineBreaks ? "" : undefined}
                 onCopy={copyMarkdown}>

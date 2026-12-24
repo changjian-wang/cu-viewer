@@ -84,24 +84,29 @@ describe("compact source-linked figures", () => {
         expect(props.onSelect).not.toHaveBeenCalled();
     });
 
-    it("cycles through matching figures, opens only the target group and focuses its row", () => {
+    it("cycles through matching figures, opens only the target group and retains toolbar focus", () => {
         const props = fixture();
         const { rerender } = render(<FiguresPane {...props} />);
         fireEvent.click(screen.getByRole("button", { name: "Figures settings" }));
         fireEvent.click(screen.getByRole("button", { name: "Collapse all pages" }));
         fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
         expect(screen.queryAllByRole("button", { name: /^Select Figure / })).toHaveLength(0);
-        fireEvent.click(screen.getByRole("button", { name: "Previous figure" }));
+        const previous = screen.getByRole("button", { name: "Previous figure" });
+        previous.focus();
+        fireEvent.click(previous);
         expect(props.onSelect).toHaveBeenLastCalledWith(props.figures[4]?.field);
-        expect(document.activeElement).toBe(screen.getByRole("button", { name: "Select Figure 5" }));
+        expect(document.activeElement).toBe(previous);
+        expect(screen.getByRole("button", { name: "Select Figure 5" })).toBeTruthy();
         expect(screen.getByRole("button", { name: "Expand Pages 3, 2" })).toBeTruthy();
         rerender(<FiguresPane {...props} selected={props.figures[4]?.field ?? null} />);
         expect(screen.getByLabelText("Current figure position").textContent).toBe("5 / 5 figures");
         fireEvent.change(screen.getByRole("searchbox", { name: "Search figures" }), { target: { value: "Alpha" } });
         expect(screen.getByLabelText("Current figure position").textContent).toBe("2 / 2 figures");
-        fireEvent.click(screen.getByRole("button", { name: "Next figure" }));
+        const next = screen.getByRole("button", { name: "Next figure" });
+        next.focus();
+        fireEvent.click(next);
         expect(props.onSelect).toHaveBeenLastCalledWith(props.figures[0]?.field);
-        expect(document.activeElement).toBe(screen.getByRole("button", { name: "Select Figure 1" }));
+        expect(document.activeElement).toBe(next);
     });
 
     it("reveals source selections once without moving focus or reopening a filtered target later", () => {

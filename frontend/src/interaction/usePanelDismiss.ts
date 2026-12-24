@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import type { KeyboardEvent, RefObject } from "react";
+import { focusPanelOnArrow } from "./keyboardNavigation";
 
 export function usePanelDismiss(panel: RefObject<HTMLElement | null>, anchor: HTMLElement,
     onClose: (restoreFocus: boolean) => void): (event: KeyboardEvent<HTMLElement>) => void {
@@ -13,6 +14,6 @@ export function usePanelDismiss(panel: RefObject<HTMLElement | null>, anchor: HT
     return event => {
         if (event.key === "Escape") {
             event.preventDefault(); event.stopPropagation(); onClose(true);
-        }
+        } else focusPanelOnArrow(event);
     };
 }

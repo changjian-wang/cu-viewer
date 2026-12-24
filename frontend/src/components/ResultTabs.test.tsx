@@ -10,12 +10,13 @@ let availableWidth: number;
 let tabWidth: number;
 const observers = new Set<() => void>();
 
-function TestTabs({ tabs = RESULT_TABS }: { tabs?: readonly ResultTab[] }) {
+function TestTabs({ tabs = RESULT_TABS, onFocusSource }: { tabs?: readonly ResultTab[]; onFocusSource?: () => boolean }) {
     const [requested, setView] = useState<ResultView>("fields");
     const view = (tabs.find(tab => tab.id === requested) ?? tabs[0])?.id;
     return <>
         <style>{".cu-result-tabs { column-gap: 4px; }"}</style>
-        <ResultTabs tabs={tabs} view={view} baseId="tabs" panelId="panel" onViewChange={setView} />
+        <ResultTabs tabs={tabs} view={view} baseId="tabs" panelId="panel" onViewChange={setView}
+            {...(onFocusSource ? { onFocusSource } : {})} />
         <div id="panel" role="tabpanel" aria-labelledby={view ? `tabs-${view}` : undefined}>{view}</div>
         <button type="button">Outside</button>
     </>;
@@ -99,6 +100,22 @@ describe("responsive result tabs", () => {
         expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Config" }));
         fireEvent.keyDown(screen.getByRole("tab", { name: "Config" }), { key: "ArrowRight" });
         expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Fields" }));
+    });
+
+    it("stops at the right edge of spatial tabs and returns from overflow to the selected tab", () => {
+        const onFocusSource = vi.fn(() => true);
+        render(<TestTabs onFocusSource={onFocusSource} />);
+        fireEvent.keyDown(screen.getByRole("tab", { name: "Fields" }), { key: "End" });
+        const config = screen.getByRole("tab", { name: "Config" });
+        fireEvent.keyDown(config, { key: "ArrowRight" });
+        expect(document.activeElement).toBe(config);
+        const more = screen.getByRole("button", { name: "More result views" });
+        more.focus();
+        fireEvent.keyDown(more, { key: "ArrowLeft" });
+        expect(document.activeElement).toBe(config);
+        fireEvent.keyDown(config, { key: "Home" });
+        fireEvent.keyDown(screen.getByRole("tab", { name: "Fields" }), { key: "ArrowLeft" });
+        expect(onFocusSource).toHaveBeenCalledOnce();
     });
 
     it("supports menu arrow navigation, Home, End and Escape without selecting on focus", () => {

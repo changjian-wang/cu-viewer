@@ -528,11 +528,13 @@ for (const mode of ["reference", "comparison"] as const) {
         const assertPosition = async (index: number) => expect(position).toHaveText(`${index} / 4${comparison ? " fields" : ""}`);
         const preferred = comparison ? "extracted" : "label";
 
-        await row("First").getByRole("button", { name: "First", exact: true }).press("ArrowDown");
+        const next = pane.getByRole("button", { name: "Next field", exact: true });
+        const previous = pane.getByRole("button", { name: "Previous field", exact: true });
+        await next.press("Enter");
         await assertPosition(1);
-        await expect(value("First", preferred)).toBeFocused();
+        await expect(next).toBeFocused();
         await expect(value("First", preferred)).toHaveAttribute("aria-pressed", "true");
-        await page.keyboard.press("ArrowDown");
+        await value("First", preferred).press("ArrowDown");
         await assertPosition(2);
         const labelOnly = value("LabelOnly", "label");
         await expect(labelOnly).toBeFocused();
@@ -540,19 +542,29 @@ for (const mode of ["reference", "comparison"] as const) {
         await expect(labelOnly.locator("..")).toHaveCSS("border-top-left-radius", "5px");
         await expect(labelOnly).toHaveCSS("outline-style", "none");
 
-        await pane.getByRole("button", { name: "Next field", exact: true }).press("Enter");
+        await next.press("Enter");
         await assertPosition(3);
         const missing = row("Missing").locator('[data-field-value-focus="/labels/fields/Missing"]');
-        await expect(missing).toBeFocused();
+        await expect(next).toBeFocused();
         await expect(missing).toHaveText("Not labelled");
-        await page.keyboard.press("ArrowDown");
+        await missing.press("ArrowDown");
         await assertPosition(4);
         await expect(value("Last", preferred)).toBeFocused();
         await page.keyboard.press("ArrowDown");
+        await expect(pane.getByRole("searchbox")).toBeFocused();
+        await assertPosition(4);
+        await next.press("Enter");
         await assertPosition(1);
-        await page.keyboard.press("ArrowUp");
+        await expect(next).toBeFocused();
+        await page.keyboard.press("Enter");
+        await assertPosition(2);
+        await expect(next).toBeFocused();
+        await previous.press("Enter");
+        await assertPosition(1);
+        await page.keyboard.press("Enter");
         await assertPosition(4);
-        await expect(value("Last", preferred)).toBeFocused();
+        await expect(previous).toBeFocused();
+        await expect(value("Last", preferred)).toHaveAttribute("aria-pressed", "true");
     });
 }
 
@@ -1916,7 +1928,10 @@ test("large comparison and reference arrays keep a bounded DOM and reach the las
     await expect.poll(tops).toEqual([300, 900]);
     await layout.getByRole("button", { name: "Side by side", exact: true }).click();
     await expect.poll(tops).toEqual([300, 300]);
-    await pane.getByRole("button", { name: "Previous field", exact: true }).click();
+    const previous = pane.getByRole("button", { name: "Previous field", exact: true });
+    const next = pane.getByRole("button", { name: "Next field", exact: true });
+    await previous.press("Enter");
+    await expect(previous).toBeFocused();
     const last = pane.locator('button[data-source-field-id="/contents/0/fields/Rows/valueArray/999/valueObject/C9"]');
     await expect(last).toBeVisible();
     await expect(last).toHaveAttribute("aria-pressed", "true");
@@ -1926,15 +1941,17 @@ test("large comparison and reference arrays keep a bounded DOM and reach the las
         return positions.length === 2 && positions.every(top => top > 25_000) && Math.abs(positions[0]! - positions[1]!) <= 1;
     }).toBe(true);
     expect(await pane.locator("[data-comparison-row]").count()).toBeLessThan(200);
-    await expect(last).toBeFocused();
-    await page.keyboard.press("ArrowDown");
+    await last.press("ArrowDown");
+    await expect(pane.getByRole("searchbox", { name: "Search field names, label values or extracted values", exact: true })).toBeFocused();
+    await next.press("Enter");
     await expect(pane.getByRole("button", { name: "Rows", exact: true })).toHaveAttribute("aria-pressed", "true");
     await expect(pane.getByRole("button", { name: "Rows", exact: true })).toHaveAttribute("aria-expanded", "true");
     await expect(pane.getByLabel("Current field position", { exact: true })).toHaveText("1 / 10001 fields");
-    await page.keyboard.press("ArrowDown");
+    await expect(next).toBeFocused();
+    await page.keyboard.press("Enter");
     const first = pane.locator('button[data-source-field-id="/contents/0/fields/Rows/valueArray/0/valueObject/C0"]');
-    await expect(first).toBeFocused();
     await expect(first).toHaveAttribute("aria-pressed", "true");
+    await expect(next).toBeFocused();
     await pane.getByRole("button", { name: "Show incorrect fields (1 value)", exact: true }).click();
     await pane.getByRole("searchbox", { name: "Search field names, label values or extracted values", exact: true }).fill("9999");
     await expect(pane.getByRole("table", { name: "Rows extracted values", exact: true })).toBeVisible();

@@ -21,7 +21,18 @@
 .cu-viewer button { cursor: pointer; }
 .cu-viewer button:disabled, .cu-viewer button[aria-disabled="true"] { cursor: default; color: #77869a; }
 .cu-viewer button:focus-visible, .cu-viewer input:focus-visible, .cu-viewer select:focus-visible { outline: 2px solid #0078d4; outline-offset: 2px; }
-.cu-document-container:focus-visible, .cu-result-panel:focus-visible { outline: 2px solid #0078d4; outline-offset: -2px; }
+.cu-document-container:focus-visible { outline: 2px solid #0078d4; outline-offset: -2px; }
+:is(.cu-source-pane, .cu-fields-pane, .cu-result-panel, .cu-pending-analysis):focus-visible {
+    position: relative; outline: none;
+}
+/* Keep the focus frame above positioned previews, rows, and toolbars. */
+:is(.cu-source-pane, .cu-fields-pane, .cu-result-panel, .cu-pending-analysis):focus-visible::after,
+.cu-source-viewport:has(> .cu-document-container:focus-visible)::after {
+    content: ""; position: absolute; inset: 0; z-index: 20; pointer-events: none; border: 2px solid var(--cu-focus);
+}
+.cu-viewer:not([data-cu-theme="dark"]) :is(.cu-result-panel:focus-visible, .cu-source-viewport:has(> .cu-document-container:focus-visible))::after {
+    border-color: #0078d4;
+}
 .cu-source-pane, .cu-fields-pane { background: var(--cu-light-surface); border: 0; overflow: hidden; min-height: 0; min-width: 0; }
 .cu-source-pane { position: relative; display: flex; flex-direction: column; container: cu-source / inline-size; }
 .cu-source-unavailable { flex: none; margin: 0; padding: 9px 16px; border-bottom: 1px solid var(--cu-border); background: #34373d; color: #ffb454; font-size: 12px; font-weight: 600; }
@@ -252,6 +263,7 @@
 .cu-result-pagination button { border: 1px solid #d1d9e3; border-radius: 3px; padding: 4px 7px; background: white; font: inherit; }
 .cu-result-pagination button:not(:disabled):hover { background: #eaf3fc; }
 .cu-result-pagination > span { min-width: 90px; text-align: center; }
+.cu-result-pagination > span:focus-visible { outline: 2px solid var(--cu-focus); outline-offset: 2px; }
 .cu-markdown-toolbar { position: relative; container: cu-markdown-toolbar / inline-size; }
 .cu-markdown-toolbar > .cu-fields-toolbar-actions { grid-column: 3; }
 .cu-markdown-search-toolbar { flex: none; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 6px; }
@@ -289,7 +301,7 @@
 .cu-json-source-row:has(> .cu-json-source-trigger) { cursor: pointer; }
 .cu-json-source-row[data-json-source-active] { background: var(--cu-hover-bg); }
 .cu-json-source-row[data-json-source-located] { background: var(--cu-selected-bg); }
-.cu-json-source-row:focus-visible { outline: 1px solid var(--cu-focus); outline-offset: -1px; border-radius: 3px; }
+.cu-json-node:focus-visible { outline: 1px solid var(--cu-focus); outline-offset: -1px; border-radius: 3px; }
 .cu-viewer .cu-json-source-trigger { display: inline-flex; align-items: center; gap: 3px; border: 0; border-radius: 3px; padding: 0 2px; background: transparent; color: var(--cu-selected-stroke); }
 .cu-json-source-trigger .cu-icon { width: 13px; height: 13px; }
 .cu-json-source-trigger .cu-json-label { margin: 0; color: inherit; text-decoration: underline; text-underline-offset: 2px; }

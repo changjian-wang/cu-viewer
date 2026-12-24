@@ -257,9 +257,11 @@ describe("dedicated result panes", () => {
             onHover: vi.fn(), onLeave: vi.fn(), onSelect };
         const { rerender } = render(<ParagraphsPane {...props} />);
         expect(screen.getByLabelText("Current paragraph position").textContent).toBe("\u2014 / 3 paragraphs");
-        fireEvent.click(screen.getByRole("button", { name: "Previous paragraph" }));
+        const previous = screen.getByRole("button", { name: "Previous paragraph" });
+        previous.focus();
+        fireEvent.click(previous);
         expect(onSelect).toHaveBeenLastCalledWith(paragraphs[2].field);
-        expect(document.activeElement).toBe(screen.getByRole("button", { name: "Select Paragraph 3" }));
+        expect(document.activeElement).toBe(previous);
         rerender(<ParagraphsPane {...props} selected={paragraphs[2].field} />);
         expect(screen.getByLabelText("Current paragraph position").textContent).toBe("3 / 3 paragraphs");
         fireEvent.click(screen.getByRole("button", { name: "Next paragraph" }));
@@ -279,8 +281,11 @@ describe("dedicated result panes", () => {
         expect(screen.queryAllByRole("button", { name: /^Select Paragraph / })).toHaveLength(0);
         expect(screen.getByRole("dialog", { name: "Paragraphs settings" })).toBeTruthy();
         fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
-        fireEvent.click(screen.getByRole("button", { name: "Next paragraph" }));
-        expect(document.activeElement).toBe(screen.getByRole("button", { name: "Select Paragraph 1" }));
+        const next = screen.getByRole("button", { name: "Next paragraph" });
+        next.focus();
+        fireEvent.click(next);
+        expect(document.activeElement).toBe(next);
+        expect(screen.getByRole("button", { name: "Select Paragraph 1" })).toBeTruthy();
         expect(screen.getByRole("button", { name: "Expand Page 2" })).toBeTruthy();
         fireEvent.click(screen.getByRole("button", { name: "Paragraphs settings" }));
         fireEvent.click(screen.getByRole("button", { name: "Expand all pages" }));

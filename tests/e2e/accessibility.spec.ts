@@ -107,7 +107,7 @@ for (const { sample, target, kind } of [
 test("desktop keyboard reaches source controls, pans, validates pages and retains focus after rendering", async ({ page }) => {
     const viewport = page.getByRole("group", { name: "Source viewport", exact: true });
     await tabTo(page, viewport);
-    await expect(viewport).toHaveAttribute("aria-keyshortcuts", "ArrowUp ArrowDown ArrowLeft ArrowRight");
+    await expect(viewport).toHaveAttribute("aria-keyshortcuts", "ArrowUp ArrowDown ArrowLeft ArrowRight Escape");
     const before = await page.getByTestId("rendered-page").boundingBox();
     await page.keyboard.press("ArrowRight");
     await page.keyboard.press("ArrowDown");
@@ -178,12 +178,13 @@ test("keyboard operates field expansion and value selection with truthful access
     const group = page.getByRole("button", { name: "AmountDue", exact: true });
     const row = page.locator('tr[data-field-id="/contents/0/fields/AmountDue"]');
     await tabTo(page, group);
+    await page.keyboard.press("ArrowRight");
+    await expect(group).toHaveAttribute("aria-expanded", "true");
+    await page.keyboard.press("ArrowLeft");
+    await expect(group).toHaveAttribute("aria-expanded", "false");
     await page.keyboard.press("Enter");
     await expect(group).toBeFocused();
     await expect(group).toHaveAttribute("aria-expanded", "true");
-    await page.keyboard.press("ArrowDown");
-    await expect(row).toHaveClass(/is-group-selected/);
-    await expect(group).toBeFocused();
     const value = page.getByRole("button", { name: "Select value of AmountDue / Amount", exact: true });
     await page.keyboard.press("ArrowDown");
     await expect(value).toBeFocused();
@@ -326,12 +327,16 @@ test("keyboard field location announces the rendered destination once without mo
         buffer: Buffer.from(JSON.stringify({
             apiVersion: "2025-11-01", contents: [{ kind: "document", unit: "inch",
                 pages: [1, 2].map(pageNumber => ({ pageNumber, width: 8.5, height: 11 })),
-                fields: { ItemCode: { type: "string", valueString: "MP-011", source: "D(2,1.41553,4.16276,0.35710,0.11458)" } },
+                fields: {
+                    First: { type: "string", valueString: "Unlinked field" },
+                    ItemCode: { type: "string", valueString: "MP-011", source: "D(2,1.41553,4.16276,0.35710,0.11458)" },
+                },
             }],
         })),
     });
     await ready(page);
     const pane = page.getByRole("region", { name: "Extraction results" });
+    const first = pane.getByRole("button", { name: "First", exact: true });
     const field = pane.getByRole("button", { name: "ItemCode", exact: true });
     const value = pane.getByRole("button", { name: "Select value of ItemCode", exact: true });
     const status = pane.getByRole("status");
@@ -348,7 +353,7 @@ test("keyboard field location announces the rendered destination once without mo
     });
     const announcement = { message: "Source page 2. Pinned: ItemCode", renderedPage: "Rendered source page 2" };
     await field.hover();
-    await tabTo(page, field);
+    await tabTo(page, first);
     await expect(renderedPage).toHaveAccessibleName("Rendered source page 1");
     await expect(status).toHaveText("No field selected");
 
@@ -367,6 +372,8 @@ test("keyboard field location announces the rendered destination once without mo
     expect(await updates.jsonValue()).toEqual([announcement]);
 
     await tabTo(page, field);
+    await page.keyboard.press("Home");
+    await expect(first).toBeFocused();
     await page.keyboard.press("ArrowDown");
     await expect.poll(() => updates.jsonValue()).toEqual([announcement, announcement]);
     await expect(value).toBeFocused();

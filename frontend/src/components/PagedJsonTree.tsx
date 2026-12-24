@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { ReactNode } from "react";
+import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { ResultPagination } from "./ResultPagination";
 import { JSON_STRING_PREVIEW_THRESHOLD } from "../model/resultLimits";
@@ -16,9 +16,46 @@ import type { JsonStringSelection } from "./JsonStringDialog";
 import { ViewerIcon } from "./ViewerIcon";
 import type { ViewerIconName } from "./ViewerIcon";
 import { ViewerColorSchemeContext } from "../interaction/viewerTheme";
+import { leaveRowsAtBoundary } from "../interaction/keyboardNavigation";
 
 const STRING_SUMMARY_CHARACTERS = 240;
 const CLEAR_LOCATION = "Clear location";
+const TREE_ITEM = '[role="treeitem"]';
+
+function rowButton(row: HTMLLIElement, selector: string): HTMLButtonElement | null {
+    return row.querySelector<HTMLButtonElement>(`:scope > ${selector}, :scope > .cu-json-span-trigger > ${selector}`);
+}
+
+function navigateJsonTree(event: ReactKeyboardEvent<HTMLUListElement>, onLeaveRows?: (direction: -1 | 1) => boolean): void {
+    const { target, key, currentTarget: tree } = event;
+    if (event.defaultPrevented || event.nativeEvent.isComposing || event.shiftKey || event.altKey || event.ctrlKey ||
+        event.metaKey || !(target instanceof HTMLElement) || target.closest(".cu-result-pagination") ||
+        !["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End"].includes(key)) return;
+    const row = target.closest<HTMLLIElement>(TREE_ITEM);
+    if (!row || !tree.contains(row)) return;
+    event.preventDefault();
+
+    let next: HTMLLIElement | null | undefined;
+    if (key === "ArrowLeft" || key === "ArrowRight") {
+        const expanded = row.getAttribute("aria-expanded");
+        if ((key === "ArrowLeft" && expanded === "true") || (key === "ArrowRight" && expanded === "false")) {
+            rowButton(row, ".cu-json-toggle")?.click();
+            return;
+        }
+        next = key === "ArrowLeft" ? row.parentElement?.closest<HTMLLIElement>(TREE_ITEM) :
+            row.querySelector<HTMLLIElement>(`:scope > .cu-json-children > ${TREE_ITEM}`);
+    } else {
+        const rows = [...tree.querySelectorAll<HTMLLIElement>(TREE_ITEM)];
+        const index = rows.indexOf(row);
+        const direction = key === "ArrowUp" ? -1 : 1;
+        if ((key === "ArrowUp" || key === "ArrowDown") && leaveRowsAtBoundary(index, rows.length, direction, onLeaveRows)) return;
+        next = key === "Home" ? rows[0] : key === "End" ? rows.at(-1) :
+            rows[(index + direction + rows.length) % rows.length];
+    }
+
+    if (next) (rowButton(next, ".cu-json-toggle") ?? rowButton(next, ".cu-json-string-actions > button") ??
+        rowButton(next, ".cu-json-source-trigger:not(:disabled)") ?? next).focus();
+}
 
 interface SpanPreviewOwner { current: { id: string; close: () => void } | null }
 const SpanPreviewContext = createContext<SpanPreviewOwner | null>(null);
@@ -78,7 +115,7 @@ function JsonSourceRow({ value, path, level, label, children }: {
     const outsideMember = Boolean(navigation?.memberScoped && source?.target && source.target.content !== navigation.content);
     const target = outsideMember ? null : source?.target ?? null;
     useEffect(() => () => leave?.(path), [leave, path, target]);
-    if (!navigation || !source) return <li className="cu-json-node" role="treeitem" aria-level={level}
+    if (!navigation || !source) return <li className="cu-json-node" role="treeitem" aria-level={level} tabIndex={-1}
         data-json-path={path}>{label}{children}</li>;
 
     const active = navigation.previewPath === path;
@@ -92,7 +129,7 @@ function JsonSourceRow({ value, path, level, label, children }: {
         pages.filter(page => !navigation.isPageAvailable(page)).map(unavailableSourcePageMessage) :
         pages.length ? ["Source is not ready for navigation."] : [])] : [];
     return <li className="cu-json-node cu-json-source-row" role="treeitem" aria-level={level}
-        tabIndex={destination === undefined ? 0 : undefined} data-json-path={path} data-json-source-active={active || undefined}
+        tabIndex={destination === undefined ? 0 : -1} data-json-path={path} data-json-source-active={active || undefined}
         data-json-source-located={located || undefined}
         onPointerEnter={event => {
             if (event.pointerType === "touch" || event.buttons !== 0) return;
@@ -317,7 +354,7 @@ function JsonScalar({ value, root, path, level, label, match, locatedPath, onVie
         </span></>}
     </>;
     if (label === "source") return <JsonSourceRow value={value} path={path} level={level} label={key}>{content()}</JsonSourceRow>;
-    return <li className="cu-json-node" role="treeitem" aria-level={level} data-json-path={path}
+    return <li className="cu-json-node" role="treeitem" aria-level={level} tabIndex={-1} data-json-path={path}
         aria-description={hint} aria-current={located ? "location" : undefined}>
         {hint === undefined ? <>{key}{content()}</> : <JsonSpanTooltip text={hint}>
             {id => <>{key}{content(id)}</>}
@@ -349,13 +386,7 @@ function JsonContainer({ value, root, state, path, level, label, match, locatedP
     const heading = (descriptionId?: string) => <>
         <button type="button" className="cu-json-toggle" aria-label={expanded ? "Collapse JSON node" : "Expand JSON node"}
             data-json-field-located={located || undefined}
-            aria-expanded={expanded} aria-description={hint} aria-describedby={descriptionId} onClick={() => toggle(!expanded)}
-            onKeyDown={event => {
-                if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
-                    event.preventDefault();
-                    toggle(event.key === "ArrowRight");
-                }
-            }}>
+            aria-expanded={expanded} aria-description={hint} aria-describedby={descriptionId} onClick={() => toggle(!expanded)}>
             <span className={`cu-json-expander ${expanded ? "cu-json-collapse" : "cu-json-expand"}`} aria-hidden="true" />
             {label !== undefined && <JsonLabel label={label} match={match?.path === path && match.part === "key" ? match : null} />}
         </button>
@@ -384,14 +415,14 @@ function JsonNode(props: JsonNodeProps) {
         : <JsonScalar {...props} />;
 }
 
-export function PagedJsonTree({ value, state, match, locatedPath, onViewString, sourceNavigation, fieldActions, schema = false }: {
+export function PagedJsonTree({ value, state, match, locatedPath, onViewString, sourceNavigation, fieldActions, onLeaveRows, schema = false }: {
     value: unknown; state: JsonTreeViewState; match: JsonSearchMatch | null; onViewString: (selection: JsonStringSelection) => void;
     locatedPath?: string | undefined;
+    onLeaveRows?: ((direction: -1 | 1) => boolean) | undefined;
     sourceNavigation?: JsonSourceNavigation | undefined;
     fieldActions?: JsonFieldActions | undefined;
     schema?: boolean;
 }) {
-    const root = useRef<HTMLUListElement>(null);
     const previewOwner = useRef<SpanPreviewOwner["current"]>(null);
     const content = sourceNavigation?.sourceReady ? sourceNavigation.content : undefined;
     const wrapped = isJsonContainer(value) && Object.hasOwn(value, "result");
@@ -424,19 +455,9 @@ export function PagedJsonTree({ value, state, match, locatedPath, onViewString, 
             : <>Expand nodes to inspect the original data. Collections are paged; hover spans for their Markdown text{sourceNavigation?.contents.length
                 ? " or source rows to locate regions" : ""}. Long strings open in a full-text viewer.
                 {fieldActions && " Select an extracted value to locate its definition in Schema."}</>}</div>
-        <ul ref={root} className="cu-json-tree cu-json-paged" role="tree"
+        <ul className="cu-json-tree cu-json-paged" role="tree"
             aria-label={schema ? "Analyzer configuration JSON" : "Original Analyze result JSON"}
-            onKeyDown={event => {
-                if (!(event.target instanceof HTMLElement) || !event.target.matches(".cu-json-toggle") ||
-                    !["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) return;
-                const controls = [...(root.current?.querySelectorAll<HTMLButtonElement>(".cu-json-toggle") ?? [])];
-                const current = controls.findIndex(control => control === event.target);
-                if (current < 0) return;
-                event.preventDefault();
-                const index = event.key === "Home" ? 0 : event.key === "End" ? controls.length - 1 :
-                    (current + (event.key === "ArrowUp" ? -1 : 1) + controls.length) % controls.length;
-                controls[index]?.focus();
-            }}>
+            onKeyDown={event => navigateJsonTree(event, onLeaveRows)}>
             <JsonNode value={value} root={value} state={state} match={match} locatedPath={locatedPath} path="" level={1} onViewString={onViewString} />
         </ul>
     </JsonFieldContext.Provider></SpanPreviewContext.Provider></JsonSourceContext.Provider>;

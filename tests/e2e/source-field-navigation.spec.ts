@@ -337,6 +337,8 @@ test("UI-42 ordinary keyboard selection keeps a distinct focus cue without resto
     await loadReviewFixture(page);
     const row = page.locator(`.cu-fields-table > tbody > tr${fieldRow(recipientId)}`);
     const name = row.locator(".cu-field-name");
+    const value = row.locator(".cu-field-value-content");
+    const restingFill = await value.evaluate(element => getComputedStyle(element).backgroundColor);
     await name.focus();
     await name.press("Enter");
     await expectSelectedRow(row);
@@ -350,10 +352,12 @@ test("UI-42 ordinary keyboard selection keeps a distinct focus cue without resto
     await expectSelectedRow(row);
     await expectNoPulse(row);
     await name.press("ArrowDown");
-    await expect(page.getByRole("button", { name: "CustomerAddress", exact: true })).toBeFocused();
-    await expectSelectedRow(row);
-    await expect(row.locator(".cu-field-value-content")).toHaveCSS("background-color", "rgb(220, 251, 215)");
-    await expect(row.locator(".cu-field-value-content")).toHaveCSS("box-shadow", /180, 60, 75/);
+    const next = page.getByRole("button", { name: "CustomerAddress", exact: true });
+    await expect(next).toBeFocused();
+    await expectSelectedRow(next.locator("xpath=ancestor::tr[1]"));
+    await expect(row).not.toHaveClass(/is-selected/);
+    await expect(value).toHaveCSS("background-color", restingFill);
+    await expect(value).toHaveCSS("box-shadow", /180, 60, 75/);
 });
 
 test("UI-42 reduced-motion ordinary source selection keeps the static background and confidence chip", async ({ page }) => {

@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent, ReactNode } from "react";
 import { displayValue, fieldDisplayName, fieldLabel } from "../interaction/interaction";
-import { fieldValueFocusTarget, focusFieldRowOnClick, navigateFieldOnArrow, revealFieldTarget } from "../interaction/fieldNavigation";
+import { fieldAfterArray, fieldValueFocusTarget, focusFieldRowOnClick, navigateFieldOnArrow, revealFieldTarget } from "../interaction/fieldNavigation";
+import { leaveRowsAtBoundary, toggleDisclosureOnArrow } from "../interaction/keyboardNavigation";
 import { useFieldDragAutoScroll } from "../interaction/useFieldDragAutoScroll";
 import { collapsedValue, FIELD_VALUE_COLORS, fieldEntries, inlineArrayProjection, moveField, orderedFields, orderedVisibleFields, SOURCE_REVIEW_DESCRIPTION } from "../interaction/reviewFields";
 import { comparisonOriginal, isComparisonError } from "../model/fieldComparison";
-import type { ComparisonFilter, FieldComparison } from "../model/fieldComparison";
+import type { ComparisonFilter, FieldComparison, FieldComparisonNode } from "../model/fieldComparison";
+import type { CuField } from "../model/types";
 import type { FieldsPaneProps } from "./FieldsPane";
 import { ComparisonValue } from "./ComparisonValue";
 import { ComparisonArrayTables } from "./ComparisonArrayTables";
@@ -25,7 +27,7 @@ export function ComparisonFieldsPane(props: FieldsPaneProps & { comparison: Fiel
     const entryById = useMemo(() => new Map(entries.map(entry => [entry.field.id, entry])), [entries]);
     const [revision, setRevision] = useState(0);
     const onArrayReveal = useCallback(() => setRevision(value => value + 1), []);
-    const pendingFocus = useRef<string | null>(null);
+    const pendingFocus = useRef<{ id: string; preferName: boolean } | null>(null);
     const dragging = useRef<string | null>(null);
     const [dragId, setDragId] = useState<string | null>(null);
     const [dropTarget, setDropTarget] = useState<{ id: string; placement: "before" | "after" } | null>(null);
@@ -80,9 +82,11 @@ export function ComparisonFieldsPane(props: FieldsPaneProps & { comparison: Fiel
         }
     };
     const onFieldKey = (event: KeyboardEvent<HTMLDivElement>): void => {
-        navigateFieldOnArrow(event, chooseNext);
         const trigger = event.target;
         if (event.defaultPrevented || !(trigger instanceof HTMLElement)) return;
+        if (!filtering && !dragging.current && trigger instanceof HTMLButtonElement && toggleDisclosureOnArrow(event, trigger)) return;
+        navigateFieldOnArrow(event, chooseNext);
+        if (event.defaultPrevented) return;
         const fieldId = trigger.dataset.reviewFocus ?? trigger.dataset.fieldValueFocus;
         const node = fieldId ? comparison.byFieldId.get(fieldId) : undefined;
         if (!node) return;
@@ -115,21 +119,31 @@ export function ComparisonFieldsPane(props: FieldsPaneProps & { comparison: Fiel
             }
         }
     };
-    const chooseNext = (direction: number): void => {
-        const node = navigation[currentIndex < 0 ? direction > 0 ? 0 : navigation.length - 1 :
-            (currentIndex + direction + navigation.length) % navigation.length];
-        if (!node) return;
-        const field = comparisonOriginal(comparison, node.field);
-        pendingFocus.current = field.id;
+    const selectForNavigation = (node: FieldComparisonNode, field: CuField = comparisonOriginal(comparison, node.field),
+        focus: "value" | "name" | null = "value"): void => {
+        pendingFocus.current = focus ? { id: field.id, preferName: focus === "name" } : null;
         props.setReview(current => ({ ...current, focused: node.field.id }));
         props.onSelect(field);
+    };
+    const chooseNext = (direction: -1 | 1, focusedId?: string | null, trigger?: HTMLElement): void => {
+        const focused = focusedId ? comparison.byFieldId.get(focusedId) : undefined;
+        const focusedIndex = focused ? navigation.indexOf(focused) : -1;
+        if (leaveRowsAtBoundary(focusedIndex, navigation.length, direction, props.onLeaveRows)) return;
+        const index = focusedIndex >= 0 ? focusedIndex : currentIndex;
+        const node = navigation[index < 0 ? direction > 0 ? 0 : navigation.length - 1 :
+            (index + direction + navigation.length) % navigation.length];
+        if (!node) return;
+        const side = focused && trigger?.matches("button[data-field-value-focus]") ?
+            (focused.label?.id === trigger.dataset.fieldValueFocus ? "label" : "extracted") : undefined;
+        const field = side ? node[side] : undefined;
+        selectForNavigation(node, field?.hasValue ? field : undefined, trigger ? "value" : null);
     };
     useLayoutEffect(() => {
         if (!props.selectionRequest || !props.selected || !selected) { pendingFocus.current = null; return; }
         if (props.handledReveal.current === props.selectionRequest) return;
         const fieldId = props.selected.id;
-        const focusValue = pendingFocus.current === fieldId;
-        if (!focusValue) pendingFocus.current = null;
+        const focus = pendingFocus.current?.id === fieldId ? pendingFocus.current : null;
+        if (!focus) pendingFocus.current = null;
         if (!visible.has(selected.field.id)) {
             setNotice("The selected field is hidden by the current search or status filter.");
             props.handledReveal.current = props.selectionRequest;
@@ -137,18 +151,19 @@ export function ComparisonFieldsPane(props: FieldsPaneProps & { comparison: Fiel
             return;
         }
         const parents = comparison.nodes.filter(node => selected.path.startsWith(`${node.path}/`));
-        if (!focusValue && !filtering && parents.some(node => !review.expanded.has(node.field.id))) {
+        if (!focus && !filtering && parents.some(node => !review.expanded.has(node.field.id))) {
             props.setReview(current => ({ ...current, expanded: new Set([...current.expanded, ...parents.map(node => node.field.id)]) }));
             return;
         }
         const scroll = viewport.current;
         if (!scroll) return;
-        const target = (focusValue ? fieldValueFocusTarget(scroll, fieldId) : undefined) ??
+        const target = (focus && !focus.preferName ? fieldValueFocusTarget(scroll, fieldId) : undefined) ??
             [...scroll.querySelectorAll<HTMLButtonElement>("[data-source-field-id]")]
-                .find(element => element.dataset.sourceFieldId === fieldId);
+                .find(element => element.dataset.sourceFieldId === fieldId) ??
+            fieldValueFocusTarget(scroll, fieldId);
         if (!target) return;
         revealFieldTarget(target, scroll, props.sourceSelection);
-        if (focusValue) { pendingFocus.current = null; target.focus({ preventScroll: true }); }
+        if (focus) { pendingFocus.current = null; target.focus({ preventScroll: true }); }
         props.handledReveal.current = props.selectionRequest;
     }, [props.selectionRequest, props.selected, selected, visible, filtering, comparison, review.expanded, props.setReview,
         props.handledReveal, props.sourceSelection, revision]);
@@ -225,6 +240,7 @@ export function ComparisonFieldsPane(props: FieldsPaneProps & { comparison: Fiel
                     data-review-focus={original.id}
                     data-source-field-id={original.id}
                     aria-expanded={node.children.length ? open : undefined}
+                    aria-keyshortcuts={node.children.length && !filtering ? "ArrowLeft ArrowRight" : undefined}
                     onFocus={() => { if (!props.restoringFocus.current) props.onHover(original, false); }}
                     onBlur={() => props.onLeave(original)}
                     onClick={() => {
@@ -243,6 +259,18 @@ export function ComparisonFieldsPane(props: FieldsPaneProps & { comparison: Fiel
             rows.push(<tr key={`${node.path}:arrays`} className="cu-inline-detail-row"><td colSpan={comparable ? 3 : 2}>
                 <ComparisonArrayTables node={node} comparison={comparison} props={props}
                     request={props.handledReveal.current !== props.selectionRequest ? props.selectionRequest : null}
+                    onNavigate={(target, side) => {
+                        const field = target[side];
+                        if (!field?.hasValue || !visible.has(target.field.id)) return false;
+                        selectForNavigation(target, field);
+                        return true;
+                    }}
+                    onExit={direction => {
+                        if (direction < 0) { selectForNavigation(node, undefined, "name"); return; }
+                        const next = fieldAfterArray(navigation, node.path, item => item.path);
+                        if (next) selectForNavigation(next);
+                        else props.onLeaveRows?.(direction);
+                    }}
                     onReveal={onArrayReveal} />
             </td></tr>);
         } else {

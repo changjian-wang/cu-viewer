@@ -27,6 +27,7 @@ interface JsonPaneProps {
     fieldPath?: string | undefined;
     fieldRequest?: number | undefined;
     fieldActions?: React.ComponentProps<typeof PagedJsonTree>["fieldActions"];
+    onLeaveRows?: React.ComponentProps<typeof PagedJsonTree>["onLeaveRows"];
     schema?: boolean;
 }
 
@@ -45,7 +46,7 @@ function revealJsonElement(scroll: HTMLElement, target: HTMLElement, section = t
     if (hit.left < bounds.left || hit.right > bounds.left + scroll.clientWidth) scroll.scrollLeft += hit.left - bounds.left - 8;
 }
 
-export function JsonPane({ value, viewState, sourceNavigation, fieldPath, fieldRequest, fieldActions, schema = false }: JsonPaneProps) {
+export function JsonPane({ value, viewState, sourceNavigation, fieldPath, fieldRequest, fieldActions, onLeaveRows, schema = false }: JsonPaneProps) {
     const inspection = useMemo(() => inspectJson(value), [value]);
     const ownState = useMemo<JsonPaneState>(() => ({
         tree: { nodes: new Map(), expansion: "root" }, scroll: { top: 0, left: 0 }, validation: null,
@@ -210,7 +211,8 @@ export function JsonPane({ value, viewState, sourceNavigation, fieldPath, fieldR
         <div className="cu-rich-result-scroll" ref={attach} onScroll={event => {
             state.scroll = { top: event.currentTarget.scrollTop, left: event.currentTarget.scrollLeft };
         }}><PagedJsonTree value={value} state={state.tree} match={match} onViewString={onViewString}
-            locatedPath={locatedPath} sourceNavigation={sourceNavigation} fieldActions={fieldActions} schema={schema} /></div>
+            locatedPath={locatedPath} sourceNavigation={sourceNavigation} fieldActions={fieldActions}
+            onLeaveRows={onLeaveRows} schema={schema} /></div>
         {toolbar}
         {stringChoice && stringChoice.root === value && <JsonStringDialog key={stringChoice.selection.path}
             selection={stringChoice.selection} onClose={closeString} />}

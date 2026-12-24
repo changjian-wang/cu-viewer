@@ -21,6 +21,7 @@ import type { SourceRenderStatus } from "../source/useSourceRendering";
 import { SourceToolbar } from "./SourceToolbar";
 import { SourceDocumentControls } from "./SourceDocumentControls";
 import { ViewerIcon } from "./ViewerIcon";
+import { focusNavigationTarget, isUnmodifiedKey } from "../interaction/keyboardNavigation";
 
 const spanGroupPadding = 4;
 
@@ -33,6 +34,8 @@ interface SourcePaneProps {
     loading: boolean;
     error: string | null;
     onPreviewSettled?: (() => void) | undefined;
+    entryRef?: ((element: HTMLElement | null) => void) | undefined;
+    entryShortcuts?: string | undefined;
     content: CuContent | undefined;
     labelContent?: CuContent | undefined;
     pageNumber: number;
@@ -71,6 +74,7 @@ interface SourcePaneProps {
     revealRequest: number | null;
     onPage: (pageNumber: number) => void;
     onRenderStatus: (status: SourceRenderStatus) => void;
+    onSourceRegionsReady?: (pageNumber: number) => void;
     settings: ReviewSettings;
     onSettings: (settings: ReviewSettings) => void;
     theme: ViewerThemePreference | undefined;
@@ -86,6 +90,13 @@ interface ProjectedTable {
 
 export function SourcePane(props: SourcePaneProps) {
     const fieldReview = props.view === "fields" && (props.fieldReview || props.comparison !== undefined);
+    const entry = useRef<HTMLElement>(null);
+    const enterOnReady = useRef(false);
+    const bindEntry = props.entryRef;
+    const attachEntry = useCallback((element: HTMLElement | null) => {
+        entry.current = element;
+        bindEntry?.(element);
+    }, [bindEntry]);
     const container = useRef<HTMLDivElement>(null), toolbar = useRef<HTMLElement>(null);
     const documentControls = useRef<HTMLDivElement>(null);
     const pendingFocus = useRef<HTMLElement | null>(null);
@@ -117,6 +128,13 @@ export function SourcePane(props: SourcePaneProps) {
     const { canvas, renderedPage, renderKey, dpr, ready, hasPreview, renderError, layerFrame, layersReady, projectionSize, size, displayedPageNumber } =
         useSourceRendering({ source: props.source, page, pageNumber, zoom, rotation, available,
             loading: props.loading, error: props.error, onRenderStatus: props.onRenderStatus });
+    const loading = !ready && !props.error && !renderError;
+    useLayoutEffect(() => {
+        if (!enterOnReady.current || loading) return;
+        enterOnReady.current = false;
+        const element = entry.current;
+        if (ready && element && element.ownerDocument.activeElement === element) focusNavigationTarget(container.current);
+    }, [loading, ready]);
     const temporaryPage = pageNumber !== props.pageNumber;
     const markdownPinned = props.markdownPinned;
     const markdownSearch = props.markdownSearch;
@@ -558,6 +576,10 @@ export function SourcePane(props: SourcePaneProps) {
     }, [page, rotation, props.revealRequest, renderedPage, shiftPaper]);
     useLayoutEffect(() => { maintainZoomAnchor(); },
         [maintainZoomAnchor, zoom, fit, ready, display.width, display.height, pan, reserve, available]);
+    const { onSourceRegionsReady } = props;
+    useLayoutEffect(() => {
+        if (layersReady && !temporaryPage) onSourceRegionsReady?.(pageNumber);
+    }, [layersReady, temporaryPage, pageNumber, onSourceRegionsReady]);
     // Native scrolling can outlive the rendered zoom frame.
     useEffect(() => {
         const anchor = zoomAnchor.current, viewport = container.current;
@@ -613,7 +635,7 @@ export function SourcePane(props: SourcePaneProps) {
     const viewport = (
         <div className="cu-document-container" ref={container} role="group" aria-label="Source viewport"
             aria-describedby={`${sourceId}-summary ${sourceId}-pan-help`} aria-disabled={!ready} tabIndex={ready ? 0 : -1}
-            aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight"
+            aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight Escape"
             onKeyDown={event => {
                 if (event.key === "Escape" && drag.current) {
                     event.preventDefault(); event.stopPropagation();
@@ -722,6 +744,7 @@ export function SourcePane(props: SourcePaneProps) {
                         {background.outlines.map((outline, index) => <polygon key={outline.key} data-outline-id={outline.field.id}
                             data-region-index={outline.regionIndex}
                             role="button" aria-label={`Select source of ${fieldLabel(outline.field)}, region ${outline.regionIndex + 1}`}
+                            aria-keyshortcuts="Shift+ArrowRight"
                             aria-describedby={props.active?.id === outline.field.id && showCard ? `${props.previewId}-content` : undefined}
                             tabIndex={index === 0 ? 0 : -1} points={outline.polygon.map(point => `${point.x},${point.y}`).join(" ")}
                             fill={outline.enabled ? outline.color : "none"} fillOpacity={1} stroke="none"
@@ -837,8 +860,17 @@ export function SourcePane(props: SourcePaneProps) {
         </div>
     );
     return <section className="cu-source-pane" aria-label="Source document"
-        aria-busy={!ready && !error} style={sourceStyle}>
-        <span id={`${sourceId}-pan-help`} className="cu-visually-hidden">Ctrl or Command with scroll zooms at the pointer. Ordinary scroll moves the viewport. Drag or use arrow keys to pan; click a source region to select it.</span>
+        ref={attachEntry} tabIndex={props.entryRef ? -1 : undefined} aria-keyshortcuts={props.entryShortcuts}
+        aria-busy={loading} style={sourceStyle}
+        onBlur={event => { if (event.target === event.currentTarget) enterOnReady.current = false; }}
+        onKeyDown={event => {
+            if (event.target !== event.currentTarget) return;
+            if (isUnmodifiedKey(event, "Escape")) enterOnReady.current = false;
+            if (!isUnmodifiedKey(event, "ArrowDown")) return;
+            event.preventDefault();
+            enterOnReady.current = !focusNavigationTarget(container.current) && loading;
+        }}>
+        <span id={`${sourceId}-pan-help`} className="cu-visually-hidden">Ctrl or Command with scroll zooms at the pointer. Ordinary scroll moves the viewport. Drag or use arrow keys to pan; click a source region to select it. Press Escape to return to the source entry when there is no selection or preview to dismiss.</span>
         <div className="cu-source-viewport">
             {viewport}
             {hasPreview && displayedPageNumber === props.pageNumber && continuationPage !== undefined &&
@@ -857,7 +889,8 @@ export function SourcePane(props: SourcePaneProps) {
             labelMode={Boolean(props.referenceMode)} fieldReview={fieldReview}
             compactLegend={props.unlabeledPdfFields}
             comparisonAvailable={Boolean(props.comparison?.comparable)}
-            settings={props.settings} onSettings={props.onSettings} onControlFocus={captureControlFocus} theme={props.theme}>
+            settings={props.settings} onSettings={props.onSettings} onControlFocus={captureControlFocus} theme={props.theme}
+            onFocusEntry={() => focusNavigationTarget(entry.current)}>
             <SourceDocumentControls source={props.source} pageNumber={pageNumber} zoom={zoom}
                 minZoom={minZoom} maxZoom={maxZoom} ready={ready} fit={fit} controlsRef={documentControls}
                 onPage={props.onPage} onZoom={value => applyZoom(value)}

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { ReactNode } from "react";
+import type { ReactNode, RefObject } from "react";
 import { ResultViewer } from "../src/ContentUnderstandingResultViewer";
 import { AnalyzerPicker } from "./AnalyzerPicker";
 import type { AnalyzerFilter } from "./AnalyzerPicker";
@@ -8,6 +8,8 @@ import { getFileIconName, ViewerIcon } from "../src/components/ViewerIcon";
 import { ViewerThemeSetting } from "../src/components/ViewerThemeSetting";
 import type { ViewerFieldOrder } from "../src";
 import { validateFieldOrder } from "../src/interaction/reviewFields";
+import { arrowDirection, canDetectSelectOpen, focusAdjacentNavigationTarget, focusFirstTabStop, focusNavigationTarget, focusPanelOnArrow,
+    isUnmodifiedKey, keepDialogTabFocus } from "../src/interaction/keyboardNavigation";
 import { isViewerThemeMode, useViewerTheme, ViewerColorSchemeContext } from "../src/interaction/viewerTheme";
 import type { ViewerThemeMode, ViewerThemePreference } from "../src/interaction/viewerTheme";
 
@@ -312,6 +314,16 @@ function BatchViewer({ initial, base, theme }: { initial: BatchEntry; base: URL;
     const [activeId, setActiveId] = useState(() => (files.find(fileIsViewable) ?? files[0])?.id);
     const [submissions, setSubmissions] = useState<Record<string, Submission>>({});
     const [disconnected, setDisconnected] = useState(false);
+    const workspace = useRef<HTMLDivElement>(null);
+    const disconnectedNotice = useRef<HTMLParagraphElement>(null);
+    const focusBeforeDisconnect = useRef<Element | null>(null);
+    const analysisCard = useRef<HTMLDivElement>(null);
+    const analysisActions = useRef<HTMLDivElement>(null);
+    const sourceEntry = useRef<HTMLElement>(null);
+    const resultsEntry = useRef<HTMLElement>(null);
+    const filesOrigin = useRef<HTMLButtonElement | HTMLInputElement>(null);
+    const attachSourceEntry = useCallback((element: HTMLElement | null): void => { sourceEntry.current = element; }, []);
+    const pendingResultsFocus = useRef<string | null>(null);
     const [requestedVersion, setRequestedVersion] = useState(initial.defaultApiVersion ?? "");
     const [cliDefault, setCLIDefault] = useState<string>();
     const [loadedCatalog, setLoadedCatalog] = useState<AnalyzerCatalog>();
@@ -339,6 +351,12 @@ function BatchViewer({ initial, base, theme }: { initial: BatchEntry; base: URL;
     const active = files.find(file => file.id === activeId) ?? files[0];
     const documentId = active?.id;
     const documentBase = useMemo(() => documentId ? new URL(`documents/${documentId}/`, base) : undefined, [documentId, base]);
+    const attachResultsEntry = useCallback((element: HTMLElement | null): void => {
+        resultsEntry.current = element;
+        if (!element || pendingResultsFocus.current !== documentId) return;
+        pendingResultsFocus.current = null;
+        if (element.ownerDocument.activeElement === element.ownerDocument.body) element.focus();
+    }, [documentId]);
     const available = files.filter(fileIsViewable).length;
     const versioned = apiVersions !== undefined;
     const catalog = loadedCatalog?.requested === requestedVersion ? loadedCatalog : undefined;
@@ -413,6 +431,11 @@ function BatchViewer({ initial, base, theme }: { initial: BatchEntry; base: URL;
                 if (next.files.length && chooseFilesButton.current?.matches(":focus-visible")) {
                     addFilesButton.current?.focus({ preventScroll: true });
                 }
+                const actions = analysisActions.current;
+                if (actions && actions.ownerDocument.activeElement === actions &&
+                    next.files.some(file => file.id === actions.dataset.analysisFile && fileIsViewable(file))) {
+                    pendingResultsFocus.current = actions.dataset.analysisFile ?? null;
+                }
                 setBatch(next);
                 if (next.onDemand || next.analyzers || (next.apiVersions &&
                     next.files.some(file => file.status === "pending" || file.status === "analyzing"))) {
@@ -421,6 +444,10 @@ function BatchViewer({ initial, base, theme }: { initial: BatchEntry; base: URL;
             } catch (failure) {
                 if (!controller.signal.aborted) {
                     console.error("Could not refresh the Viewer session.", failure);
+                    const focus = workspace.current?.ownerDocument.activeElement;
+                    if (focus?.matches(":focus-visible") && workspace.current?.contains(focus)) {
+                        focusBeforeDisconnect.current = focus;
+                    }
                     setDisconnected(true);
                 }
             }
@@ -431,6 +458,16 @@ function BatchViewer({ initial, base, theme }: { initial: BatchEntry; base: URL;
             clearTimeout(timer);
         };
     }, [base, interactive, onDemand]);
+
+    useLayoutEffect(() => {
+        if (!disconnected) return;
+        const previous = focusBeforeDisconnect.current;
+        focusBeforeDisconnect.current = null;
+        const notice = disconnectedNotice.current;
+        if (!notice || !previous || (previous.isConnected && !previous.matches(":disabled"))) return;
+        const document = notice.ownerDocument;
+        if (document.activeElement === previous || document.activeElement === document.body) notice.focus();
+    }, [disconnected]);
 
     useEffect(() => {
         if (!needsCatalog || disconnected) return;
@@ -498,11 +535,7 @@ function BatchViewer({ initial, base, theme }: { initial: BatchEntry; base: URL;
         if (!allowed) return;
         const id = active.id;
         inFlight.current.add(id);
-        if (trigger?.matches(":focus-visible")) {
-            const target = fileList.current?.querySelector<HTMLButtonElement>('button[aria-current="true"]') ??
-                addFilesButton.current ?? fileListToggle.current;
-            target?.focus();
-        }
+        if (trigger?.matches(":focus-visible")) analysisActions.current?.focus();
         const attempt = { analyzer, token, checking };
         setSubmissions(current => ({ ...current, [id]: { ...attempt, status: "submitting" } }));
         void requestFileAnalysis(new URL(action, documentBase), analyzer, token, checking ? undefined : selectedVersion).then(() => {
@@ -516,8 +549,39 @@ function BatchViewer({ initial, base, theme }: { initial: BatchEntry; base: URL;
     const chooseFiles = () => {
         if (!addingFiles.current && !disconnected) picker.current?.click();
     };
+    const focusFiles = (): boolean =>
+        (filesOrigin.current?.isConnected === true && focusNavigationTarget(filesOrigin.current)) ||
+        focusNavigationTarget(fileList.current?.querySelector<HTMLButtonElement>('button[aria-current="true"]')) ||
+        focusNavigationTarget(fileListToggle.current);
     const intakeDisabled = adding || disconnected;
-    return <div className="cli-batch" data-collapsed={collapsed} data-cu-theme-mode={mode}
+    return <div ref={workspace} className="cli-batch" data-collapsed={collapsed} data-cu-theme-mode={mode}
+        onFocusCapture={() => { pendingResultsFocus.current = null; }}
+        onKeyDown={event => {
+            const atSource = event.target === sourceEntry.current;
+            const atAnalysis = event.target === analysisCard.current || event.target === analysisActions.current;
+            const atResults = event.target === resultsEntry.current;
+            const atNotice = event.target === disconnectedNotice.current;
+            const action = event.target instanceof HTMLButtonElement && !event.target.closest('dialog, [role="dialog"]') &&
+                analysisCard.current?.contains(event.target) ? event.target : null;
+            if (isUnmodifiedKey(event, "ArrowLeft")) {
+                if ((event.target === chooseFilesButton.current && (focusNavigationTarget(addFilesButton.current) || focusFiles())) ||
+                    ((atSource || atNotice) && focusFiles()) ||
+                    ((atAnalysis || atResults || action) &&
+                    (focusNavigationTarget(sourceEntry.current) || focusFiles()))) event.preventDefault();
+            } else if (atSource && isUnmodifiedKey(event, "ArrowRight") && focusNavigationTarget(analysisCard.current)) {
+                event.preventDefault();
+            } else if (action && isUnmodifiedKey(event, "ArrowUp") &&
+                (focusNavigationTarget(analysisCard.current?.querySelector<HTMLButtonElement>(".cli-analyzer-trigger")) ||
+                    focusNavigationTarget(analysisCard.current?.querySelector<HTMLSelectElement>("select")) ||
+                    focusNavigationTarget(analysisCard.current))) {
+                event.preventDefault();
+            } else if (atNotice && isUnmodifiedKey(event, "ArrowDown") &&
+                (focusNavigationTarget(sourceEntry.current) || focusNavigationTarget(resultsEntry.current))) {
+                event.preventDefault();
+            } else if ((atSource || atAnalysis) && isUnmodifiedKey(event, "ArrowDown") &&
+                focusFirstTabStop(atSource ? sourceEntry.current :
+                    event.target === analysisActions.current ? analysisActions.current : analysisCard.current)) event.preventDefault();
+        }}
         onDragOver={onDemand ? event => {
             if (!event.dataTransfer.types.includes("Files")) return;
             event.preventDefault();
@@ -528,11 +592,34 @@ function BatchViewer({ initial, base, theme }: { initial: BatchEntry; base: URL;
             event.preventDefault();
             addFiles(Array.from(event.dataTransfer.files));
         } : undefined}>
-        <aside className="cli-files" aria-label="Batch files">
+        <aside className="cli-files" aria-label="Batch files" onKeyDown={event => {
+            const target = event.target;
+            if (!(target instanceof HTMLElement) || !event.currentTarget.contains(target) ||
+                target.closest('dialog, [role="dialog"], [role="menu"]')) return;
+            if (isUnmodifiedKey(event, "ArrowRight") &&
+                (target instanceof HTMLButtonElement || (target instanceof HTMLInputElement && target.type === "checkbox")) &&
+                (focusNavigationTarget(sourceEntry.current) || focusNavigationTarget(analysisCard.current) ||
+                    focusNavigationTarget(resultsEntry.current) || focusNavigationTarget(chooseFilesButton.current) ||
+                    focusNavigationTarget(disconnectedNotice.current))) {
+                filesOrigin.current = target;
+                event.preventDefault();
+                return;
+            }
+            if (target.matches("[data-file-row]") && (isUnmodifiedKey(event, "Home") || isUnmodifiedKey(event, "End"))) {
+                const rows = fileList.current?.querySelectorAll<HTMLButtonElement>("[data-file-row]");
+                if (rows?.length && focusNavigationTarget(rows[event.key === "Home" ? 0 : rows.length - 1])) event.preventDefault();
+                return;
+            }
+            const direction = arrowDirection(event, "vertical");
+            if (!direction || (target instanceof HTMLInputElement && target.type === "search" && target.value)) return;
+            const controls = event.currentTarget.querySelectorAll<HTMLElement>("[data-file-navigation], [data-file-row], .cu-theme-trigger");
+            if (focusAdjacentNavigationTarget(controls, target, direction)) event.preventDefault();
+        }}>
             <div className="cli-files-header">
                 {!collapsed && <h1>Files</h1>}
-                <button ref={fileListToggle} type="button" title={collapsed ? "Expand file list" : "Collapse file list"}
+                <button ref={fileListToggle} type="button" data-file-navigation="" title={collapsed ? "Expand file list" : "Collapse file list"}
                     aria-label={collapsed ? "Expand file list" : "Collapse file list"}
+                    aria-keyshortcuts="ArrowRight ArrowDown"
                     aria-controls="cli-batch-list" aria-expanded={!collapsed}
                     onClick={() => { setFileMenu(undefined); setCollapsed(!collapsed); }}>
                     <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none">
@@ -548,14 +635,16 @@ function BatchViewer({ initial, base, theme }: { initial: BatchEntry; base: URL;
                             addFiles(Array.from(event.currentTarget.files ?? []));
                             event.currentTarget.value = "";
                         }} />
-                    <button ref={addFilesButton} type="button" className="cli-files-add" aria-label="Add files" title="Add files"
+                    <button ref={addFilesButton} type="button" data-file-navigation="" className="cli-files-add" aria-label="Add files" title="Add files"
+                        aria-keyshortcuts="ArrowRight ArrowUp ArrowDown"
                         disabled={disconnected} aria-disabled={adding || undefined} onClick={chooseFiles}>
                         <ViewerIcon name="plus" />{!collapsed && (adding ? "Adding files..." : "Add files")}
                     </button>
                 </>}
                 <label className="cli-files-search" hidden={collapsed || !files.length}>
                     <ViewerIcon name="search" />
-                    <input type="search" aria-label="Search files" aria-controls="cli-batch-results"
+                    <input type="search" data-file-navigation="" aria-label="Search files" aria-controls="cli-batch-results"
+                        aria-keyshortcuts={!query ? "ArrowUp ArrowDown" : undefined}
                         placeholder="File name or folder" value={query} onChange={event => {
                             setQuery(event.currentTarget.value);
                             if (fileList.current) fileList.current.scrollTop = 0;
@@ -565,7 +654,8 @@ function BatchViewer({ initial, base, theme }: { initial: BatchEntry; base: URL;
                     {filter ? `${shown.length} of ${files.length} matched` : `${available} of ${files.length} viewable`}
                 </p>
                 <label className="cli-files-versions" hidden={collapsed || !files.length}>
-                    <input type="checkbox" checked={showAPIVersion} onChange={event => setShowAPIVersion(event.currentTarget.checked)} />
+                    <input type="checkbox" data-file-navigation="" aria-keyshortcuts="ArrowRight ArrowUp ArrowDown"
+                        checked={showAPIVersion} onChange={event => setShowAPIVersion(event.currentTarget.checked)} />
                     Show API version
                 </label>
                 {addError && <p className={`cli-file-analysis-error cli-files-add-error${collapsed ? " cu-visually-hidden" : ""}`}
@@ -591,7 +681,8 @@ function BatchViewer({ initial, base, theme }: { initial: BatchEntry; base: URL;
                         const fileLabel = [file.name, directory].filter(Boolean).join(", ");
                         const showVersion = showAPIVersion && !collapsed;
                         return <li key={file.id} className={showMore ? "cli-file-row" : undefined}>
-                            <button type="button" aria-current={documentId === file.id ? "true" : undefined}
+                            <button type="button" data-file-row="" aria-current={documentId === file.id ? "true" : undefined}
+                                aria-keyshortcuts="ArrowRight ArrowUp ArrowDown Home End"
                                 aria-label={[fileLabel, reused ? "Reused result" : status, showVersion ?
                                     `API version: ${file.apiVersion ?? "not recorded"}` : ""].filter(Boolean).join(", ")}
                                 title={tooltipDirectory ? `${tooltipDirectory} / ${file.name}` : file.name}
@@ -601,12 +692,20 @@ function BatchViewer({ initial, base, theme }: { initial: BatchEntry; base: URL;
                                     event.preventDefault();
                                     setFileMenu({ fileId: file.id, anchor: event.currentTarget });
                                 } : undefined}
-                                onKeyDown={hasMenu ? event => {
-                                    if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
-                                    event.preventDefault();
-                                    setFileMenu({ fileId: file.id, anchor: event.currentTarget });
-                                } : undefined}
-                                onClick={() => { setFileMenu(undefined); setActiveId(file.id); }}>
+                                onKeyDown={event => {
+                                    if (hasMenu && (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10"))) {
+                                        event.preventDefault();
+                                        setFileMenu({ fileId: file.id, anchor: event.currentTarget });
+                                    }
+                                }}
+                                onClick={() => {
+                                    if (documentId !== file.id) {
+                                        pendingResultsFocus.current = null;
+                                        filesOrigin.current = null;
+                                    }
+                                    setFileMenu(undefined);
+                                    setActiveId(file.id);
+                                }}>
                                 <span className="cu-contents-entry-icon" data-icon={fileIcon} aria-hidden="true"><ViewerIcon name={fileIcon} /></span>
                                 {!collapsed && <span className="cli-file-label"><strong>{file.name}</strong>
                                     {showVersion && <small title={`API version: ${file.apiVersion ?? "not recorded"}`}>
@@ -622,6 +721,12 @@ function BatchViewer({ initial, base, theme }: { initial: BatchEntry; base: URL;
                             {showMore && <button type="button" className="cli-file-more" title="More actions"
                                 aria-label={`More actions for ${fileLabel}`} aria-haspopup="menu" aria-expanded={menuOpen}
                                 aria-controls={menuOpen ? "cli-file-context-menu" : undefined}
+                                aria-keyshortcuts="ArrowUp ArrowDown ArrowRight"
+                                onKeyDown={event => {
+                                    if (!arrowDirection(event, "vertical")) return;
+                                    event.preventDefault();
+                                    setFileMenu({ fileId: file.id, anchor: event.currentTarget });
+                                }}
                                 onClick={event => setFileMenu(menuOpen && fileMenu?.anchor === event.currentTarget
                                     ? undefined : { fileId: file.id, anchor: event.currentTarget })}>
                                 <ViewerIcon name="more" />
@@ -646,7 +751,8 @@ function BatchViewer({ initial, base, theme }: { initial: BatchEntry; base: URL;
             </footer>}
         </aside>
         <div className="cli-batch-main">
-            {disconnected && <p className="cli-session-disconnected" role="alert">
+            {disconnected && <p ref={disconnectedNotice} className="cli-session-disconnected" role="alert" tabIndex={-1}
+                aria-keyshortcuts="ArrowLeft ArrowDown">
                 Viewer disconnected. Reopen it from the CLI.
             </p>}
             {!active || !documentBase ? <main className="cli-host" data-cu-theme-mode={mode}>
@@ -656,12 +762,13 @@ function BatchViewer({ initial, base, theme }: { initial: BatchEntry; base: URL;
                         <h2 id="cli-add-files-title">Add files to get started</h2>
                         <p>Choose files or drop them here. Files stay on this computer until you select Analyze file.</p>
                         <button ref={chooseFilesButton} type="button" disabled={disconnected}
-                            aria-disabled={adding || undefined} onClick={chooseFiles}>Choose files</button>
+                            aria-disabled={adding || undefined} aria-keyshortcuts="ArrowLeft" onClick={chooseFiles}>Choose files</button>
                     </section>
                 </div>
             </main>
                 : fileIsViewable(active) ? <DocumentViewer key={`${active.id}:${active.resultState?.version ?? 0}`}
                     base={documentBase} theme={{ mode }} showThemeSetting={false}
+                    sourceEntryRef={attachSourceEntry} resultsEntryRef={attachResultsEntry}
                     {...(onDemand ? { downloadURL: new URL("result.json", documentBase).href,
                         reanalyzing: active.resultState?.reanalyzing === true,
                         ...(active.message ? { reanalysisError: active.message } : {}),
@@ -669,9 +776,10 @@ function BatchViewer({ initial, base, theme }: { initial: BatchEntry; base: URL;
                 : <main className="cli-host" data-cu-theme-mode={mode}>
                     {active.status === "unavailable"
                         ? <div className="cli-workspace"><p role="alert">{active.name}: {active.message}</p></div>
-                        : <PendingFileViewer base={documentBase} previewUrl={active.previewUrl} mode={mode}>
+                        : <PendingFileViewer base={documentBase} previewUrl={active.previewUrl} mode={mode} sourceEntryRef={attachSourceEntry}>
                             <FileAnalysis key={active.id} file={active} analyzers={analyzers ?? []}
                                 submission={currentSubmission(active, submissions[active.id])} disabled={disconnected} onSubmit={submit}
+                                cardRef={analysisCard} actionsRef={analysisActions}
                                 fixedAnalyzer={fixedAnalyzer} filter={analyzerFilter} versionChoice={versionChoice} catalog={catalogStatus} />
                         </PendingFileViewer>}
                 </main>}
@@ -709,6 +817,7 @@ function ChangeAnalyzerDialog({ target, base, analyzers, filter, versionChoice, 
     disabled: boolean; onClose: () => void;
 }) {
     const dialog = useRef<HTMLDialogElement>(null);
+    const analyzerButton = useRef<HTMLButtonElement>(null);
     const inFlight = useRef(false);
     const [choice, setChoice] = useState("");
     const [submitting, setSubmitting] = useState(false);
@@ -727,7 +836,10 @@ function ChangeAnalyzerDialog({ target, base, analyzers, filter, versionChoice, 
         };
     }, [target.anchor]);
     return <dialog ref={dialog} className="cli-file-analysis-card cli-change-analyzer" aria-labelledby="cli-change-analyzer-title"
-        aria-describedby="cli-change-analyzer-note" onCancel={event => {
+        aria-describedby="cli-change-analyzer-note" onKeyDown={event => {
+            keepDialogTabFocus(event);
+            focusPanelOnArrow(event);
+        }} onCancel={event => {
             event.preventDefault();
             if (!inFlight.current) onClose();
         }}>
@@ -750,8 +862,8 @@ function ChangeAnalyzerDialog({ target, base, analyzers, filter, versionChoice, 
             {versionChoice && <APIVersionPicker id="cli-change-api-version" choice={versionChoice} disabled={disabled || submitting} />}
             <label htmlFor="cli-change-analyzer-select">New analyzer</label>
             <AnalyzerPicker id="cli-change-analyzer-select" analyzers={analyzers} value={selected}
-                filter={filter} disabled={disabled || submitting || !!catalog} onChange={setChoice} />
-            {catalog && <AnalyzerCatalogNotice catalog={catalog} />}
+                filter={filter} buttonRef={analyzerButton} disabled={disabled || submitting || !!catalog} onChange={setChoice} />
+            <AnalyzerCatalogNotice catalog={catalog} analyzerButton={analyzerButton} disabled={disabled} />
             {error && <p className="cli-file-analysis-error" role="alert">{error}</p>}
             <div className="cli-file-analysis-actions">
                 <button type="button" className="cli-change-analyzer-cancel" disabled={submitting} onClick={onClose}>Cancel</button>
@@ -763,8 +875,9 @@ function ChangeAnalyzerDialog({ target, base, analyzers, filter, versionChoice, 
     </dialog>;
 }
 
-function PendingFileViewer({ base, previewUrl, mode, children }: {
+function PendingFileViewer({ base, previewUrl, mode, children, sourceEntryRef }: {
     base: URL; previewUrl: string | undefined; mode: ViewerThemeMode; children: ReactNode;
+    sourceEntryRef: (entry: HTMLElement | null) => void;
 }) {
     let source: string | undefined;
     let error: string | undefined;
@@ -776,10 +889,11 @@ function PendingFileViewer({ base, previewUrl, mode, children }: {
         }
     }
     if (source) return <ResultViewer key={source} source={source} result={undefined} theme={{ mode }} showThemeSetting={false}
-        pendingAnalysis={children} />;
+        sourceEntryRef={sourceEntryRef} pendingAnalysis={children} />;
 
     return <div className="cli-file-analysis">
-        <section className="cli-file-analysis-source" aria-label="Source document">
+        <section className="cli-file-analysis-source" aria-label="Source document" ref={sourceEntryRef}
+            tabIndex={-1} aria-keyshortcuts="ArrowLeft ArrowRight ArrowDown">
             <div className="cli-file-analysis-fallback">
                 <p className={error ? "cli-file-analysis-error" : "cli-file-analysis-hint"} role={error ? "alert" : "status"}>
                     Source preview unavailable.{error && ` ${error}`}
@@ -794,10 +908,20 @@ function PendingFileViewer({ base, previewUrl, mode, children }: {
 }
 
 function APIVersionPicker({ id, choice, disabled }: { id: string; choice: VersionChoice; disabled: boolean }) {
+    const canDetectOpen = canDetectSelectOpen();
     return <>
         <label htmlFor={id}>API version</label>
         <select id={id} className="cli-api-version-select" value={choice.value}
             disabled={disabled || (!choice.allowDefault && choice.versions.length === 1)}
+            aria-description={canDetectOpen ? "With the list closed, press Down at the last version to move to the next control." : undefined}
+            onKeyDown={event => {
+                const picker = event.currentTarget;
+                if (!canDetectOpen || !isUnmodifiedKey(event, "ArrowDown") || picker.matches(":open") ||
+                    picker.selectedIndex < 0 || picker.selectedIndex !== picker.options.length - 1) return;
+                const controls = [...(picker.form?.querySelectorAll<HTMLSelectElement | HTMLButtonElement>("select, button") ?? [])]
+                    .filter(control => control.tabIndex >= 0);
+                if (focusAdjacentNavigationTarget(controls, picker, 1)) event.preventDefault();
+            }}
             onChange={event => choice.onChange(event.currentTarget.value)}>
             {choice.allowDefault && <option value="">{choice.cliDefault ? `CLI default (${choice.cliDefault})` : "CLI default"}</option>}
             {choice.versions.map(version => <option key={version} value={version}>{version}</option>)}
@@ -805,20 +929,41 @@ function APIVersionPicker({ id, choice, disabled }: { id: string; choice: Versio
     </>;
 }
 
-function AnalyzerCatalogNotice({ catalog }: { catalog: CatalogStatus }) {
-    return catalog.error ? <>
-        <p className="cli-file-analysis-error" role="alert">{catalog.error}</p>
-        <button type="button" onClick={catalog.retry}>Retry analyzer list</button>
-    </> : <p className="cli-file-analysis-hint" role="status">Loading analyzers...</p>;
+function AnalyzerCatalogNotice({ catalog, analyzerButton, disabled }: {
+    catalog: CatalogStatus | undefined; analyzerButton: RefObject<HTMLButtonElement | null>; disabled: boolean;
+}) {
+    const retryButton = useRef<HTMLButtonElement>(null);
+    const [retrying, setRetrying] = useState(false);
+    useLayoutEffect(() => {
+        if (catalog || !retrying) return;
+        const retry = retryButton.current;
+        if (retry && retry.ownerDocument.activeElement === retry && retry.matches(":focus-visible")) {
+            analyzerButton.current?.focus({ preventScroll: true });
+        }
+        setRetrying(false);
+    }, [catalog, retrying, analyzerButton]);
+    if (disabled) return null;
+    return <>
+        {catalog?.error ? <p className="cli-file-analysis-error" role="alert">{catalog.error}</p> :
+            catalog && <p className="cli-file-analysis-hint" role="status">Loading analyzers...</p>}
+        {(catalog?.error || retrying) && <button ref={retryButton} type="button" aria-disabled={!catalog?.error || undefined}
+            onClick={() => {
+                if (!catalog?.error) return;
+                setRetrying(true);
+                catalog.retry();
+            }}>Retry analyzer list</button>}
+    </>;
 }
 
-function FileAnalysis({ file, analyzers, submission, disabled, onSubmit, fixedAnalyzer, filter, versionChoice, catalog }: {
+function FileAnalysis({ file, analyzers, submission, disabled, onSubmit, fixedAnalyzer, filter, versionChoice, catalog, cardRef, actionsRef }: {
     file: BatchFile; analyzers: string[]; submission: Submission | undefined; disabled: boolean;
     onSubmit: (action: AnalysisAction, analyzer: string, trigger: Element | null) => void;
     filter: AnalyzerFilter;
+    cardRef: RefObject<HTMLDivElement | null>; actionsRef: RefObject<HTMLDivElement | null>;
     fixedAnalyzer: string | undefined; versionChoice: VersionChoice | undefined; catalog: CatalogStatus | undefined;
 }) {
     const [choice, setChoice] = useState<string>();
+    const analyzerButton = useRef<HTMLButtonElement>(null);
     const analyzing = file.status === "analyzing" || submission?.status === "accepted";
     const submitting = submission?.status === "submitting";
     const checking = submission && submission.status !== "error" && submission.checking;
@@ -835,7 +980,8 @@ function FileAnalysis({ file, analyzers, submission, disabled, onSubmit, fixedAn
     const statusText = checking ? "Checking analysis status..." : analyzing ? "Analysis in progress"
         : failed ? "Analysis failed" : unconfirmed ? "Analysis status unknown" : undefined;
 
-    return <div className="cli-file-analysis-card">
+    return <div ref={cardRef} className="cli-file-analysis-card" role="group" aria-label="Analysis options"
+        tabIndex={-1} aria-keyshortcuts="ArrowLeft">
         <header className="cli-file-analysis-identity">
             <span className="cu-contents-entry-icon" data-icon={fileIcon} aria-hidden="true"><ViewerIcon name={fileIcon} /></span>
             <div>
@@ -843,56 +989,74 @@ function FileAnalysis({ file, analyzers, submission, disabled, onSubmit, fixedAn
                 {statusText && <p>{statusText}</p>}
             </div>
         </header>
-        {unconfirmed ? <div className="cli-file-analysis-recovery">
-            <p className="cli-file-analysis-error" role="alert">{file.message}</p>
-            <p className="cli-file-analysis-hint">{attempt?.token
-                ? "Check the original Azure operation without submitting the file again."
-                : "No original operation is available to check. The request might already have run, so Viewer will not resubmit it."}</p>
-            {submission?.status === "error" && <p className="cli-file-analysis-error" role="alert">{submission.message}</p>}
-            {attempt?.token && <div className="cli-file-analysis-actions">
-                <button type="button" disabled={disabled || analyzing || submitting}
-                    onClick={event => onSubmit("check-analysis", attempt.analyzerId, event.currentTarget)}>Check analysis status</button>
-            </div>}
-        </div> : <form onSubmit={event => {
+        <form className={unconfirmed ? "cli-file-analysis-recovery" : undefined} onSubmit={event => {
             event.preventDefault();
-            if (selected && !catalog && !disabled && !submitting && !analyzing) {
+            if (!unconfirmed && selected && !catalog && !disabled && !submitting && !analyzing) {
                 const focused = event.currentTarget.ownerDocument.activeElement;
                 onSubmit("analyze", selected, event.currentTarget.contains(focused) ? focused : null);
             }
         }}>
-            {failed && <p className="cli-file-analysis-error" role="alert">{file.message}</p>}
-            {versionChoice && !analyzing && <APIVersionPicker id="cli-file-api-version" choice={versionChoice}
-                disabled={disabled || submitting} />}
-            <label htmlFor="cli-file-analyzer">Analyzer</label>
-            <AnalyzerPicker id="cli-file-analyzer" analyzers={analyzers} value={selected} filter={filter}
-                disabled={disabled || submitting || analyzing || !!fixedAnalyzer || !!catalog}
-                placeholder={analyzing ? "Analysis started" : "Choose an analyzer"} onChange={setChoice} />
-            {catalog && <AnalyzerCatalogNotice catalog={catalog} />}
+            {unconfirmed ? <>
+                <p className="cli-file-analysis-error" role="alert">{file.message}</p>
+                <p className="cli-file-analysis-hint">{attempt?.token
+                    ? "Check the original Azure operation without submitting the file again."
+                    : "No original operation is available to check. The request might already have run, so Viewer will not resubmit it."}</p>
+            </> : <>
+                {failed && <p className="cli-file-analysis-error" role="alert">{file.message}</p>}
+                {versionChoice && !analyzing && <APIVersionPicker id="cli-file-api-version" choice={versionChoice}
+                    disabled={disabled || submitting} />}
+                <label htmlFor="cli-file-analyzer">Analyzer</label>
+                <AnalyzerPicker id="cli-file-analyzer" analyzers={analyzers} value={selected} filter={filter}
+                    buttonRef={analyzerButton} disabled={disabled || submitting || analyzing || !!fixedAnalyzer || !!catalog}
+                    placeholder={analyzing ? "Analysis started" : "Choose an analyzer"} onChange={setChoice} />
+                <AnalyzerCatalogNotice catalog={catalog} analyzerButton={analyzerButton} disabled={disabled} />
+            </>}
             {!analyzing && submission?.status === "error" &&
                 <p className="cli-file-analysis-error" role="alert">{submission.message}</p>}
             {failed && <p id="cli-retry-analysis-note" className="cli-file-analysis-hint">
                 Retrying starts another analysis and may incur Azure charges.
             </p>}
-            <div className="cli-file-analysis-actions">
-                <span role="status">{analyzing && (checking ? "Checking status\u2026" : "Analyzing\u2026")}</span>
-                {!analyzing && <button type="submit" disabled={disabled || !selected || submitting || !!catalog}
-                    aria-describedby={failed ? "cli-retry-analysis-note" : undefined}>
-                    {submitting ? "Submitting..." : failed ? "Retry analysis" : "Analyze file"}
-                </button>}
+            <div ref={actionsRef} className="cli-file-analysis-actions" role="group" aria-label="Analysis actions"
+                tabIndex={-1} aria-keyshortcuts="ArrowLeft" data-analysis-file={file.id}>
+                <span role="status">{analyzing || submitting
+                    ? checking ? "Checking status\u2026" : submitting ? "Submitting\u2026" : "Analyzing\u2026" : null}</span>
+                {unconfirmed ? attempt?.token && <button type="button" disabled={disabled || analyzing || submitting}
+                    aria-keyshortcuts="ArrowUp ArrowLeft"
+                    onClick={event => onSubmit("check-analysis", attempt.analyzerId, event.currentTarget)}>Check analysis status</button>
+                    : !analyzing && <button type="submit" disabled={disabled || !selected || submitting || !!catalog}
+                        aria-keyshortcuts="ArrowUp ArrowLeft"
+                        aria-describedby={failed ? "cli-retry-analysis-note" : undefined}>
+                        {submitting ? "Submitting..." : failed ? "Retry analysis" : "Analyze file"}
+                    </button>}
             </div>
-        </form>}
+        </form>
     </div>;
 }
 
-function DocumentViewer({ base, initial, theme, showThemeSetting = true, downloadURL, reanalyzing, reanalysisError }: {
+function DocumentViewer({ base, initial, theme, showThemeSetting = true, downloadURL, reanalyzing, reanalysisError,
+    resultsEntryRef, sourceEntryRef }: {
     base: URL; initial?: { data: unknown }; theme: ViewerThemePreference | undefined; showThemeSetting?: boolean;
     downloadURL?: string; reanalyzing?: boolean; reanalysisError?: string;
+    resultsEntryRef?: (entry: HTMLElement | null) => void;
+    sourceEntryRef?: (entry: HTMLElement | null) => void;
 }) {
     const [session, setSession] = useState<ViewerSession>();
     const [error, setError] = useState<string>();
     const [orderError, setOrderError] = useState<string>();
     const [orderStatus, setOrderStatus] = useState("");
     const [lineBreaksError, setLineBreaksError] = useState<string>();
+    const loadingEntry = useRef<HTMLParagraphElement>(null);
+    const transferLoadingFocus = useRef(false);
+    const attachLoadingEntry = useCallback((element: HTMLParagraphElement | null): void => {
+        loadingEntry.current = element;
+        resultsEntryRef?.(element);
+    }, [resultsEntryRef]);
+    const attachResult = useCallback((element: HTMLElement | null): void => {
+        resultsEntryRef?.(element);
+        if (!element || !transferLoadingFocus.current) return;
+        transferLoadingFocus.current = false;
+        if (element.ownerDocument.activeElement === element.ownerDocument.body) element.focus();
+    }, [resultsEntryRef]);
     const savingLineBreaks = useRef(false);
     const lifetime = useRef<AbortController | null>(null);
     const confirmedOrder = useRef<ViewerFieldOrder>({});
@@ -988,9 +1152,13 @@ function DocumentViewer({ base, initial, theme, showThemeSetting = true, downloa
             }
             if (controller.signal.aborted) return;
             confirmedOrder.current = fieldOrder ?? {};
+            transferLoadingFocus.current = loadingEntry.current?.matches(":focus") ?? false;
             setSession({ source, contentSources, result, labels, fieldOrder, fieldOrderUrl, lineBreaks, schemaUrl, warnings });
         })().catch((failure: unknown) => {
-            if (!controller.signal.aborted) setError(failure instanceof Error ? failure.message : String(failure));
+            if (!controller.signal.aborted) {
+                transferLoadingFocus.current = loadingEntry.current?.matches(":focus") ?? false;
+                setError(failure instanceof Error ? failure.message : String(failure));
+            }
         });
         return () => controller.abort();
     }, [base, initial]);
@@ -1053,13 +1221,16 @@ function DocumentViewer({ base, initial, theme, showThemeSetting = true, downloa
             <a href={downloadURL} download>Download JSON</a>
         </div>}
         <div className="cli-workspace">
-        {error ? <p role="alert">{error}</p> : session ? <>
+        {error ? <p role="alert" ref={attachResult} tabIndex={resultsEntryRef ? -1 : undefined}
+            className={resultsEntryRef ? "cli-document-entry" : undefined}>{error}</p> : session ? <>
             {session.warnings.map((warning, index) => <p role="alert" key={index}>{warning}</p>)}
             {orderError && <p role="alert">{orderError}</p>}
             {lineBreaksError && <p role="alert">{lineBreaksError}</p>}
             <span className="cu-visually-hidden" role="status">{orderStatus}</span>
             <ResultViewer source={session.source} result={session.result} labels={session.labels} reconcileSavedOrder
                 loadAnalyzerDefinition={loadAnalyzerDefinition} showThemeSetting={showThemeSetting}
+                sourceEntryRef={sourceEntryRef}
+                resultsEntryRef={resultsEntryRef ? attachResult : undefined}
                 {...(session.contentSources ? { contentSources: session.contentSources } : {})}
                 {...(session.lineBreaks ? { markdownLineBreaks: {
                     enabled: session.lineBreaks.enabled, ...(session.lineBreaks.url ? { onChange: changeLineBreaks } : {}),
@@ -1067,6 +1238,7 @@ function DocumentViewer({ base, initial, theme, showThemeSetting = true, downloa
                 {...(theme ? { theme } : {})}
                 {...(session.fieldOrder === undefined ? {} : { fieldOrder: session.fieldOrder })}
                 {...(session.fieldOrderUrl ? { onFieldOrderChange: changeOrder } : {})} />
-        </> : <p role="status">Loading source and saved data...</p>}
+        </> : <p role="status" ref={attachLoadingEntry} tabIndex={resultsEntryRef ? -1 : undefined}
+            className={resultsEntryRef ? "cli-document-entry" : undefined}>Loading source and saved data...</p>}
     </div></main>;
 }

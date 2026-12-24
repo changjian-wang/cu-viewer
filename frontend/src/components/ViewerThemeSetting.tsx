@@ -43,6 +43,7 @@ function ThemePanel({ id, preference, anchor, onClose }: {
     return <section id={id} className="cu-theme-panel" ref={panel} role="dialog" aria-labelledby={`${id}-title`} onKeyDown={onKeyDown}>
         <h2 id={`${id}-title`}>Theme</h2>
         {themeModes.map(mode => <button key={mode} type="button"
+            aria-keyshortcuts="ArrowUp ArrowDown"
             aria-pressed={preference.mode === mode} aria-disabled={!preference.onChange || undefined}
             onClick={() => preference.onChange?.(mode)}>
             {themeLabels[mode]}{preference.mode === mode && <ViewerIcon name="check" />}

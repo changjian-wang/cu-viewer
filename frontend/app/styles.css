@@ -16,6 +16,7 @@ body { font-family: "Segoe UI", sans-serif; color: #243145; background: #f4f5f7;
 .cli-batch-main > .cli-host { flex: 1; min-height: 0; height: auto; }
 .cli-session-disconnected { flex: none; margin: 0; padding: 8px 12px; font-size: 13px; line-height: 1.4;
     color: var(--files-unavailable); background: var(--files-bg); border-block-end: 1px solid var(--files-border); }
+.cli-session-disconnected:focus-visible { outline: 2px solid var(--files-accent); outline-offset: -2px; }
 .cli-batch[data-collapsed="true"] { grid-template-columns: 40px minmax(0, 1fr); }
 .cli-files { display: flex; flex-direction: column; min-height: 0; min-width: 0;
     background: var(--files-bg); color: var(--files-text); border-inline-end: 1px solid var(--files-border); }
@@ -85,12 +86,16 @@ body { font-family: "Segoe UI", sans-serif; color: #243145; background: #f4f5f7;
 .cli-on-demand-empty button:focus-visible, .cli-file-analysis-card button:focus-visible { outline: 2px solid var(--files-accent); outline-offset: 2px; }
 .cli-file-analysis-hint { margin: 0; min-height: 1.4em; }
 .cli-file-analysis-actions { display: flex; align-items: center; justify-content: flex-end; min-height: 32px; }
+.cli-file-analysis-card:focus-visible, .cli-file-analysis-actions:focus-visible,
+.cli-file-analysis-source:focus-visible, .cli-document-entry:focus-visible {
+    outline: 2px solid var(--files-accent); outline-offset: -2px;
+}
 .cli-file-analysis-actions [role="status"] { color: var(--files-muted); font-weight: 600; }
 .cli-file-analysis-card button { padding: var(--cli-text-button-padding); border: 0; background: var(--analysis-action);
     color: var(--files-accent); font-weight: 600; cursor: pointer; }
 .cli-on-demand-empty button:not(:disabled, [aria-disabled="true"]):hover,
-.cli-file-analysis-card button:not(:disabled):hover { filter: brightness(1.1); }
-.cli-file-analysis-card button:disabled { opacity: .6; cursor: default; }
+.cli-file-analysis-card button:not(:disabled, [aria-disabled="true"]):hover { filter: brightness(1.1); }
+.cli-file-analysis-card button:is(:disabled, [aria-disabled="true"]) { opacity: .6; cursor: default; }
 .cli-analyzer-picker { min-width: 0; }
 .cli-file-analysis-card button.cli-analyzer-trigger { display: flex; align-items: center; justify-content: space-between;
     gap: 8px; width: 100%; min-height: 36px; padding: 6px 9px; text-align: start; font-weight: 400;
@@ -123,7 +128,7 @@ body { font-family: "Segoe UI", sans-serif; color: #243145; background: #f4f5f7;
 .cli-analyzer-options > li[aria-selected="true"] { font-weight: 600; }
 .cli-analyzer-panel .cli-analyzer-empty { margin: 0; padding: 10px 8px 4px; color: var(--files-muted); }
 .cli-file-analysis-card .cli-file-analysis-error { margin: 0; color: var(--files-unavailable); overflow-wrap: anywhere; }
-.cli-file-analysis-recovery { display: grid; gap: 8px; }
+.cli-file-analysis-card .cli-file-analysis-recovery { gap: 8px; }
 .cli-change-analyzer { color: var(--files-text); width: min(400px, calc(100% - 32px)); max-block-size: calc(100% - 32px); }
 .cli-change-analyzer::backdrop { background: #11182780; }
 .cli-change-analyzer p { line-height: 1.5; overflow-wrap: anywhere; }

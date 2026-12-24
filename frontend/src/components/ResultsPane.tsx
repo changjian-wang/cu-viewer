@@ -22,6 +22,8 @@ import type { FieldsReviewState } from "./FieldsPane";
 import { ActionMenu } from "./ActionMenu";
 import { ValueDetails } from "./ValueActions";
 import { revealFieldTarget } from "../interaction/fieldNavigation";
+import { arrowDirection, focusAdjacentNavigationTarget, focusFirstTabStop, focusNavigationTarget, isUnmodifiedKey,
+    toggleDisclosureOnArrow } from "../interaction/keyboardNavigation";
 import { useMarkdownDocument } from "../markdown/client";
 import type { FieldComparison } from "../model/fieldComparison";
 import type { JsonPaneState } from "./JsonPane";
@@ -33,6 +35,8 @@ const ParagraphsPane = lazy(() => import("./ParagraphsPane").then(module => ({ d
 const FiguresPane = lazy(() => import("./FiguresPane").then(module => ({ default: module.FiguresPane })));
 const SignaturesPane = lazy(() => import("./SignaturesPane").then(module => ({ default: module.SignaturesPane })));
 const InfoPane = lazy(() => import("./InfoPane").then(module => ({ default: module.InfoPane })));
+const detailControls = "button[data-detail-group]:enabled, button[data-detail-id]";
+const infoControls = ".cu-info-expander, .cu-info-token-summary";
 
 interface ResultsPaneProps {
     result: unknown;
@@ -42,6 +46,8 @@ interface ResultsPaneProps {
     schemaOnlyField?: SchemaOnlyField | undefined;
     onSelectSchemaOnlyField?: (field: SchemaOnlyField) => void;
     tabs: readonly ResultTab[];
+    entryRef?: ((entry: HTMLElement | null) => void) | undefined;
+    onFocusSource?: () => boolean;
     jsonContext?: object;
     jsonSourceNavigation?: JsonSourceNavigation | undefined;
     hasLabels?: boolean;
@@ -118,6 +124,7 @@ export function ResultsPane(props: ResultsPaneProps) {
     const fieldSelectionForResult = useRef<CuField | null>(null);
     const { loadAnalyzerDefinition, contentIndex, linkedFieldRequest } = props;
     const schemaEntries = useMemo(() => new Map<number, SchemaEntry>(), [loadAnalyzerDefinition, props.result]);
+    const panel = useRef<HTMLDivElement>(null);
     const [, refreshSchema] = useReducer((version: number) => version + 1, 0);
     useEffect(() => () => {
         for (const entry of schemaEntries.values()) if (entry.status === "loading") entry.controller.abort();
@@ -145,7 +152,7 @@ export function ResultsPane(props: ResultsPaneProps) {
             }
         }
     }
-    const fetchAnalyzerConfig = (): void => {
+    const fetchAnalyzerConfig = (trigger: HTMLButtonElement): void => {
         const current = schemaEntries.get(contentIndex);
         if (!loadAnalyzerDefinition || current?.status === "loading" || current?.status === "ready") return;
         const controller = new AbortController();
@@ -153,6 +160,9 @@ export function ResultsPane(props: ResultsPaneProps) {
         refreshSchema();
         void loadAnalyzerDefinition(contentIndex, controller.signal).then(definition => {
             if (!controller.signal.aborted) {
+                if (trigger.ownerDocument.activeElement === trigger && trigger.matches(":focus-visible")) {
+                    panel.current?.focus({ preventScroll: true });
+                }
                 schemaEntries.set(contentIndex, { status: "ready", definition, viewState: initialJsonView() });
                 refreshSchema();
             }
@@ -201,7 +211,7 @@ export function ResultsPane(props: ResultsPaneProps) {
     }, [view, markdownClient, markdownPage]);
     const settings = props.preferences?.settings ?? localSettings;
     const restoringFocus = useRef(false);
-    const panel = useRef<HTMLDivElement>(null);
+    const pendingContentFocus = useRef<MutationObserver | null>(null);
     const scrollPositions = useMemo(() => new Map<string, { top: number; left: number }>(), [props.workflow.context]);
     const tableScroll = useMemo(() => new Map<string, number>(), [props.workflow.context]);
     const fieldsReveal = useRef<number | null>(null);
@@ -347,10 +357,52 @@ export function ResultsPane(props: ResultsPaneProps) {
         });
     });
     const panelId = `${tabBaseId}-panel`;
-    return <section className="cu-fields-pane" aria-label="Extraction results">
+    const cancelContentFocus = (): void => {
+        pendingContentFocus.current?.disconnect();
+        pendingContentFocus.current = null;
+    };
+    useEffect(() => cancelContentFocus, [view, props.workflow.context]);
+    const focusActiveTab = (): boolean => focusNavigationTarget(
+        panel.current?.parentElement?.querySelector<HTMLButtonElement>('[role="tab"][aria-selected="true"]'),
+    );
+    const leaveRows = (direction: -1 | 1): boolean => {
+        if (direction < 0) return focusActiveTab();
+        const footer = panel.current?.querySelector<HTMLElement>(".cu-fields-review-footer") ?? null;
+        return focusNavigationTarget(footer?.querySelector<HTMLInputElement>('input[type="search"]')) || focusFirstTabStop(footer);
+    };
+    const focusContent = (): boolean => {
+        cancelContentFocus();
+        const element = panel.current;
+        if (!element) return false;
+        const hasJsonTree = view === "result" || (view === "schema" && schema?.status === "ready");
+        const selector = view === "fields" ? ".cu-field-name" : view === "markdown" ? '[aria-label="Markdown content"]' :
+            hasJsonTree ? ".cu-json-toggle, .cu-json-tree > [role='treeitem'][tabindex]" : view === "info" ?
+                `${infoControls}, .cu-info-footer button` : detailControls;
+        const focusPreferred = (): boolean => focusNavigationTarget(element.querySelector<HTMLElement>(selector));
+        if (focusPreferred()) return true;
+        if ((hasJsonTree || view === "markdown" || view === "paragraphs" || view === "figures" || view === "signatures" || view === "info") &&
+            focusNavigationTarget(element)) {
+            const observer = new MutationObserver(() => {
+                if (element.ownerDocument.activeElement !== element || focusPreferred() ||
+                    element.querySelector(".cu-state.cu-error")) cancelContentFocus();
+            });
+            pendingContentFocus.current = observer;
+            observer.observe(element, { childList: true, subtree: true });
+            return true;
+        }
+        return focusFirstTabStop(element) || focusNavigationTarget(element);
+    };
+    return <section className="cu-fields-pane" aria-label="Extraction results" ref={props.entryRef}
+        tabIndex={props.entryRef ? -1 : undefined} aria-keyshortcuts={props.entryRef ? "ArrowLeft ArrowDown" : undefined}
+        onKeyDown={event => {
+            if (event.target === event.currentTarget && isUnmodifiedKey(event, "ArrowDown") && focusContent()) {
+                event.preventDefault();
+            }
+        }}>
         {props.contents.length > 1 && <ContentsPicker contents={props.contents} index={props.contentIndex}
             hasPreview={props.hasContentPreview} onChange={props.onContentChange} />}
-        <ResultTabs tabs={tabs} view={view} baseId={tabBaseId} panelId={panelId} onViewChange={changeView} />
+        <ResultTabs tabs={tabs} view={view} baseId={tabBaseId} panelId={panelId} onViewChange={changeView}
+            onFocusSource={props.onFocusSource} onFocusContent={focusContent} />
         <span className="cu-visually-hidden" role="status" aria-atomic="true">
             <span key={selectionStatus.request}>{selectionText}</span>
         </span>
@@ -362,6 +414,43 @@ export function ResultsPane(props: ResultsPaneProps) {
             tabIndex={0}
             className="cu-result-panel"
             ref={panel}
+            onBlur={event => {
+                if (event.target === event.currentTarget) cancelContentFocus();
+            }}
+            onKeyDown={event => {
+                const { target, currentTarget } = event;
+                if (event.defaultPrevented || !(target instanceof HTMLElement) || !currentTarget.contains(target) ||
+                    target.closest('dialog, [role="dialog"], [role="menu"]')) return;
+                const button = target instanceof HTMLButtonElement ? target : null;
+                const toolbar = button?.closest(".cu-fields-review-footer, .cu-markdown-toolbar, .cu-result-pagination");
+                const rowSelector = target.matches(detailControls) ? detailControls :
+                    view === "info" && target.matches(infoControls) ? infoControls : null;
+                if (button?.matches("[data-detail-group], .cu-info-expander") && toggleDisclosureOnArrow(event, button)) return;
+                const vertical = arrowDirection(event, "vertical");
+                if (vertical) {
+                    const up = vertical < 0;
+                    if ((target === currentTarget && (up ? focusActiveTab() : focusContent())) ||
+                        (rowSelector && (focusAdjacentNavigationTarget(currentTarget.querySelectorAll<HTMLElement>(rowSelector), target, vertical) ||
+                            leaveRows(vertical))) ||
+                        (up && (toolbar || target.matches(".cu-issues > summary, .cu-table-scope button, .cu-state button") ||
+                            (view === "markdown" && target.matches('[aria-label="Markdown content"]') && target.scrollTop <= 0)) &&
+                            focusActiveTab())) event.preventDefault();
+                    return;
+                }
+                const horizontal = arrowDirection(event, "horizontal");
+                if (toolbar && horizontal && focusAdjacentNavigationTarget(
+                    [...toolbar.querySelectorAll<HTMLElement>("button, input, select")].filter(control => !control.closest('[role="dialog"]')),
+                    target, horizontal,
+                )) { event.preventDefault(); return; }
+                if ((view !== "paragraphs" && view !== "figures") || event.defaultPrevented ||
+                    event.nativeEvent.isComposing || event.altKey || event.shiftKey ||
+                    !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "f" ||
+                    (event.target instanceof Element && event.target.closest('[role="dialog"]'))) return;
+                const search = event.currentTarget.querySelector<HTMLInputElement>('input[type="search"]');
+                if (!search) return;
+                event.preventDefault();
+                search.focus();
+            }}
             onScrollCapture={event => {
                 if (view === "result" || view === "schema" || !(event.target instanceof HTMLElement)) return;
                 const elements = [...event.currentTarget.querySelectorAll(".cu-fields-scroll, .cu-rich-result-scroll, .cu-table-scroll")];
@@ -394,6 +483,7 @@ export function ResultsPane(props: ResultsPaneProps) {
                     fieldSelectionForResult.current = field;
                     props.onSelect(field);
                 }}
+                onLeaveRows={leaveRows}
                 restoringFocus={restoringFocus} tableScroll={tableScroll} selectionRequest={props.selectionRequest ?? null} handledReveal={fieldsReveal}
                 sourceSelection={Boolean(props.sourceSelection || props.sourceTableSelection || linkedFieldRequest)} tableLocation={props.tableLocation ?? null}
                 tableSelection={props.sourceTableSelection ?? false} tableScope={props.tableScope ?? null}
@@ -407,7 +497,7 @@ export function ResultsPane(props: ResultsPaneProps) {
                 pageIndex={markdownPage}
                 onPageChange={page => setMarkdownChoice({ context: props.workflow.context, page })} />}
             {view === "result" && <Suspense fallback={<div className="cu-state" role="status">Loading Result view…</div>}>
-                <JsonPane value={props.result} viewState={jsonState} sourceNavigation={props.jsonSourceNavigation}
+                <JsonPane value={props.result} viewState={jsonState} sourceNavigation={props.jsonSourceNavigation} onLeaveRows={leaveRows}
                     fieldPath={linkedFieldRequest !== undefined && extracted ? resultFieldValuePath(extracted) :
                         jsonFieldReveal?.context === props.workflow.context && jsonFieldReveal.field === props.selected ?
                             jsonFieldReveal.path : undefined}
@@ -423,7 +513,7 @@ export function ResultsPane(props: ResultsPaneProps) {
             {view === "schema" && (schema?.status === "ready" ? <>
                 {schemaNotice && <div className="cu-json-location-status" role="status">{schemaNotice}</div>}
                 <Suspense fallback={<div className="cu-state" role="status">Loading Config view…</div>}>
-                    <JsonPane key={contentIndex} value={schema.definition} viewState={schema.viewState} schema
+                    <JsonPane key={contentIndex} value={schema.definition} viewState={schema.viewState} schema onLeaveRows={leaveRows}
                         fieldPath={schemaPath} fieldRequest={linkedFieldRequest}
                         fieldActions={schemaFields ? { label: "Select schema field", paths: schemaFields.byDefinition,
                             select: selectSchemaField } : undefined} />
@@ -431,7 +521,8 @@ export function ResultsPane(props: ResultsPaneProps) {
             </> : <div className="cu-state">
                 {schema?.status === "error" && <p role="alert">{schema.message}</p>}
                 {schema?.status === "loading" && <p role="status">Loading analyzer configuration…</p>}
-                <button type="button" onClick={fetchAnalyzerConfig} disabled={schema?.status === "loading"}>
+                <button type="button" onClick={event => fetchAnalyzerConfig(event.currentTarget)}
+                    aria-disabled={schema?.status === "loading" || undefined}>
                     {props.content?.fields.length ? "Extract schema" : "Get Analyzer Configuration"}
                 </button>
             </div>)}
