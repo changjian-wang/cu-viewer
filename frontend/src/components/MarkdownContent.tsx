@@ -289,7 +289,7 @@ function VirtualFlow({ client, flow, nested, showLineBreaks }: {
     });
     const blocks = useBlocks(client, ids);
     const byId = new Map(blocks?.map(block => [block.id, block]));
-    return <div ref={scroll} className={nested ? "cu-markdown-cell-scroll" : "cu-rich-result-scroll"}
+    return <div className="cu-reader-frame"><div ref={scroll} className={nested ? "cu-markdown-cell-scroll" : "cu-rich-result-scroll"}
         role="region" aria-label={nested ? "Long Markdown cell content" : "Markdown content"} tabIndex={0}
         data-markdown-flow={flow.id}>
         {!nested && locatorRef && <div ref={locatorRef} />}
@@ -311,7 +311,7 @@ function VirtualFlow({ client, flow, nested, showLineBreaks }: {
                 })}
             </div>
         </article>
-    </div>;
+    </div></div>;
 }
 
 export const MarkdownFlow = memo(function MarkdownFlow({ client, flow, nested = false, showLineBreaks = false }: {
@@ -320,13 +320,15 @@ export const MarkdownFlow = memo(function MarkdownFlow({ client, flow, nested = 
     const locatorRef = useContext(MarkdownLinkingContext);
     if (flow.virtual) return <VirtualFlow client={client} flow={flow} nested={nested} showLineBreaks={showLineBreaks} />;
     return nested ? <StaticFlow client={client} flow={flow} /> :
-        <div className="cu-rich-result-scroll" data-markdown-flow={flow.id}
-            tabIndex={locatorRef ? 0 : -1} role="region" aria-label="Markdown content">
-            {locatorRef && <div ref={locatorRef} />}
-            <article className="cu-markdown" data-show-line-breaks={showLineBreaks ? "" : undefined}
-                onCopy={copyMarkdown}>
-                <StaticFlow client={client} flow={flow} />
-            </article>
+        <div className="cu-reader-frame">
+            <div className="cu-rich-result-scroll" data-markdown-flow={flow.id}
+                tabIndex={locatorRef ? 0 : -1} role="region" aria-label="Markdown content">
+                {locatorRef && <div ref={locatorRef} />}
+                <article className="cu-markdown" data-show-line-breaks={showLineBreaks ? "" : undefined}
+                    onCopy={copyMarkdown}>
+                    <StaticFlow client={client} flow={flow} />
+                </article>
+            </div>
         </div>;
 });
 
@@ -425,7 +427,7 @@ function TableViewport({ client, table }: { client: MarkdownDocumentClient; tabl
         <MarkdownHtml client={client} nodes={clippedCells(cells, row, start, end, columnStart, columnEnd, left, right)} />;
     return <>
         {table.captionFlow && <CellFlow client={client} id={table.captionFlow} />}
-        <div ref={scroll} className="cu-markdown-table-scroll cu-markdown-virtual-table" tabIndex={0}
+        <div className="cu-reader-frame cu-markdown-table-frame"><div ref={scroll} className="cu-markdown-table-scroll cu-markdown-virtual-table" tabIndex={0}
             role="region" aria-label="Scrollable Markdown table" data-markdown-table={table.id}
             style={{ height: Math.max(80, Math.min(480, (table.rows + table.headers) * 36 + 2)) }}>
             <table aria-label={table.continued ? "Markdown table (continued)" : "Markdown table"}
@@ -454,7 +456,7 @@ function TableViewport({ client, table }: { client: MarkdownDocumentClient; tabl
                         style={{ height: after, padding: 0, border: 0 }} /></tr>}
                 </tbody>
             </table>
-        </div>
+        </div></div>
     </>;
 }
 

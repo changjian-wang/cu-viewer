@@ -35,12 +35,12 @@ export function VirtualText({ text, label, className, viewportRef, renderText, r
         if (index < count - 1 && reveal.offset >= textBoundary(text, (index + 1) * MARKDOWN_FRAGMENT_CHARACTERS)) index++;
         virtualizer.scrollToIndex(index, { align: "start" });
     }, [reveal, count, text, scroll, virtualizer]);
-    return <div ref={scroll} className="cu-rich-result-scroll" role="region" aria-label={label} tabIndex={0}>
+    return <div className="cu-reader-frame"><div ref={scroll} className="cu-rich-result-scroll" role="region" aria-label={label} tabIndex={0}>
         {count === 1 ? <pre className={className}>{content(0)}</pre> :
             <div className="cu-virtual-text-space" style={{ height: virtualizer.getTotalSize() }}>
                 {virtualizer.getVirtualItems().map(item => <pre key={item.index} ref={virtualizer.measureElement}
                     data-index={item.index} className={`${className} cu-virtual-text-block`}
                     style={{ transform: `translateY(${item.start}px)` }}>{content(item.index)}</pre>)}
             </div>}
-    </div>;
+    </div></div>;
 }

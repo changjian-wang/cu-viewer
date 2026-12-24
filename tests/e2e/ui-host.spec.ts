@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { expect, test } from "@playwright/test";
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { inspectJson } from "../../frontend/src/model/resultLimits";
 import { contrast, expandField, openFieldsSettings, ready, screenshotPixels, selectContent, selectResultView, tabTo } from "./viewerAssertions";
 import { reviewPdf, standardFontPdf } from "./pdfFixtures";
@@ -419,6 +419,85 @@ test("CLI paints all four sides of the focused PDF and result frames above their
             }
         }
     }
+});
+
+async function expectCompleteFocusOutline(page: Page, target: Locator, color: readonly number[], inset = 0): Promise<void> {
+    await expect(target).toBeFocused();
+    const box = await target.boundingBox(), viewport = page.viewportSize();
+    if (!box || !viewport) throw new Error("Cannot measure the focused control.");
+    const left = Math.floor(box.x) + inset, right = Math.floor(box.x + box.width) - inset;
+    const top = Math.floor(box.y) + inset, bottom = Math.floor(box.y + box.height) - inset;
+    const edges = [
+        ["top", true, { x: left + 8, y: top - 1, width: right - left - 16, height: 4 }],
+        ["right", false, { x: right - 3, y: top + 8, width: 4, height: bottom - top - 16 }],
+        ["bottom", true, { x: left + 8, y: bottom - 3, width: right - left - 16, height: 4 }],
+        ["left", false, { x: left - 1, y: top + 8, width: 4, height: bottom - top - 16 }],
+    ] as const;
+    for (const [edge, horizontal, clip] of edges) {
+        const x = Math.max(0, clip.x), y = Math.max(0, clip.y);
+        const { data, width, height } = await screenshotPixels(page, { x, y,
+            width: Math.min(viewport.width, clip.x + clip.width) - x, height: Math.min(viewport.height, clip.y + clip.height) - y });
+        const solid = Array.from({ length: horizontal ? height : width }, (_, index) => index).filter(lane =>
+            Array.from({ length: horizontal ? width : height }, (_, offset) =>
+                (horizontal ? lane * width + offset : offset * width + lane) * 4)
+                .every(pixel => color.every((channel, index) => data[pixel + index] === channel)));
+        expect(solid, `${edge} has exactly two uninterrupted focus pixels`).toHaveLength(2);
+        expect(solid[1]).toBe(solid[0]! + 1);
+    }
+}
+
+test.describe("CLI focus outline painting", () => {
+    test.use({ deviceScaleFactor: 1 });
+
+    test("CLI paints even focus outlines on file rows, active tabs and text readers", async ({ page }) => {
+        await page.route("**/frontend/app/session.json", route => route.fulfill({ json: {
+            files: Array.from({ length: 42 }, (_, index) => ({
+                id: String(index + 1), name: index === 0 ? "audit.pdf" : `file-${index + 1}.pdf`, directory: "", status: "ready",
+            })),
+        } }));
+        await page.route("**/frontend/app/documents/*/session.json", route => route.fulfill({ json: {
+            source: "./source/audit.pdf", name: "audit.pdf", result: { status: "Succeeded", result: {
+                apiVersion: "2025-11-01", contents: [{
+                    kind: "document", markdown: "# Synthetic document", fields: { Alpha: text("first") },
+                }],
+            }, auditNote: "Keyboard test line. ".repeat(220) },
+        } }));
+        await page.route("**/frontend/app/documents/*/source/audit.pdf", route => route.fulfill({
+            contentType: "application/pdf", body: reviewPdf(),
+        }));
+        await page.goto(cli);
+        await ready(page);
+        for (const [theme, fileColor, tabColor, readerColor] of [
+            ["light", [92, 56, 159], [0, 120, 212], [55, 111, 172]],
+            ["dark", [209, 186, 255], [137, 186, 255], [137, 186, 255]],
+        ] as const) {
+            await page.emulateMedia({ colorScheme: theme });
+            await expect(page.locator(".cu-viewer")).toHaveAttribute("data-cu-theme", theme);
+            const first = page.getByRole("button", { name: "audit.pdf", exact: true });
+            await tabTo(page, first);
+            await expectCompleteFocusOutline(page, first, fileColor);
+            await page.keyboard.press("End");
+            await expectCompleteFocusOutline(page, page.getByRole("button", { name: "file-42.pdf", exact: true }), fileColor);
+            await expect(first).toHaveAttribute("aria-current", "true");
+            await page.keyboard.press("Home");
+            await page.keyboard.press("ArrowRight");
+            await page.keyboard.press("ArrowRight");
+            const fields = page.getByRole("tab", { name: "Fields", exact: true });
+            await expectCompleteFocusOutline(page, fields, tabColor, 2);
+            await page.keyboard.press("ArrowRight");
+            await page.keyboard.press("ArrowDown");
+            await expectCompleteFocusOutline(page, page.getByRole("region", { name: "Markdown content", exact: true }), readerColor);
+            await page.keyboard.press("ArrowUp");
+            await page.keyboard.press("End");
+            const full = page.getByRole("button", { name: "View full text for /auditNote", exact: true });
+            await tabTo(page, full);
+            await page.keyboard.press("Enter");
+            const reader = page.getByRole("region", { name: "Full JSON string", exact: true });
+            await expectCompleteFocusOutline(page, reader, readerColor);
+            await page.keyboard.press("Escape");
+            await expect(full).toBeFocused();
+        }
+    });
 });
 
 test("CLI keyboard can jump to a matched source region across pages and back to the field value", async ({ page }) => {
