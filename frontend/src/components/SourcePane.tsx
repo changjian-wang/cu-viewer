@@ -38,6 +38,7 @@ interface SourcePaneProps {
     onPreviewSettled?: (() => void) | undefined;
     entryRef?: ((element: HTMLElement | null) => void) | undefined;
     entryShortcuts?: string | undefined;
+    onFocusResults?: (() => boolean) | undefined;
     content: CuContent | undefined;
     labelContent?: CuContent | undefined;
     pageNumber: number;
@@ -897,6 +898,7 @@ export function SourcePane(props: SourcePaneProps) {
             compactLegend={props.unlabeledPdfFields}
             comparisonAvailable={Boolean(props.comparison?.comparable)}
             settings={props.settings} onSettings={props.onSettings} onControlFocus={captureControlFocus} theme={props.theme}
+            onFocusResults={props.onFocusResults}
             onFocusAbove={button => (button === firstToolbarButton() && focusNavigationTarget(sourceControls().at(-1))) ||
                 focusNavigationTarget(entry.current)}>
             <SourceDocumentControls source={props.source} pageNumber={pageNumber} zoom={zoom}

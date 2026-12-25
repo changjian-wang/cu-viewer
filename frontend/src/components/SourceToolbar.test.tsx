@@ -45,6 +45,23 @@ it("offers Theme directly in the labels-only toolbar without confidence settings
     expect(within(toolbar).queryByRole("button", { name: /(?:Viewer|Source) settings/ })).toBeNull();
 });
 
+it("hands off after the last usable toolbar button when Source settings is absent", () => {
+    const onFocusResults = vi.fn(() => true);
+    render(<SourceToolbar {...toolbarProps()} showLegend={false} showSettings={false} onFocusResults={onFocusResults}>
+        <button type="button">Rotate</button>
+        <button type="button">Other source action</button>
+        <button type="button" disabled>Unavailable source action</button>
+    </SourceToolbar>);
+    const rotate = screen.getByRole("button", { name: "Rotate" });
+    const last = screen.getByRole("button", { name: "Other source action" });
+    rotate.focus();
+    fireEvent.keyDown(rotate, { key: "ArrowRight" });
+    expect(document.activeElement).toBe(last);
+    expect(onFocusResults).not.toHaveBeenCalled();
+    fireEvent.keyDown(last, { key: "ArrowRight" });
+    expect(onFocusResults).toHaveBeenCalledOnce();
+});
+
 describe("source file information", () => {
     it.each([
         ["pdf", "report.pdf", "PDF \u00b7 4 pages", "filePdf"],

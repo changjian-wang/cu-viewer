@@ -10,7 +10,8 @@ import { getFileIconName, ViewerIcon } from "./ViewerIcon";
 import { ViewerThemeSetting } from "./ViewerThemeSetting";
 
 export function SourceToolbar({ source, toolbarRef, settings, summaryId, onSettings, onControlFocus, children, showLegend,
-    showSettings = true, labelMode = false, fieldReview = false, comparisonAvailable = false, compactLegend = false, theme, onFocusAbove }: {
+    showSettings = true, labelMode = false, fieldReview = false, comparisonAvailable = false, compactLegend = false, theme,
+    onFocusAbove, onFocusResults }: {
     labelMode?: boolean;
     fieldReview?: boolean;
     comparisonAvailable?: boolean;
@@ -23,6 +24,7 @@ export function SourceToolbar({ source, toolbarRef, settings, summaryId, onSetti
     summaryId: string;
     onControlFocus: (target?: HTMLElement) => void;
     onFocusAbove?: (button: HTMLButtonElement) => boolean;
+    onFocusResults?: (() => boolean) | undefined;
     children?: ReactNode;
 }) {
     const id = useId();
@@ -50,11 +52,15 @@ export function SourceToolbar({ source, toolbarRef, settings, summaryId, onSetti
                 const direction = arrowDirection(event, "horizontal");
                 const closedZoom = direction && target instanceof HTMLSelectElement && target.matches(".cu-zoom-select") &&
                     canDetectSelectOpen() && !target.matches(":open");
-                if ((button && isUnmodifiedKey(event, "ArrowUp") && onFocusAbove?.(target)) ||
-                    (direction && (button || closedZoom) && focusAdjacentNavigationTarget(
-                        [...currentTarget.querySelectorAll<HTMLElement>("button, input, select")]
-                            .filter(control => !control.closest('[role="dialog"]')), target, direction,
-                    ))) event.preventDefault();
+                if (button && isUnmodifiedKey(event, "ArrowUp") && onFocusAbove?.(target)) {
+                    event.preventDefault();
+                    return;
+                }
+                if (!direction || (!button && !closedZoom)) return;
+                const controls = [...currentTarget.querySelectorAll<HTMLElement>("button, input, select")]
+                    .filter(control => !control.closest('[role="dialog"]'));
+                if (focusAdjacentNavigationTarget(controls, target, direction) ||
+                    (direction > 0 && button && !overlay && onFocusResults?.())) event.preventDefault();
             }}>
             <div className="cu-source-identity">
                 {theme && <ViewerThemeSetting preference={theme} onOpen={() => setOverlay(null)} />}

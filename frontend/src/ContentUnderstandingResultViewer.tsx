@@ -606,6 +606,9 @@ export function ResultViewer(props: Omit<ContentUnderstandingResultViewerProps, 
         </section> : <SourcePane
             key={sourceInstance.key}
             entryRef={attachSourceEntry} entryShortcuts={sourceEntryShortcuts}
+            onFocusResults={awaitingAnalysis ? undefined : () => focusNavigationTarget(
+                viewer.current?.querySelector<HTMLButtonElement>('.cu-result-tablist > [role="tab"][aria-selected="true"]'),
+            )}
             source={source} loading={!matchingSource} error={matchingSource?.error ?? null}
             onPreviewSettled={awaitingAnalysis ? onPreviewSettled : undefined}
             content={content} labelContent={boundLabels ? labelData.model?.content : undefined}
