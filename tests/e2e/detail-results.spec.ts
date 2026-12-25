@@ -413,7 +413,11 @@ test("Paragraphs toolbar matches Fields and searches and navigates matching para
     await expect(position).toHaveText("\u2014 / 0 paragraphs");
     await expect(toolbar.getByRole("button", { name: "Next paragraph", exact: true })).toBeDisabled();
     await expect(toolbar.getByRole("button", { name: "Previous paragraph", exact: true })).toBeDisabled();
-    await pane.getByRole("button", { name: "Clear search", exact: true }).click();
+    await page.keyboard.press("Shift+Tab");
+    await expect(pane.getByRole("button", { name: "Clear search", exact: true })).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(search).toBeFocused();
+    await expect(search).toHaveValue("");
     await expect(list.getByRole("button", { name: "Expand Page 1", exact: true })).toHaveAttribute("aria-expanded", "false");
     await expect(list.getByRole("button", { name: "Select Paragraph 1", exact: true })).toHaveCount(0);
     await expect(position).toHaveText("3 / 3 paragraphs");
@@ -834,7 +838,12 @@ test("Figures groups, search and navigation retain real previews and consume sou
     await expect(previousFigure).toBeFocused();
     await expect(pane.getByLabel("Current figure position")).toHaveText("1 / 1 figures");
     await expect(page.getByRole("combobox", { name: "Zoom", exact: true })).toHaveValue("125");
-    await search.fill("");
+    await search.fill("no matching figure");
+    await page.keyboard.press("Shift+Tab");
+    await expect(pane.getByRole("button", { name: "Clear search", exact: true })).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(search).toBeFocused();
+    await expect(search).toHaveValue("");
     await pane.getByRole("button", { name: "Figures settings", exact: true }).click();
     await pane.getByRole("button", { name: "Collapse all pages", exact: true }).click();
     await expect(pane.getByRole("button", { name: /^Select Figure / })).toHaveCount(0);

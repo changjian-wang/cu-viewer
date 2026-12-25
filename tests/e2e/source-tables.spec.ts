@@ -1,7 +1,7 @@
 import { resolve } from "node:path";
 import { expect, test } from "@playwright/test";
 import type { Locator, Page } from "@playwright/test";
-import { checkPolygon, ready, rotateSource } from "./viewerAssertions";
+import { checkPolygon, ready, rotateSource, tabTo } from "./viewerAssertions";
 import { alive, trackSourceResources } from "./sourceResources";
 import { croppedRotatedPdf } from "./pdfFixtures";
 
@@ -55,6 +55,33 @@ test.beforeEach(async ({ page }) => {
     await trackSourceResources(page);
     await page.goto("/");
     await ready(page);
+});
+
+test("PDF evidence arrows connect the viewport, tables, source regions and toolbar", async ({ page }) => {
+    const viewport = page.getByRole("group", { name: "Source viewport", exact: true });
+    const tables = page.getByTestId("source-tables").getByRole("button");
+    const regions = page.getByTestId("result-overlay").getByRole("button");
+    const firstToolbarButton = page.getByRole("group", { name: "Source document toolbar", exact: true })
+        .getByRole("button").and(page.locator("button:enabled")).first();
+    await tabTo(page, viewport);
+    await page.keyboard.press("Tab");
+    await expect(tables.first()).toBeFocused();
+    await page.keyboard.press("ArrowUp");
+    await expect(viewport).toBeFocused();
+
+    await tables.last().focus();
+    await page.keyboard.press("ArrowDown");
+    await expect(regions.first()).toBeFocused();
+    await expect(regions.first()).toBeInViewport();
+    await page.keyboard.press("ArrowUp");
+    await expect(tables.last()).toBeFocused();
+
+    await regions.last().focus();
+    await page.keyboard.press("ArrowDown");
+    await expect(firstToolbarButton).toBeFocused();
+    await page.keyboard.press("ArrowUp");
+    await expect(regions.last()).toBeFocused();
+    await expect(page.getByTestId("source-overlay")).toHaveCount(0);
 });
 
 test("UI-38 real PDF table blanks locate PONumber without another table grid or source movement", async ({ page }) => {

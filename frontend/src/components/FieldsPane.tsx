@@ -87,6 +87,7 @@ function StandardFieldsPane(props: FieldsPaneProps) {
                 field.needsSourceReview ? ` · ${SOURCE_REVIEW_DESCRIPTION}` : ""}`;
     };
     const viewport = useRef<HTMLDivElement>(null);
+    const searchInput = useRef<HTMLInputElement>(null);
     const nameButtons = useRef(new Map<string, HTMLButtonElement>());
     const pendingFocus = useRef<{ id: string; force: boolean } | null>(null);
     const emphasis = useRef<Animation[]>([]);
@@ -115,6 +116,15 @@ function StandardFieldsPane(props: FieldsPaneProps) {
     const filtering = Boolean(review.query.trim());
     const navigation = useMemo(() => orderedVisibleFields(fields, props.order, visible, filtering ? visible : review.expanded),
         [fields, props.order, visible, filtering, review.expanded]);
+    const tabStop = useMemo(() => {
+        let fallback = navigation[0]?.id;
+        if (review.focused === null) return fallback;
+        for (const { id } of navigation) {
+            if (review.focused === id) return id;
+            if (review.focused.startsWith(`${id}/`)) fallback = id;
+        }
+        return fallback;
+    }, [navigation, review.focused]);
     const currentIndex = navigation.findIndex(field => field.id === props.selected?.id ||
         (!filtering && isFieldGroup(field) && !review.expanded.has(field.id) && props.selected?.id.startsWith(`${field.id}/`)));
     const reorderReason = props.resetOrderDisabledReason ?? (filtering ? "Clear search and filters to reorder fields." : null);
@@ -275,7 +285,7 @@ function StandardFieldsPane(props: FieldsPaneProps) {
                 field.needsSourceReview ? SOURCE_REVIEW_DESCRIPTION : undefined}
             aria-pressed={props.selected?.id === field.id} data-review-focus={matches.has(field.id) ? field.id : undefined}
             data-field-value-focus={field.id}
-            tabIndex={review.focused === field.id ? 0 : -1}
+            tabIndex={tabStop === field.id ? 0 : -1}
             ref={button => { if (button) nameButtons.current.set(field.id, button); else nameButtons.current.delete(field.id); }}
             onKeyDown={event => onFieldKey(event, field)} onClick={() => props.onSelect(field)}>{value(field, true)}</button>
         <ValueMenuTrigger field={field} workflow={props.workflow} menuId={props.menuId} onOpen={props.onMenu} />
@@ -405,7 +415,7 @@ function StandardFieldsPane(props: FieldsPaneProps) {
                         aria-pressed={group ? undefined : props.selected?.id === field.id}
                         aria-expanded={group && field.children.length ? open : undefined}
                         aria-label={name} title={field.needsSourceReview ? `${fieldLabel(field)} — ${SOURCE_REVIEW_DESCRIPTION}` : fieldLabel(field)}
-                        tabIndex={review.focused === field.id || (!review.focused && depth === 0 && sorted[0] === field) ? 0 : -1}
+                        tabIndex={tabStop === field.id ? 0 : -1}
                         ref={button => { if (button) nameButtons.current.set(field.id, button); else nameButtons.current.delete(field.id); }}
                         onFocus={() => setFocus(field.id)} onKeyDown={event => onFieldKey(event, field)}
                         onClick={() => group ? expand() : props.onSelect(field)}>
@@ -443,7 +453,7 @@ function StandardFieldsPane(props: FieldsPaneProps) {
                 <button type="button" className="cu-text-button" aria-label="Show all fields" disabled={!props.onShowAllFields}
                     title={props.onShowAllFields ? undefined : "Scope exit is unavailable in this host."} onClick={() => {
                     props.onShowAllFields?.();
-                    viewport.current?.closest(".cu-result-panel")?.querySelector<HTMLInputElement>('input[type="search"]')?.focus({ preventScroll: true });
+                    searchInput.current?.focus({ preventScroll: true });
                 }}>Show all</button>
         </div>}
         <div className="cu-fields-scroll" ref={viewport} onKeyDown={event => navigateFieldOnArrow(event, chooseNext)}>
@@ -461,6 +471,7 @@ function StandardFieldsPane(props: FieldsPaneProps) {
                 <p>{props.labelMode ? "The local label file has no fields." : "This content has no extracted fields. Original table data remains available in Result."}</p></div> :
             matches.size === 0 && <div className="cu-state"><h2>{props.labelMode ? "No matching labels" : "No matching fields"}</h2><p>No values match the current search and filters.</p>
                 <button type="button" onClick={() => {
+                    searchInput.current?.focus({ preventScroll: true });
                     props.setReview(current => ({ ...current, query: "" }));
                 }}>Clear filters</button></div>}
         </div>
@@ -477,7 +488,8 @@ function StandardFieldsPane(props: FieldsPaneProps) {
             }
         }}>
             <label className="cu-search-box" title={props.labelMode ? "Search label names or values" : "Search field names or values"}><ViewerIcon name="search" />
-                <input type="search" aria-label={props.labelMode ? "Search labels or values" : "Search fields or values"}
+                <input ref={searchInput} type="search" aria-label={props.labelMode ? "Search labels or values" : "Search fields or values"}
+                    aria-keyshortcuts={review.query ? undefined : "ArrowUp"}
                     placeholder={props.labelMode ? "Search label names or values..." : "Search field names or values..."} value={review.query}
                     onChange={event => props.setReview(current => ({ ...current, query: event.target.value }))} /></label>
             <div className="cu-field-navigation" role="group" aria-label={props.labelMode ? "Label navigation" : "Field navigation"}>

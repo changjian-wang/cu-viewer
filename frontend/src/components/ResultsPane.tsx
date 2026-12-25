@@ -429,6 +429,18 @@ export function ResultsPane(props: ResultsPaneProps) {
                 const vertical = arrowDirection(event, "vertical");
                 if (vertical) {
                     const up = vertical < 0;
+                    if (up && target instanceof HTMLInputElement && target.type === "search" &&
+                        !target.value && target.closest(".cu-fields-review-footer")) {
+                        const rows = currentTarget.querySelectorAll<HTMLElement>(isFieldView(view) ?
+                            ".cu-fields-scroll [data-review-focus]" : detailControls);
+                        const last = rows[rows.length - 1];
+                        if (last && focusNavigationTarget(last)) {
+                            const scroll = last.closest<HTMLElement>(".cu-fields-scroll");
+                            if (scroll) revealFieldTarget(last, scroll);
+                            event.preventDefault();
+                        } else if (focusActiveTab()) event.preventDefault();
+                        return;
+                    }
                     if ((target === currentTarget && (up ? focusActiveTab() : focusContent())) ||
                         (rowSelector && (focusAdjacentNavigationTarget(currentTarget.querySelectorAll<HTMLElement>(rowSelector), target, vertical) ||
                             leaveRows(vertical))) ||

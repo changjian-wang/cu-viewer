@@ -108,10 +108,12 @@ describe("responsive result tabs", () => {
         fireEvent.keyDown(screen.getByRole("tab", { name: "Fields" }), { key: "End" });
         const config = screen.getByRole("tab", { name: "Config" });
         fireEvent.keyDown(config, { key: "ArrowRight" });
-        expect(document.activeElement).toBe(config);
         const more = screen.getByRole("button", { name: "More result views" });
-        more.focus();
+        expect(document.activeElement).toBe(more);
         fireEvent.keyDown(more, { key: "ArrowLeft" });
+        expect(document.activeElement).toBe(config);
+        resize(668);
+        fireEvent.keyDown(config, { key: "ArrowRight" });
         expect(document.activeElement).toBe(config);
         fireEvent.keyDown(config, { key: "Home" });
         fireEvent.keyDown(screen.getByRole("tab", { name: "Fields" }), { key: "ArrowLeft" });

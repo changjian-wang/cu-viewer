@@ -739,6 +739,41 @@ test("real root and nested drags reindex the same selected field and Reset Field
     await expect(position).toHaveText("4 / 12 fields");
 });
 
+test("Fields retains a keyboard entry after filtering or collapsing hides the last focused row", async ({ page }) => {
+    await loadOrderedFields(page);
+    const button = (name: string) => page.getByRole("button", { name, exact: true });
+    const last = button("Last"), group = button("Group");
+    const search = page.getByRole("searchbox", { name: "Search fields or values", exact: true });
+    await tabTo(page, button("Alpha"));
+    await page.keyboard.press("Enter");
+    await search.fill("Last");
+    await page.keyboard.press("ArrowUp");
+    await expect(search).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
+    await expect(last).toBeFocused();
+    await expect(last).toHaveAttribute("aria-pressed", "false");
+    await page.keyboard.press("Tab");
+    await expect(search).toBeFocused();
+    await search.clear();
+    await expect(button("Alpha")).toHaveAttribute("aria-pressed", "true");
+    await page.keyboard.press("ArrowUp");
+    await expect(last).toBeFocused();
+
+    await group.press("ArrowRight");
+    await page.keyboard.press("ArrowDown");
+    const child = button("Select value of Group / A");
+    await expect(child).toBeFocused();
+    await (await openFieldsSettings(page)).getByRole("button", { name: "Collapse all object fields", exact: true }).press("Enter");
+    await expect(group).toHaveAttribute("aria-expanded", "false");
+    await expect(child).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await tabTo(page, search);
+    await page.keyboard.press("Shift+Tab");
+    await expect(group).toBeFocused();
+    await page.keyboard.press("ArrowRight");
+    await expect(child).toHaveAttribute("aria-pressed", "true");
+});
+
 test("search navigation includes visible matching-path groups without persisting temporary expansion", async ({ page }) => {
     await loadOrderedFields(page);
     const position = page.locator(".cu-field-navigation > span");

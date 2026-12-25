@@ -39,7 +39,9 @@ for (const focus of ["pointer", "keyboard"] as const) {
         await expect(box).toHaveCSS("border-color", "rgb(55, 111, 172)");
         await expect(box).toHaveCSS("border-top-width", "1px");
         await expect(box).toHaveCSS("border-radius", "5px");
-        await expect(box).toHaveCSS("outline", "rgb(55, 111, 172) solid 2px");
+        await expect(box).toHaveCSS("outline-color", "rgb(55, 111, 172)");
+        await expect(box).toHaveCSS("outline-style", "solid");
+        await expect(box).toHaveCSS("outline-width", "2px");
         await expect(box).toHaveCSS("outline-offset", "-2px");
         await expect(box).toHaveCSS("box-shadow", "none");
         expect(await box.boundingBox()).toEqual(boxBounds);
@@ -47,7 +49,11 @@ for (const focus of ["pointer", "keyboard"] as const) {
 
         await search.fill("no-such-value");
         await expect(page.getByRole("heading", { name: "No matching fields", exact: true })).toBeVisible();
-        await search.fill("");
+        await page.keyboard.press("Shift+Tab");
+        await expect(page.getByRole("button", { name: "Clear filters", exact: true })).toBeFocused();
+        await page.keyboard.press("Enter");
+        await expect(search).toBeFocused();
+        await expect(search).toHaveValue("");
         await page.mouse.move(0, 0);
         await search.press("Tab");
         const navigation = page.getByRole("button", { name: "Previous field", exact: true });

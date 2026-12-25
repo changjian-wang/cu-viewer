@@ -19,6 +19,7 @@ export function ComparisonFieldsPane(props: FieldsPaneProps & { comparison: Fiel
     const comparable = comparison.comparable;
     const id = useId();
     const viewport = useRef<HTMLDivElement>(null);
+    const searchInput = useRef<HTMLInputElement>(null);
     const settingsButton = useRef<HTMLButtonElement>(null);
     const [settingsOpen, setSettingsOpen] = useState(false);
     const [choice, setChoice] = useState<{ context: object; filter: ComparisonFilter }>({ context: props.workflow.context, filter: "all" });
@@ -289,12 +290,17 @@ export function ComparisonFieldsPane(props: FieldsPaneProps & { comparison: Fiel
                 <tbody>{rows}</tbody>
             </table>
             {!navigation.length && <div className="cu-state"><h2>No matching fields</h2><p>No values match the current search and status filter.</p>
-                <button type="button" onClick={() => { props.setReview(current => ({ ...current, query: "" })); toggleFilter(filter); }}>Clear filters</button></div>}
+                <button type="button" onClick={() => {
+                    searchInput.current?.focus({ preventScroll: true });
+                    props.setReview(current => ({ ...current, query: "" }));
+                    toggleFilter(filter);
+                }}>Clear filters</button></div>}
         </div>
         {notice && <div className="cu-fields-status" role="status">{notice}</div>}
         <footer className="cu-fields-review-footer cu-aligned-search-footer" role="group" aria-label="Fields toolbar">
-            <label className="cu-search-box"><ViewerIcon name="search" /><input type="search"
+            <label className="cu-search-box"><ViewerIcon name="search" /><input ref={searchInput} type="search"
                 aria-label={comparable ? "Search field names, label values or extracted values" : "Search labels or values"}
+                aria-keyshortcuts={review.query ? undefined : "ArrowUp"}
                 placeholder={comparable ? "Search field name, label value or extracted value..." : "Search label names or values..."}
                 title={comparable ? "Search field name, label value or extracted value" : "Search label names or values"}
                 value={review.query} onChange={event => props.setReview(current => ({ ...current, query: event.target.value }))} /></label>

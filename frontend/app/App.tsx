@@ -1,17 +1,19 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode, RefObject } from "react";
 import { ResultViewer } from "../src/ContentUnderstandingResultViewer";
-import { AnalyzerPicker } from "./AnalyzerPicker";
-import type { AnalyzerFilter } from "./AnalyzerPicker";
+import { AnalyzerPicker, APIVersionPicker } from "./AnalyzerPicker";
+import type { AnalyzerFilter, VersionChoice } from "./AnalyzerPicker";
 import { ActionMenu } from "../src/components/ActionMenu";
 import { getFileIconName, ViewerIcon } from "../src/components/ViewerIcon";
 import { ViewerThemeSetting } from "../src/components/ViewerThemeSetting";
 import type { ViewerFieldOrder } from "../src";
 import { validateFieldOrder } from "../src/interaction/reviewFields";
-import { arrowDirection, canDetectSelectOpen, focusAdjacentNavigationTarget, focusFirstTabStop, focusNavigationTarget, focusPanelOnArrow,
+import { arrowDirection, focusAdjacentNavigationTarget, focusFirstTabStop, focusNavigationTarget, focusPanelOnArrow,
     isUnmodifiedKey, keepDialogTabFocus } from "../src/interaction/keyboardNavigation";
 import { isViewerThemeMode, useViewerTheme, ViewerColorSchemeContext } from "../src/interaction/viewerTheme";
 import type { ViewerThemeMode, ViewerThemePreference } from "../src/interaction/viewerTheme";
+
+const sessionDisconnectedMessage = "Viewer disconnected. Reopen it from the CLI.";
 
 interface ViewerSession {
     source: string | null;
@@ -55,8 +57,6 @@ type BatchEntry = { kind: "batch"; files: BatchFile[]; analyzers?: string[]; onD
     apiVersions?: string[]; defaultApiVersion?: string };
 type AnalyzerCatalog = { requested: string; apiVersion: string; analyzers: string[] };
 type CatalogStatus = { error: string | undefined; retry: () => void };
-type VersionChoice = { value: string; versions: readonly string[]; cliDefault: string | undefined; allowDefault: boolean;
-    onChange: (version: string) => void };
 type SessionEntry = { kind: "document"; data: unknown } | BatchEntry;
 type HostedTheme = { mode: ViewerThemeMode; url?: string; error?: string };
 type Submission = { status: "submitting" | "accepted"; analyzer: string; token: string | undefined; checking: boolean } |
@@ -572,7 +572,7 @@ function BatchViewer({ initial, base, theme }: { initial: BatchEntry; base: URL;
                 event.preventDefault();
             } else if (action && isUnmodifiedKey(event, "ArrowUp") &&
                 (focusNavigationTarget(analysisCard.current?.querySelector<HTMLButtonElement>(".cli-analyzer-trigger")) ||
-                    focusNavigationTarget(analysisCard.current?.querySelector<HTMLSelectElement>("select")) ||
+                    focusNavigationTarget(analysisCard.current?.querySelector<HTMLButtonElement>(".cli-api-version-trigger")) ||
                     focusNavigationTarget(analysisCard.current))) {
                 event.preventDefault();
             } else if (atNotice && isUnmodifiedKey(event, "ArrowDown") &&
@@ -753,7 +753,7 @@ function BatchViewer({ initial, base, theme }: { initial: BatchEntry; base: URL;
         <div className="cli-batch-main">
             {disconnected && <p ref={disconnectedNotice} className="cli-session-disconnected" role="alert" tabIndex={-1}
                 aria-keyshortcuts="ArrowLeft ArrowDown">
-                Viewer disconnected. Reopen it from the CLI.
+                {sessionDisconnectedMessage}
             </p>}
             {!active || !documentBase ? <main className="cli-host" data-cu-theme-mode={mode}>
                 <div className="cli-workspace cli-on-demand-empty">
@@ -797,7 +797,7 @@ function BatchViewer({ initial, base, theme }: { initial: BatchEntry; base: URL;
         {analyzerChange && <ChangeAnalyzerDialog target={analyzerChange} base={base}
             analyzers={(analyzers ?? []).filter(id => id !== analyzerChange.analyzerId)}
             filter={analyzerFilter} versionChoice={versionChoice} apiVersion={selectedVersion} catalog={catalogStatus}
-            disabled={disconnected} onClose={() => setAnalyzerChange(undefined)} />}
+            disconnected={disconnected} onClose={() => setAnalyzerChange(undefined)} />}
     </div>;
 }
 
@@ -811,13 +811,15 @@ function FileResultMenu({ anchor, mode, onClose, onChange }: {
     </ViewerColorSchemeContext.Provider>;
 }
 
-function ChangeAnalyzerDialog({ target, base, analyzers, filter, versionChoice, apiVersion, catalog, disabled, onClose }: {
+function ChangeAnalyzerDialog({ target, base, analyzers, filter, versionChoice, apiVersion, catalog, disconnected, onClose }: {
     target: ChangeAnalyzerTarget; base: URL; analyzers: string[]; filter: AnalyzerFilter;
     versionChoice: VersionChoice | undefined; apiVersion: string | undefined; catalog: CatalogStatus | undefined;
-    disabled: boolean; onClose: () => void;
+    disconnected: boolean; onClose: () => void;
 }) {
     const dialog = useRef<HTMLDialogElement>(null);
     const analyzerButton = useRef<HTMLButtonElement>(null);
+    const submitButton = useRef<HTMLButtonElement>(null);
+    const disconnectedNotice = useRef<HTMLParagraphElement>(null);
     const inFlight = useRef(false);
     const [choice, setChoice] = useState("");
     const [submitting, setSubmitting] = useState(false);
@@ -835,6 +837,12 @@ function ChangeAnalyzerDialog({ target, base, analyzers, filter, versionChoice, 
             if (target.anchor.isConnected) target.anchor.focus({ preventScroll: true });
         };
     }, [target.anchor]);
+    useLayoutEffect(() => {
+        const element = dialog.current;
+        if (!disconnected || !element?.open) return;
+        const active = element.ownerDocument.activeElement;
+        if (!element.contains(active) || active === element || active?.matches(":disabled")) disconnectedNotice.current?.focus();
+    }, [disconnected]);
     return <dialog ref={dialog} className="cli-file-analysis-card cli-change-analyzer" aria-labelledby="cli-change-analyzer-title"
         aria-describedby="cli-change-analyzer-note" onKeyDown={event => {
             keepDialogTabFocus(event);
@@ -848,8 +856,9 @@ function ChangeAnalyzerDialog({ target, base, analyzers, filter, versionChoice, 
         <p id="cli-change-analyzer-note">Running another analysis may incur Azure charges. The current result stays available until a new one is ready.</p>
         <form onSubmit={event => {
             event.preventDefault();
-            if (!selected || disabled || catalog || inFlight.current) return;
+            if (!selected || disconnected || catalog || inFlight.current) return;
             inFlight.current = true;
+            submitButton.current?.focus({ preventScroll: true });
             setSubmitting(true);
             setError(undefined);
             void requestFileAnalysis(new URL(`documents/${target.fileId}/reanalyze`, base), selected, target.token, apiVersion)
@@ -859,15 +868,19 @@ function ChangeAnalyzerDialog({ target, base, analyzers, filter, versionChoice, 
                     setError(failure instanceof Error ? failure.message : String(failure));
                 });
         }}>
-            {versionChoice && <APIVersionPicker id="cli-change-api-version" choice={versionChoice} disabled={disabled || submitting} />}
+            {versionChoice && <APIVersionPicker id="cli-change-api-version" choice={versionChoice} disabled={disconnected || submitting} />}
             <label htmlFor="cli-change-analyzer-select">New analyzer</label>
             <AnalyzerPicker id="cli-change-analyzer-select" analyzers={analyzers} value={selected}
-                filter={filter} buttonRef={analyzerButton} disabled={disabled || submitting || !!catalog} onChange={setChoice} />
-            <AnalyzerCatalogNotice catalog={catalog} analyzerButton={analyzerButton} disabled={disabled} />
+                filter={filter} buttonRef={analyzerButton} disabled={disconnected || submitting || !!catalog} onChange={setChoice} />
+            <AnalyzerCatalogNotice catalog={catalog} analyzerButton={analyzerButton} disabled={disconnected} />
             {error && <p className="cli-file-analysis-error" role="alert">{error}</p>}
+            {disconnected && <p ref={disconnectedNotice} className="cli-session-disconnected" role="alert" tabIndex={0}>
+                {sessionDisconnectedMessage}
+            </p>}
             <div className="cli-file-analysis-actions">
                 <button type="button" className="cli-change-analyzer-cancel" disabled={submitting} onClick={onClose}>Cancel</button>
-                <button type="submit" disabled={!selected || disabled || submitting || !!catalog}>
+                <button ref={submitButton} type="submit" disabled={!selected || disconnected || !!catalog}
+                    aria-disabled={submitting || undefined}>
                     {submitting ? "Submitting..." : "Reanalyze file"}
                 </button>
             </div>
@@ -907,28 +920,6 @@ function PendingFileViewer({ base, previewUrl, mode, children, sourceEntryRef }:
     </div>;
 }
 
-function APIVersionPicker({ id, choice, disabled }: { id: string; choice: VersionChoice; disabled: boolean }) {
-    const canDetectOpen = canDetectSelectOpen();
-    return <>
-        <label htmlFor={id}>API version</label>
-        <select id={id} className="cli-api-version-select" value={choice.value}
-            disabled={disabled || (!choice.allowDefault && choice.versions.length === 1)}
-            aria-description={canDetectOpen ? "With the list closed, press Down at the last version to move to the next control." : undefined}
-            onKeyDown={event => {
-                const picker = event.currentTarget;
-                if (!canDetectOpen || !isUnmodifiedKey(event, "ArrowDown") || picker.matches(":open") ||
-                    picker.selectedIndex < 0 || picker.selectedIndex !== picker.options.length - 1) return;
-                const controls = [...(picker.form?.querySelectorAll<HTMLSelectElement | HTMLButtonElement>("select, button") ?? [])]
-                    .filter(control => control.tabIndex >= 0);
-                if (focusAdjacentNavigationTarget(controls, picker, 1)) event.preventDefault();
-            }}
-            onChange={event => choice.onChange(event.currentTarget.value)}>
-            {choice.allowDefault && <option value="">{choice.cliDefault ? `CLI default (${choice.cliDefault})` : "CLI default"}</option>}
-            {choice.versions.map(version => <option key={version} value={version}>{version}</option>)}
-        </select>
-    </>;
-}
-
 function AnalyzerCatalogNotice({ catalog, analyzerButton, disabled }: {
     catalog: CatalogStatus | undefined; analyzerButton: RefObject<HTMLButtonElement | null>; disabled: boolean;
 }) {
@@ -963,6 +954,7 @@ function FileAnalysis({ file, analyzers, submission, disabled, onSubmit, fixedAn
     fixedAnalyzer: string | undefined; versionChoice: VersionChoice | undefined; catalog: CatalogStatus | undefined;
 }) {
     const [choice, setChoice] = useState<string>();
+    const versionButton = useRef<HTMLButtonElement>(null);
     const analyzerButton = useRef<HTMLButtonElement>(null);
     const analyzing = file.status === "analyzing" || submission?.status === "accepted";
     const submitting = submission?.status === "submitting";
@@ -1004,10 +996,11 @@ function FileAnalysis({ file, analyzers, submission, disabled, onSubmit, fixedAn
             </> : <>
                 {failed && <p className="cli-file-analysis-error" role="alert">{file.message}</p>}
                 {versionChoice && !analyzing && <APIVersionPicker id="cli-file-api-version" choice={versionChoice}
-                    disabled={disabled || submitting} />}
+                    buttonRef={versionButton} disabled={disabled || submitting} />}
                 <label htmlFor="cli-file-analyzer">Analyzer</label>
                 <AnalyzerPicker id="cli-file-analyzer" analyzers={analyzers} value={selected} filter={filter}
                     buttonRef={analyzerButton} disabled={disabled || submitting || analyzing || !!fixedAnalyzer || !!catalog}
+                    onFocusAbove={() => focusNavigationTarget(versionButton.current)}
                     placeholder={analyzing ? "Analysis started" : "Choose an analyzer"} onChange={setChoice} />
                 <AnalyzerCatalogNotice catalog={catalog} analyzerButton={analyzerButton} disabled={disabled} />
             </>}

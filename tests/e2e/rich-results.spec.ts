@@ -3,7 +3,7 @@ import { expect, test } from "@playwright/test";
 import type { Locator, Page } from "@playwright/test";
 import { MAX_JSON_CHARACTERS, MAX_JSON_VALUES } from "../../frontend/src/components/JsonPane";
 import { MARKDOWN_STATIC_CHARACTERS } from "../../frontend/src/components/MarkdownPane";
-import { contrast, expandField, ready, rotateSource, selectContent } from "./viewerAssertions";
+import { contrast, expandField, ready, rotateSource, selectContent, tabTo } from "./viewerAssertions";
 
 const amountId = "/contents/0/fields/AmountDue/valueObject/Amount";
 const verifyProductScreenshots = process.env.CU_VERIFY_PRODUCT_SCREENSHOTS !== "false";
@@ -1352,6 +1352,8 @@ test("Markdown search navigates rendered occurrences, follows the source only on
     await matchNumber.press("Enter");
     await expect(status).toHaveText("3 / 4");
     await expect(words).toHaveCount(0);
+    const pin = pane.getByRole("button", { name: "Locate current match in source and pin highlight", exact: true });
+    await expect(pin).toHaveCount(0);
     await expect(pageNumber).toHaveValue("2");
     await next.click();
     await expect(status).toHaveText("4 / 4");
@@ -1394,6 +1396,30 @@ test("Markdown search navigates rendered occurrences, follows the source only on
     await expect.poll(() => painted("active")).toEqual([]);
     await expect.poll(() => painted("passive")).toEqual([]);
     await expect(words).toHaveCount(0);
+
+    await page.setViewportSize({ width: 1030, height: 900 });
+    await search.fill("alpha beta");
+    await expect(status).toHaveText("1 / 4");
+    await page.getByRole("button", { name: "Next page", exact: true }).click();
+    await expect(pageNumber).toHaveValue("2");
+    await tabTo(page, pin);
+    await page.keyboard.press("Space");
+    const clearLocation = pane.getByRole("button", { name: "Clear location", exact: true });
+    await expect(clearLocation).toBeFocused();
+    await expect(pageNumber).toHaveValue("1");
+    const pinned = page.getByTestId("markdown-source-overlay").locator('polygon[data-markdown-source="pinned"]');
+    await expect(pinned).toHaveCount(2);
+    await expect(words).toHaveCount(0);
+    await expect(search).toHaveValue("alpha beta");
+    const toolbar = pane.getByRole("group", { name: "Markdown toolbar", exact: true });
+    expect(await toolbar.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
+    await search.press("Escape");
+    await expect(search).toHaveValue("");
+    await expect(pinned).toHaveCount(2);
+    await tabTo(page, clearLocation);
+    await page.keyboard.press("Enter");
+    await expect(pinned).toHaveCount(0);
+    await expect(pane.getByRole("button", { name: "Markdown settings", exact: true })).toBeFocused();
 });
 
 test("Markdown search opens only disclosures hiding the active match", async ({ page }) => {

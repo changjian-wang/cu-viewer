@@ -10,7 +10,7 @@ import { getFileIconName, ViewerIcon } from "./ViewerIcon";
 import { ViewerThemeSetting } from "./ViewerThemeSetting";
 
 export function SourceToolbar({ source, toolbarRef, settings, summaryId, onSettings, onControlFocus, children, showLegend,
-    showSettings = true, labelMode = false, fieldReview = false, comparisonAvailable = false, compactLegend = false, theme, onFocusEntry }: {
+    showSettings = true, labelMode = false, fieldReview = false, comparisonAvailable = false, compactLegend = false, theme, onFocusAbove }: {
     labelMode?: boolean;
     fieldReview?: boolean;
     comparisonAvailable?: boolean;
@@ -22,7 +22,7 @@ export function SourceToolbar({ source, toolbarRef, settings, summaryId, onSetti
     toolbarRef: RefObject<HTMLElement | null>; settings: ReviewSettings; onSettings: (settings: ReviewSettings) => void;
     summaryId: string;
     onControlFocus: (target?: HTMLElement) => void;
-    onFocusEntry?: () => boolean;
+    onFocusAbove?: (button: HTMLButtonElement) => boolean;
     children?: ReactNode;
 }) {
     const id = useId();
@@ -50,7 +50,7 @@ export function SourceToolbar({ source, toolbarRef, settings, summaryId, onSetti
                 const direction = arrowDirection(event, "horizontal");
                 const closedZoom = direction && target instanceof HTMLSelectElement && target.matches(".cu-zoom-select") &&
                     canDetectSelectOpen() && !target.matches(":open");
-                if ((button && isUnmodifiedKey(event, "ArrowUp") && onFocusEntry?.()) ||
+                if ((button && isUnmodifiedKey(event, "ArrowUp") && onFocusAbove?.(target)) ||
                     (direction && (button || closedZoom) && focusAdjacentNavigationTarget(
                         [...currentTarget.querySelectorAll<HTMLElement>("button, input, select")]
                             .filter(control => !control.closest('[role="dialog"]')), target, direction,

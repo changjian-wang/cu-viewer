@@ -91,13 +91,17 @@ test("keyboard operates overflow items, dismissal and every tab with correct foc
     await pane.getByRole("menuitem", { name: "Info", exact: true }).press("Enter");
     const metadata = pane.getByRole("tab", { name: "Info", exact: true });
     await expect(metadata).toBeFocused();
+    await page.keyboard.press("ArrowRight");
+    await expect(more).toBeFocused();
+    await page.keyboard.press("ArrowLeft");
+    await expect(metadata).toBeFocused();
     await expect(pane.locator('[role="tab"][tabindex="0"]')).toHaveCount(1);
     await metadata.press("End");
     const result = pane.getByRole("tab", { name: "Result", exact: true });
     await expect(result).toBeFocused();
     await expect(pane.getByRole("tree", { name: "Original Analyze result JSON" })).toBeVisible();
-    await result.press("ArrowRight");
-    await expect(pane.getByRole("tab", { name: "Fields", exact: true })).toBeFocused();
+    await page.keyboard.press("ArrowRight");
+    await expect(more).toBeFocused();
     await more.press("ArrowUp");
     await expect(pane.getByRole("menuitem").last()).toBeFocused();
     await page.keyboard.press("Tab");
@@ -107,6 +111,15 @@ test("keyboard operates overflow items, dismissal and every tab with correct foc
     await pane.getByRole("menuitem", { name: "Info", exact: true }).press("Space");
     await expect(pane.getByRole("tab", { name: "Info", exact: true })).toBeFocused();
     await expect(pane.getByRole("table", { name: "Result information", exact: true })).toHaveCount(1);
+    await page.keyboard.press("ArrowRight");
+    await expect(more).toBeFocused();
+    await setResultsWidth(page, 800);
+    await expect(more).toHaveCount(0);
+    await expect(metadata).toBeFocused();
+    await page.keyboard.press("End");
+    await expect(result).toBeFocused();
+    await page.keyboard.press("ArrowRight");
+    await expect(result).toBeFocused();
 });
 
 test("container resizing uses the exact fit threshold without a window resize and retains selection", async ({ page }) => {

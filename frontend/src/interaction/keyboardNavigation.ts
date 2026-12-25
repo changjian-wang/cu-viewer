@@ -35,7 +35,7 @@ export function focusFirstTabStop(container: ParentNode | null): boolean {
     return false;
 }
 
-export function focusAdjacentNavigationTarget(controls: ArrayLike<HTMLElement>, origin: Element, direction: -1 | 1): boolean {
+export function focusAdjacentNavigationTarget(controls: ArrayLike<HTMLElement | SVGElement>, origin: Element, direction: -1 | 1): boolean {
     const items = Array.from(controls);
     const index = items.findIndex(control => control === origin);
     if (index === -1) return false;

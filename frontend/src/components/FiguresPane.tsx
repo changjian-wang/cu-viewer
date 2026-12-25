@@ -19,6 +19,7 @@ export function FiguresPane({ figures, content, source, selected, hovered, onHov
 }) {
     const baseId = useId();
     const viewport = useRef<HTMLDivElement>(null);
+    const searchInput = useRef<HTMLInputElement>(null);
     const localReveal = useRef<number | null>(null);
     const handledReveal = parentReveal ?? localReveal;
     const emphasis = useRef<Animation | null>(null);
@@ -171,7 +172,10 @@ export function FiguresPane({ figures, content, source, selected, hovered, onHov
         </ul>
         {filtering && !navigation.length && <div className="cu-state"><h2>No matching figures</h2>
             <p>No figures match the current search.</p>
-            <button type="button" onClick={() => setSearch({ figures, query: "" })}>Clear search</button>
+            <button type="button" onClick={() => {
+                searchInput.current?.focus({ preventScroll: true });
+                setSearch({ figures, query: "" });
+            }}>Clear search</button>
         </div>}
     </div>
         {hiddenSelection && <div className="cu-fields-status" role="status">The selected figure is hidden by the current search.</div>}
@@ -181,7 +185,8 @@ export function FiguresPane({ figures, content, source, selected, hovered, onHov
             }
         }}>
             <label className="cu-search-box" title="Search figure names, IDs, types, captions, descriptions or footnotes (Ctrl+F or Command+F)">
-                <ViewerIcon name="search" /><input type="search" aria-label="Search figures" aria-keyshortcuts="Control+F Meta+F"
+                <ViewerIcon name="search" /><input ref={searchInput} type="search" aria-label="Search figures"
+                    aria-keyshortcuts={query ? "Control+F Meta+F" : "Control+F Meta+F ArrowUp"}
                     placeholder="Search figures..." value={query}
                     onChange={event => setSearch({ figures, query: event.target.value })} />
             </label>

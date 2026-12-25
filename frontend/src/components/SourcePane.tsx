@@ -6,6 +6,7 @@ import type { LoadedSource } from "../source/source";
 import { hasSourcePage, unavailableSourcePageMessage } from "../source/source";
 import type { CuContent, CuField, CuPoint, CuRegion } from "../model/types";
 import type { JsonSourceTarget, SourceLocationTarget } from "../model/jsonSources";
+import { sameMarkdownRanges } from "../model/markdownSources";
 import type { indexMarkdownSourceText, MarkdownSourceHover, MarkdownSourceTarget } from "../model/markdownSources";
 import { fieldLabel, fieldRegions, isFieldGroup } from "../interaction/interaction";
 import type { ReviewSettings } from "../interaction/reviewFields";
@@ -21,9 +22,10 @@ import type { SourceRenderStatus } from "../source/useSourceRendering";
 import { SourceToolbar } from "./SourceToolbar";
 import { SourceDocumentControls } from "./SourceDocumentControls";
 import { ViewerIcon } from "./ViewerIcon";
-import { focusNavigationTarget, isUnmodifiedKey } from "../interaction/keyboardNavigation";
+import { arrowDirection, focusAdjacentNavigationTarget, focusNavigationTarget, isUnmodifiedKey } from "../interaction/keyboardNavigation";
 
 const spanGroupPadding = 4;
+const sourceRegionControls = ".cu-source-tables > polygon, .cu-source-regions > polygon";
 
 interface SourcePaneProps {
     comparison?: FieldComparison | undefined;
@@ -138,6 +140,7 @@ export function SourcePane(props: SourcePaneProps) {
     const temporaryPage = pageNumber !== props.pageNumber;
     const markdownPinned = props.markdownPinned;
     const markdownSearch = props.markdownSearch;
+    const searchCoveredByPin = markdownPinned && markdownSearch && sameMarkdownRanges(markdownPinned.ranges, markdownSearch.ranges);
     const markdownPreview = props.markdownPreview === markdownPinned ? null : props.markdownPreview;
     const markdownTarget = markdownPreview ?? markdownPinned;
     const [previewPan, setPreviewPan] = useState<{ frame: typeof layerFrame; target: JsonSourceTarget; position: CuPoint } | null>(null);
@@ -632,6 +635,10 @@ export function SourcePane(props: SourcePaneProps) {
     };
     const fitDocument = (value: "page" | "width"): void => { resetView(); setFit(value); };
     const rotateDocument = (): void => { resetView(); setRotation(value => (value + 90) % 360); };
+    const sourceControls = () => [...(renderedPage.current?.querySelectorAll<SVGPolygonElement>(sourceRegionControls) ?? [])];
+    const firstToolbarButton = () => toolbar.current?.querySelector<HTMLButtonElement>(
+        'button:not(:disabled, [aria-disabled="true"], [tabindex="-1"])',
+    );
     const viewport = (
         <div className="cu-document-container" ref={container} role="group" aria-label="Source viewport"
             aria-describedby={`${sourceId}-summary ${sourceId}-pan-help`} aria-disabled={!ready} tabIndex={ready ? 0 : -1}
@@ -642,7 +649,14 @@ export function SourcePane(props: SourcePaneProps) {
                     if (drag.current.moved) movePaper(drag.current.pan);
                     drag.current = null; return;
                 }
-                if (!ready || event.target !== event.currentTarget) return;
+                if (!ready) return;
+                if (event.target instanceof SVGPolygonElement && event.target.matches(sourceRegionControls)) {
+                    const direction = arrowDirection(event, "vertical");
+                    if (direction && (focusAdjacentNavigationTarget(sourceControls(), event.target, direction) ||
+                        focusNavigationTarget(direction < 0 ? container.current : firstToolbarButton()))) event.preventDefault();
+                    return;
+                }
+                if (event.target !== event.currentTarget) return;
                 if (!["Control", "Meta", "Shift", "Alt"].includes(event.key)) zoomAnchor.current = null;
                 const offset = event.key === "ArrowLeft" ? { x: -40, y: 0 } : event.key === "ArrowRight" ? { x: 40, y: 0 } :
                     event.key === "ArrowUp" ? { x: 0, y: -40 } : event.key === "ArrowDown" ? { x: 0, y: 40 } : undefined;
@@ -718,15 +732,12 @@ export function SourcePane(props: SourcePaneProps) {
                         {background.tables.map((table, index) => <polygon key={table.key} data-table-id={table.field.id}
                             data-region-index={table.regionIndex} points={table.polygon.map(point => `${point.x},${point.y}`).join(" ")}
                             role="button" aria-label={`Locate ${table.field.name} in results`}
+                            aria-keyshortcuts="ArrowUp ArrowDown"
                             tabIndex={index === 0 ? 0 : -1} fill="transparent" stroke="none"
                             onFocus={props.onDismissPreview}
                             onKeyDown={event => {
                                 if (event.key === "Enter" || event.key === " ") {
                                     event.preventDefault(); props.onSelectTable(table.field, table.regionIndex);
-                                } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-                                    event.preventDefault();
-                                    const next = event.key === "ArrowDown" ? event.currentTarget.nextElementSibling : event.currentTarget.previousElementSibling;
-                                    if (next instanceof SVGPolygonElement) next.focus({ preventScroll: true });
                                 }
                             }} />)}
                     </svg>}
@@ -744,7 +755,7 @@ export function SourcePane(props: SourcePaneProps) {
                         {background.outlines.map((outline, index) => <polygon key={outline.key} data-outline-id={outline.field.id}
                             data-region-index={outline.regionIndex}
                             role="button" aria-label={`Select source of ${fieldLabel(outline.field)}, region ${outline.regionIndex + 1}`}
-                            aria-keyshortcuts="Shift+ArrowRight"
+                            aria-keyshortcuts="ArrowUp ArrowDown Shift+ArrowRight"
                             aria-describedby={props.active?.id === outline.field.id && showCard ? `${props.previewId}-content` : undefined}
                             tabIndex={index === 0 ? 0 : -1} points={outline.polygon.map(point => `${point.x},${point.y}`).join(" ")}
                             fill={outline.enabled ? outline.color : "none"} fillOpacity={1} stroke="none"
@@ -755,10 +766,6 @@ export function SourcePane(props: SourcePaneProps) {
                             onKeyDown={event => {
                                 if (event.key === "Enter" || event.key === " ") {
                                     event.preventDefault(); selectSource(outline.field, outline.regionIndex);
-                                } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-                                    event.preventDefault();
-                                    const next = event.key === "ArrowDown" ? event.currentTarget.nextElementSibling : event.currentTarget.previousElementSibling;
-                                    if (next instanceof SVGPolygonElement) next.focus({ preventScroll: true });
                                 }
                             }} />)}
                         {/* Paint confidence strokes after every fill so pixel-snapped polygons cannot cover them. */}
@@ -837,7 +844,7 @@ export function SourcePane(props: SourcePaneProps) {
                                 points={item.polygon.map(point => `${point.x},${point.y}`).join(" ")}
                                 fill="var(--cu-source-selected-fill, var(--cu-selected-bg))"
                                 stroke="var(--cu-source-selected-stroke, var(--cu-selected-stroke))" strokeWidth={1.5} />)}
-                            {selectedPolygons.markdownMatches.map(item => <polygon key={`search:${item.regionIndex}`} data-markdown-source="search"
+                            {!searchCoveredByPin && selectedPolygons.markdownMatches.map(item => <polygon key={`search:${item.regionIndex}`} data-markdown-source="search"
                                 points={item.polygon.map(point => `${point.x},${point.y}`).join(" ")}
                                 fill="var(--cu-source-search-fill, var(--cu-search-active-bg))"
                                 stroke="var(--cu-source-search-stroke, var(--cu-search-active-stroke))" strokeWidth={1.5} />)}
@@ -870,7 +877,7 @@ export function SourcePane(props: SourcePaneProps) {
             event.preventDefault();
             enterOnReady.current = !focusNavigationTarget(container.current) && loading;
         }}>
-        <span id={`${sourceId}-pan-help`} className="cu-visually-hidden">Ctrl or Command with scroll zooms at the pointer. Ordinary scroll moves the viewport. Drag or use arrow keys to pan; click a source region to select it. Press Escape to return to the source entry when there is no selection or preview to dismiss.</span>
+        <span id={`${sourceId}-pan-help`} className="cu-visually-hidden">Ctrl or Command with scroll zooms at the pointer. Ordinary scroll moves the viewport. Drag or use arrow keys to pan. Tab enters source tables and regions; Up and Down move between them, the viewport and the first toolbar button. Press Escape to return to the source entry when there is no selection or preview to dismiss.</span>
         <div className="cu-source-viewport">
             {viewport}
             {hasPreview && displayedPageNumber === props.pageNumber && continuationPage !== undefined &&
@@ -890,7 +897,8 @@ export function SourcePane(props: SourcePaneProps) {
             compactLegend={props.unlabeledPdfFields}
             comparisonAvailable={Boolean(props.comparison?.comparable)}
             settings={props.settings} onSettings={props.onSettings} onControlFocus={captureControlFocus} theme={props.theme}
-            onFocusEntry={() => focusNavigationTarget(entry.current)}>
+            onFocusAbove={button => (button === firstToolbarButton() && focusNavigationTarget(sourceControls().at(-1))) ||
+                focusNavigationTarget(entry.current)}>
             <SourceDocumentControls source={props.source} pageNumber={pageNumber} zoom={zoom}
                 minZoom={minZoom} maxZoom={maxZoom} ready={ready} fit={fit} controlsRef={documentControls}
                 onPage={props.onPage} onZoom={value => applyZoom(value)}

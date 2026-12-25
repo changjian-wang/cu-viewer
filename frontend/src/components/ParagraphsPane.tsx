@@ -24,6 +24,7 @@ export function ParagraphsPane({ paragraphs, selected, hovered, previewId, onHov
     selectionRequest = null, sourceSelection = false, handledReveal: parentReveal }: ParagraphsPaneProps) {
     const baseId = useId();
     const viewport = useRef<HTMLDivElement>(null);
+    const searchInput = useRef<HTMLInputElement>(null);
     const localReveal = useRef<number | null>(null);
     const handledReveal = parentReveal ?? localReveal;
     const emphasis = useRef<Animation | null>(null);
@@ -177,7 +178,10 @@ export function ParagraphsPane({ paragraphs, selected, hovered, previewId, onHov
         </ol>
         {filtering && !navigation.length && <div className="cu-state"><h2>No matching paragraphs</h2>
             <p>No paragraphs match the current search.</p>
-            <button type="button" onClick={() => setSearch({ paragraphs, query: "" })}>Clear search</button>
+            <button type="button" onClick={() => {
+                searchInput.current?.focus({ preventScroll: true });
+                setSearch({ paragraphs, query: "" });
+            }}>Clear search</button>
         </div>}
     </div>
         {hiddenSelection && <div className="cu-fields-status cu-paragraph-status" role="status">
@@ -189,7 +193,8 @@ export function ParagraphsPane({ paragraphs, selected, hovered, previewId, onHov
             }
         }}>
             <label className="cu-search-box" title="Search paragraph names or content (Ctrl+F or Command+F)"><ViewerIcon name="search" />
-                <input type="search" aria-label="Search paragraphs" aria-keyshortcuts="Control+F Meta+F"
+                <input ref={searchInput} type="search" aria-label="Search paragraphs"
+                    aria-keyshortcuts={query ? "Control+F Meta+F" : "Control+F Meta+F ArrowUp"}
                     placeholder="Search paragraphs..." value={query}
                     onChange={event => setSearch({ paragraphs, query: event.target.value })} /></label>
             <div className="cu-field-navigation" role="group" aria-label="Paragraph navigation">

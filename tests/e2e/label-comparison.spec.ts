@@ -1638,6 +1638,13 @@ test("comparison searches literal field names, readable parent paths and both va
     await search.fill("Group~Name / Child/Name");
     await expect(pane.getByRole("button", { name: "Select label value of Group~Name / Child/Name", exact: true })).toBeVisible();
     await expect(pane.getByRole("button", { name: "Select label value of a/b~c", exact: true })).toHaveCount(0);
+    await search.fill("no matching field");
+    await page.keyboard.press("Shift+Tab");
+    await expect(pane.getByRole("button", { name: "Clear filters", exact: true })).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(search).toBeFocused();
+    await expect(search).toHaveValue("");
+    await expect(pane.getByRole("button", { name: "Select label value of a/b~c", exact: true })).toBeVisible();
 });
 
 test("reference labels keep distinct scalar and array blues with a separate purple flyout title", async ({ page }) => {

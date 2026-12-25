@@ -66,9 +66,10 @@ function MarkdownSettings({ id, anchor, lineBreaks, onClose }: {
     </section>;
 }
 
-function MarkdownToolbar({ page, pages, onChange, lineBreaks, search, clearLocation, clearButton }: {
+function MarkdownToolbar({ page, pages, onChange, lineBreaks, search, onLocateMatch, clearLocation, clearButton }: {
     page: number; pages: number; onChange: (page: number) => void; lineBreaks: MarkdownLineBreaks;
     search?: SearchControls | undefined;
+    onLocateMatch?: (() => void) | undefined;
     clearLocation?: (() => void) | undefined;
     clearButton: RefObject<HTMLButtonElement | null>;
 }) {
@@ -144,6 +145,9 @@ function MarkdownToolbar({ page, pages, onChange, lineBreaks, search, clearLocat
             previousLabel="Previous match" nextLabel="Next match" position={search.position} count={search.count}
             status={search.status} onStep={search.onStep} onJump={search.onJump} />}
         <div className="cu-fields-toolbar-actions">
+            {onLocateMatch && <button type="button" className="cu-icon-button"
+                aria-label="Locate current match in source and pin highlight" title="Locate current match in source and pin highlight"
+                onClick={onLocateMatch}><ViewerIcon name="locate" /></button>}
             {clearLocation && <button type="button" className="cu-icon-button cu-markdown-clear-location" ref={clearButton}
                 aria-label="Clear location" title="Clear location" onClick={() => {
                     settingsButton.current?.focus({ preventScroll: true });
@@ -233,6 +237,8 @@ function MarkdownDocument({ client, pageIndex, onPageChange, lineBreaks, sourceN
     };
     const retry = (): void => { changeQuery(""); setRaw("none"); client.retry(page); };
     const formatted = flow && <MarkdownFlow client={client} flow={flow} showLineBreaks={lineBreaks.enabled} />;
+    const matchRanges = search?.match?.ranges, findSource = sourceNavigation?.find;
+    const matchSource = useMemo(() => matchRanges && findSource?.(matchRanges), [matchRanges, findSource]);
     return <>
         {snapshot.status === "error" ? <MarkdownFailure markdown={client.markdown} message={snapshot.message} onRetry={retry} /> :
             raw !== "none" ? <>
@@ -262,6 +268,10 @@ function MarkdownDocument({ client, pageIndex, onPageChange, lineBreaks, sourceN
         {searchError && <div className="cu-inline-error" role="alert">Markdown search failed: {searchError}</div>}
         {index && raw !== "document" && <MarkdownToolbar page={page} pages={index.pages.length}
             onChange={next => { setReveal(null); onPageChange(next); }} lineBreaks={lineBreaks}
+            onLocateMatch={raw === "none" && sourceNavigation && matchSource?.regions.length ? () => {
+                focusClear.current = true;
+                sourceNavigation.onLocate(matchSource);
+            } : undefined}
             clearButton={clearButton} clearLocation={sourceNavigation?.pinned ? sourceNavigation.onClear : undefined}
             search={raw === "none" ? {
                 query, count: search?.count ?? 0, position: search?.position ?? 0,

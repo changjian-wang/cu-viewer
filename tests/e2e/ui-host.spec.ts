@@ -287,6 +287,9 @@ test("CLI arrows travel from file rows through PDF and result tabs and down into
     await expect(bravo).toBeFocused();
     await page.keyboard.press("ArrowDown");
     await expect(page.getByRole("searchbox", { name: "Search fields or values", exact: true })).toBeFocused();
+    await page.keyboard.press("ArrowUp");
+    await expect(page.getByRole("button", { name: "Bravo", exact: true })).toBeFocused();
+    await page.keyboard.press("ArrowDown");
     await page.keyboard.press("Shift+Tab");
     await expect(page.getByRole("button", { name: "Bravo", exact: true })).toBeFocused();
 
@@ -663,8 +666,22 @@ test("CLI keyboard reaches API version and Analyzer when connected and keeps a f
     await expect(page.getByRole("region", { name: "File analysis", exact: true })).toBeFocused();
     await page.keyboard.press("ArrowDown");
     await expect(version).toBeFocused();
+    await expect(version).toHaveText(ga);
+    await expect(analyzer).toBeEnabled();
     await page.keyboard.press("ArrowDown");
-    await expect(version).toHaveValue(preview);
+    await expect(analyzer).toBeFocused();
+    await expect(version).toHaveText(ga);
+    await page.keyboard.press("ArrowUp");
+    await expect(version).toBeFocused();
+    await page.keyboard.press("Enter");
+    const versions = page.getByRole("listbox", { name: "API versions", exact: true });
+    await expect(versions).toBeVisible();
+    await page.keyboard.press("ArrowDown");
+    await expect(versions.getByRole("option", { name: preview, exact: true })).toHaveAttribute("data-active", "true");
+    await expect(version).toHaveText(ga);
+    await page.keyboard.press("Enter");
+    await expect(versions).toHaveCount(0);
+    await expect(version).toHaveText(preview);
     await expect(version).toBeFocused();
     await expect(analyzer).toBeEnabled();
     await page.keyboard.press("ArrowDown");
@@ -1110,6 +1127,7 @@ test("CLI uses the chosen API version for analyzers and shows per-result version
     const files = sidebar.getByRole("list", { name: "Files in this analysis batch" });
     const showVersions = sidebar.getByRole("checkbox", { name: "Show API version" });
     const version = page.getByRole("combobox", { name: "API version", exact: true });
+    const versions = page.getByRole("listbox", { name: "API versions", exact: true });
     const analyzer = page.getByRole("button", { name: "Analyzer", exact: true });
     const analyze = page.getByRole("button", { name: "Analyze file", exact: true });
     await expect(showVersions).not.toBeChecked();
@@ -1120,11 +1138,13 @@ test("CLI uses the chosen API version for analyzers and shows per-result version
 
     try {
         const delayed = page.waitForRequest(request => request.url().includes(`analyzers?api-version=${preview}`));
-        await version.selectOption(preview);
+        await version.click();
+        await versions.getByRole("option", { name: preview, exact: true }).click();
         await delayed;
         await expect(analyzer).toBeDisabled();
         await expect(analyze).toBeDisabled();
-        await version.selectOption(newer);
+        await version.click();
+        await versions.getByRole("option", { name: newer, exact: true }).click();
         await expect(analyzer).toBeEnabled();
     } finally {
         releasePreview();
@@ -1189,13 +1209,13 @@ test("CLI keeps a pinned API version read-only", async ({ page }) => {
     } }));
     await page.goto(cli);
     const version = page.getByRole("combobox", { name: "API version", exact: true });
-    await expect(version).toHaveValue(pinned);
+    await expect(version).toHaveText(pinned);
     await expect(version).toBeDisabled();
     await expect(page.getByRole("button", { name: "Analyzer", exact: true })).toBeDisabled();
     await expect(page.getByRole("button", { name: "Analyze file", exact: true })).toBeEnabled();
 });
 
-test("CLI Change analyzer moves down from the last API version only when the native list is closed", async ({ page }) => {
+test("CLI Change analyzer navigates a closed API version picker and only changes version after confirmation", async ({ page }) => {
     const ga = "2025-11-01", preview = "2026-06-01-preview";
     await page.route("**/frontend/app/session.json", route => route.fulfill({ json: {
         onDemand: true, apiVersions: [ga, preview], defaultApiVersion: ga,
@@ -1208,9 +1228,12 @@ test("CLI Change analyzer moves down from the last API version only when the nat
             { kind: "document", markdown: "# Saved invoice result" },
         ] },
     } }));
-    await page.route(url => url.pathname.endsWith("/frontend/app/analyzers"), route => route.fulfill({ json: {
-        apiVersion: new URL(route.request().url()).searchParams.get("api-version"), analyzers: ["prebuilt-invoice"],
-    } }));
+    const catalogRequests: (string | null)[] = [];
+    await page.route(url => url.pathname.endsWith("/frontend/app/analyzers"), route => {
+        const apiVersion = new URL(route.request().url()).searchParams.get("api-version");
+        catalogRequests.push(apiVersion);
+        return route.fulfill({ json: { apiVersion, analyzers: ["prebuilt-invoice"] } });
+    });
     const attempts: string[] = [];
     await page.route("**/frontend/app/documents/1/reanalyze", route => {
         attempts.push(route.request().method());
@@ -1223,34 +1246,60 @@ test("CLI Change analyzer moves down from the last API version only when the nat
     const dialog = page.getByRole("dialog", { name: "Change analyzer", exact: true });
     const version = dialog.getByRole("combobox", { name: "API version", exact: true });
     const analyzer = dialog.getByRole("button", { name: "New analyzer", exact: true });
-    await expect(version).toHaveValue(ga);
+    const list = dialog.getByRole("listbox", { name: "API versions", exact: true });
+    const next = list.getByRole("option", { name: preview, exact: true });
+    await expect(version).toHaveText(ga);
     await expect(version).toBeFocused();
-    await page.keyboard.press("ArrowDown");
-    await expect(version).toHaveValue(preview);
-    await expect(version).toBeFocused();
-    await expect(analyzer).toBeEnabled();
-
-    const openVersion = version.and(dialog.locator("select:open"));
-    await page.keyboard.press("Alt+ArrowDown");
-    await expect(openVersion).toBeFocused();
-    await page.keyboard.press("ArrowDown");
-    await expect(openVersion).toBeFocused();
-    await page.keyboard.press("Enter");
-    await expect(openVersion).toHaveCount(0);
-    await expect(version).toBeFocused();
-    await expect(version).toHaveValue(preview);
-
     await expect(analyzer).toBeEnabled();
     await page.keyboard.press("ArrowDown");
     await expect(analyzer).toBeFocused();
+    await expect(list).toHaveCount(0);
+    await expect(version).toHaveText(ga);
     await page.keyboard.press("ArrowUp");
     await expect(version).toBeFocused();
-    await expect(version).toHaveValue(preview);
+
+    await page.keyboard.press("Enter");
+    await expect(list).toBeVisible();
+    await expect(version).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    const nextId = await next.getAttribute("id");
+    if (!nextId) throw new Error("The highlighted API version has no listbox option ID.");
+    await expect(version).toHaveAttribute("aria-activedescendant", nextId);
+    await expect(list.getByRole("option", { selected: true })).toHaveText(ga);
+    await expect(version).toHaveText(ga);
+    expect(catalogRequests).toEqual([ga]);
+    await page.keyboard.press("Escape");
+    await expect(list).toHaveCount(0);
+    await expect(version).toBeFocused();
+    await expect(version).toHaveText(ga);
+
+    await page.keyboard.press("Space");
+    await expect(list).toBeVisible();
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Tab");
+    await expect(list).toHaveCount(0);
+    await expect(analyzer).toBeFocused();
+    await expect(version).toHaveText(ga);
+    expect(catalogRequests).toEqual([ga]);
+
+    await page.keyboard.press("Shift+Tab");
+    await expect(version).toBeFocused();
+    await page.keyboard.press("Alt+ArrowDown");
+    await expect(list).toBeVisible();
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Enter");
+    await expect(list).toHaveCount(0);
+    await expect(version).toHaveText(preview);
+    await expect(version).toBeFocused();
+    await expect(analyzer).toBeEnabled();
+    expect(catalogRequests).toEqual([ga, preview]);
     expect(attempts).toEqual([]);
 });
 
-test("CLI Change analyzer requires a manual choice and keeps the existing result", async ({ page }) => {
+test("CLI Change analyzer requires a manual choice and keeps focus and the existing result through failure and retry", async ({ page }) => {
     const requests: { analyzer: unknown; token: string | null }[] = [];
+    let failFirst!: () => void;
+    const pending = new Promise<void>(resolve => { failFirst = resolve; });
     await page.route("**/frontend/app/session.json", route => route.fulfill({ json: {
         onDemand: true, analyzers: ["prebuilt-layout", "prebuilt-invoice", "custom-invoice"],
         files: [{ id: "1", name: "invoice.pdf", directory: "", status: "ready", resultState: {
@@ -1265,6 +1314,11 @@ test("CLI Change analyzer requires a manual choice and keeps the existing result
     await page.route("**/frontend/app/documents/1/reanalyze", async route => {
         expect(route.request().method()).toBe("POST");
         requests.push({ analyzer: route.request().postDataJSON(), token: await route.request().headerValue("if-match") });
+        if (requests.length === 1) {
+            await pending;
+            await route.fulfill({ status: 503, contentType: "text/plain", body: "Synthetic analysis unavailable." });
+            return;
+        }
         await route.fulfill({ status: 202 });
     });
     await page.goto(cli);
@@ -1321,11 +1375,127 @@ test("CLI Change analyzer requires a manual choice and keeps the existing result
     await page.keyboard.press("ArrowUp");
     await expect(select).toBeFocused();
     expect(requests).toEqual([]);
-    await submit.click();
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("ArrowRight");
+    await expect(submit).toBeFocused();
+    try {
+        await page.keyboard.press("Enter");
+        const submitting = dialog.getByRole("button", { name: "Submitting...", exact: true });
+        await expect(submitting).toBeFocused();
+        await expect(submitting).toBeDisabled();
+        await expect.poll(() => requests.length).toBe(1);
+        for (const key of ["Tab", "Shift+Tab", "Enter", "Space", "Escape"]) {
+            await page.keyboard.press(key);
+            await expect(submitting).toBeFocused();
+        }
+        expect(requests).toHaveLength(1);
+    } finally {
+        failFirst();
+    }
+    await expect(dialog.getByRole("alert")).toHaveText("Synthetic analysis unavailable.");
+    await expect(submit).toBeFocused();
+    await expect(submit).toBeEnabled();
+    await page.keyboard.press("Space");
     await expect(dialog).toHaveCount(0);
-    expect(requests).toEqual([{ analyzer: "prebuilt-invoice", token: '"TOKEN"' }]);
+    expect(requests).toEqual(Array.from({ length: 2 }, () => ({ analyzer: "prebuilt-invoice", token: '"TOKEN"' })));
+    await expect(more).toBeFocused();
     await expect(saved).toBeVisible();
 });
+
+for (const phase of ["before submitting", "while submitting", "in analyzer search", "with Cancel focused"] as const) {
+    test(`CLI Change analyzer preserves keyboard focus on disconnect ${phase}`, async ({ page }) => {
+        let disconnected = false, requests = 0;
+        let finish!: () => void;
+        const pending = new Promise<void>(resolve => { finish = resolve; });
+        const message = "Viewer disconnected. Reopen it from the CLI.";
+        await page.route("**/frontend/app/session.json", route => disconnected ? route.abort("connectionrefused") :
+            route.fulfill({ json: {
+                onDemand: true, analyzers: ["prebuilt-layout", "prebuilt-invoice"],
+                files: [{ id: "1", name: "invoice.pdf", directory: "", status: "ready", resultState: {
+                    analyzerId: "prebuilt-layout", version: 1, changeToken: "TOKEN",
+                } }],
+            } }));
+        await page.route("**/frontend/app/documents/1/session.json", route => route.fulfill({ json: {
+            name: "invoice.pdf", source: null, result: { apiVersion: "2027-01-01",
+                contents: [{ kind: "document", markdown: "# Saved invoice result" }] },
+        } }));
+        await page.route("**/frontend/app/documents/1/reanalyze", async route => {
+            requests++;
+            await pending;
+            await route.abort("connectionrefused");
+        });
+        await page.goto(cli);
+        const saved = page.getByRole("heading", { name: "Saved invoice result", exact: true });
+        await expect(saved).toBeVisible();
+        const file = page.getByRole("button", { name: "invoice.pdf", exact: true });
+        await tabTo(page, file);
+        await page.keyboard.press("Shift+F10");
+        await expect(page.getByRole("menuitem", { name: "Change analyzer\u2026", exact: true })).toBeFocused();
+        await page.keyboard.press("Enter");
+        const dialog = page.getByRole("dialog", { name: "Change analyzer", exact: true });
+        const analyzer = dialog.getByRole("button", { name: "New analyzer", exact: true });
+        const cancel = dialog.getByRole("button", { name: "Cancel", exact: true });
+        const submit = dialog.getByRole("button", { name: "Reanalyze file", exact: true });
+        const busy = dialog.getByRole("button", { name: "Submitting...", exact: true });
+        const search = dialog.getByRole("combobox", { name: "Search analyzers", exact: true });
+        try {
+            await expect(analyzer).toBeFocused();
+            if (phase === "with Cancel focused") {
+                await page.keyboard.press("Shift+Tab");
+                await expect(cancel).toBeFocused();
+            } else {
+                await page.keyboard.press("Enter");
+                await expect(search).toBeFocused();
+                if (phase !== "in analyzer search") {
+                    await page.keyboard.press("ArrowDown");
+                    await page.keyboard.press("Enter");
+                    await expect(analyzer).toBeFocused();
+                    await page.keyboard.press("ArrowDown");
+                    await page.keyboard.press("ArrowRight");
+                    await expect(submit).toBeFocused();
+                    if (phase === "while submitting") {
+                        await page.keyboard.press("Enter");
+                        await expect(busy).toBeFocused();
+                        await expect.poll(() => requests).toBe(1);
+                    }
+                }
+            }
+
+            disconnected = true;
+            const notice = dialog.getByRole("alert").filter({ hasText: message });
+            await expect(notice).toBeVisible();
+            await expect(analyzer).toBeDisabled();
+            await expect(search).toHaveCount(0);
+            if (phase === "with Cancel focused") {
+                await expect(cancel).toBeFocused();
+                await page.keyboard.press("Shift+Tab");
+            }
+            await expect(notice).toBeFocused();
+            await expect(notice).toHaveCSS("outline-style", "solid");
+            if (phase === "while submitting") {
+                await expect(cancel).toBeDisabled();
+                for (const key of ["Tab", "Shift+Tab", "Enter"]) {
+                    await page.keyboard.press(key);
+                    await expect(notice).toBeFocused();
+                }
+                finish();
+                await expect(dialog.getByRole("alert").filter({ hasText: "Failed to fetch" })).toBeVisible();
+                await expect(notice).toBeFocused();
+            }
+            await expect(submit).toBeDisabled();
+            await page.keyboard.press("Tab");
+            await expect(cancel).toBeFocused();
+            await page.keyboard.press("Escape");
+            await expect(dialog).toHaveCount(0);
+            await expect(file).toBeFocused();
+            await expect(page.getByRole("alert").filter({ hasText: message })).toBeVisible();
+            await expect(saved).toBeVisible();
+            expect(requests).toBe(phase === "while submitting" ? 1 : 0);
+        } finally {
+            finish();
+        }
+    });
+}
 
 test("CLI displays Markdown in place of an unsupported source without requesting the file", async ({ page }) => {
     const result = { status: "Succeeded", result: { apiVersion: "2027-01-01", contents: [

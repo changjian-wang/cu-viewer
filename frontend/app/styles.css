@@ -80,10 +80,6 @@ body { font-family: "Segoe UI", sans-serif; color: #243145; background: #f4f5f7;
 .cli-file-analysis-card form { display: grid; gap: 6px; }
 .cli-file-analysis-card form > label { font-weight: 400; }
 .cli-file-analysis-card button { min-width: 0; min-height: 32px; font: inherit; border-radius: 5px; }
-.cli-file-analysis-card .cli-api-version-select { width: 100%; min-width: 0; min-height: 36px; padding-inline: 8px;
-    border: 1px solid var(--analysis-input-border); border-radius: 5px;
-    background: var(--files-bg); color: var(--files-text); font: inherit; }
-.cli-batch .cli-file-analysis-card select.cli-api-version-select:focus-visible { outline: none; border-color: var(--files-accent); }
 .cli-on-demand-empty button:focus-visible, .cli-file-analysis-card button:focus-visible { outline: 2px solid var(--files-accent); outline-offset: 2px; }
 .cli-file-analysis-hint { margin: 0; min-height: 1.4em; }
 .cli-file-analysis-actions { display: flex; align-items: center; justify-content: flex-end; min-height: 32px; }
@@ -98,15 +94,15 @@ body { font-family: "Segoe UI", sans-serif; color: #243145; background: #f4f5f7;
 .cli-file-analysis-card button:not(:disabled, [aria-disabled="true"]):hover { filter: brightness(1.1); }
 .cli-file-analysis-card button:is(:disabled, [aria-disabled="true"]) { opacity: .6; cursor: default; }
 .cli-analyzer-picker { min-width: 0; }
-.cli-file-analysis-card button.cli-analyzer-trigger { display: flex; align-items: center; justify-content: space-between;
+.cli-file-analysis-card button:is(.cli-analyzer-trigger, .cli-api-version-trigger) { display: flex; align-items: center; justify-content: space-between;
     gap: 8px; width: 100%; min-height: 36px; padding: 6px 9px; text-align: start; font-weight: 400;
     border: 1px solid var(--analysis-input-border); background: var(--files-bg); color: var(--files-text); }
-.cli-batch .cli-file-analysis-card button.cli-analyzer-trigger:focus { outline: none; }
-.cli-file-analysis-card button.cli-analyzer-trigger:is(:hover, :focus-visible, [aria-expanded="true"]):not(:disabled) {
+.cli-batch .cli-file-analysis-card button:is(.cli-analyzer-trigger, .cli-api-version-trigger):focus { outline: none; }
+.cli-file-analysis-card button:is(.cli-analyzer-trigger, .cli-api-version-trigger):is(:hover, :focus-visible, [aria-expanded="true"]):not(:disabled) {
     border-color: var(--files-accent); filter: none; }
-.cli-analyzer-trigger span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+:is(.cli-analyzer-trigger, .cli-api-version-trigger) span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .cli-analyzer-trigger [data-placeholder] { color: var(--files-muted); }
-.cli-analyzer-trigger[aria-expanded="true"] > svg { transform: rotate(180deg); }
+:is(.cli-analyzer-trigger, .cli-api-version-trigger)[aria-expanded="true"] > svg { transform: rotate(180deg); }
 .cli-analyzer-panel { position: fixed; z-index: 110; box-sizing: border-box; display: flex; flex-direction: column;
     padding: 6px; border: 1px solid var(--files-border); border-radius: 8px; background: var(--analysis-surface);
     color: var(--files-text); box-shadow: 0 8px 24px #12192536; font-size: 13px; overflow: hidden; }
@@ -122,6 +118,7 @@ body { font-family: "Segoe UI", sans-serif; color: #243145; background: #f4f5f7;
 .cli-analyzer-filter input { flex: none; margin: 0; accent-color: var(--files-accent); }
 .cli-analyzer-picker svg { flex: none; width: 16px; height: 16px; }
 .cli-analyzer-options { min-height: 0; margin: 4px 0 0; padding: 0; list-style: none; overflow: auto; overscroll-behavior: contain; }
+.cli-api-version-panel .cli-analyzer-options { margin-top: 0; }
 .cli-analyzer-options:empty { margin: 0; }
 .cli-analyzer-options > li { display: flex; justify-content: space-between; align-items: center; gap: 8px;
     box-sizing: border-box; min-height: 32px; padding: 5px 8px; border-radius: 5px; cursor: pointer; overflow-wrap: anywhere; }

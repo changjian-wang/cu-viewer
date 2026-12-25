@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
 import type { ResultTab, ResultView } from "../model/resultViews";
-import { isUnmodifiedKey } from "../interaction/keyboardNavigation";
+import { focusNavigationTarget, isUnmodifiedKey } from "../interaction/keyboardNavigation";
 
 interface ResultTabsProps {
     tabs: readonly ResultTab[];
@@ -64,6 +64,7 @@ export function ResultTabs({ tabs, view, baseId, panelId, onViewChange, onFocusS
                     count -= 1;
                 } while (count > 1 && totalWidth(displayedTabs(tabs, view, count)) + menuWidth > width);
             }
+            if (count === tabs.length && view && trigger.ownerDocument.activeElement === trigger) focusTab(tabRefs.current[view]);
             setVisibleCount(count);
         };
         measure();
@@ -119,6 +120,10 @@ export function ResultTabs({ tabs, view, baseId, panelId, onViewChange, onFocusS
         }
         let next: ResultTab | undefined;
         if (isUnmodifiedKey(event, "ArrowRight")) {
+            if (onFocusSource && overflow.length && shown.at(-1)?.id === current && focusNavigationTarget(more.current)) {
+                event.preventDefault();
+                return;
+            }
             next = tabs[index + 1] ?? (onFocusSource ? undefined : tabs[0]);
             if (!next) event.preventDefault();
         } else if (isUnmodifiedKey(event, "ArrowLeft")) next = tabs[index - 1] ?? (onFocusSource ? undefined : tabs.at(-1));
